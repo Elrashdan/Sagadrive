@@ -1,2 +1,2 @@
-# Proton Saga 2025 Cockpit ProGuard rules
--keep class com.protonsaga.headunit.** { *; }
+-keep class dev.drivebridge.app.** { *; }
+-dontwarn org.json.**

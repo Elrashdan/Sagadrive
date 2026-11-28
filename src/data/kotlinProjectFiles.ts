@@ -1,23 +1,45 @@
-import androidManifestRaw from '../../android/app/src/main/AndroidManifest.xml?raw';
-import mainActivityRaw from '../../android/app/src/main/java/com/protonsaga/headunit/MainActivity.kt?raw';
-import obd2MockServiceRaw from '../../android/app/src/main/java/com/protonsaga/headunit/obd/Obd2MockService.kt?raw';
-import elm327ClientRaw from '../../android/app/src/main/java/com/protonsaga/headunit/obd/Elm327ObdClient.kt?raw';
-import overpassServiceRaw from '../../android/app/src/main/java/com/protonsaga/headunit/location/OverpassSpeedLimitService.kt?raw';
-import tripSummaryModalRaw from '../../android/app/src/main/java/com/protonsaga/headunit/ui/TripSummaryModal.kt?raw';
-import musicAppControllerRaw from '../../android/app/src/main/java/com/protonsaga/headunit/media/MusicAppController.kt?raw';
-import radarAlertEngineRaw from '../../android/app/src/main/java/com/protonsaga/headunit/location/RadarAlertEngine.kt?raw';
-import carCallOverlayServiceRaw from '../../android/app/src/main/java/com/protonsaga/headunit/call/CarCallOverlayService.kt?raw';
-import accessoryFilterRaw from '../../android/app/src/main/res/xml/accessory_filter.xml?raw';
-import carVoiceCommandRaw from '../../android/app/src/main/java/com/protonsaga/headunit/voice/CarVoiceCommandManager.kt?raw';
-import carNotificationListenerRaw from '../../android/app/src/main/java/com/protonsaga/headunit/notifications/CarNotificationListenerService.kt?raw';
-import carConnectionWatchdogRaw from '../../android/app/src/main/java/com/protonsaga/headunit/diagnostics/CarConnectionWatchdog.kt?raw';
 import settingsGradleRaw from '../../android/settings.gradle.kts?raw';
 import rootBuildGradleRaw from '../../android/build.gradle.kts?raw';
 import gradlePropertiesRaw from '../../android/gradle.properties?raw';
 import appBuildGradleRaw from '../../android/app/build.gradle.kts?raw';
-import themesXmlRaw from '../../android/app/src/main/res/values/themes.xml?raw';
-import icLauncherProtonRaw from '../../android/app/src/main/res/drawable/ic_launcher_proton.xml?raw';
 import proguardRulesRaw from '../../android/app/proguard-rules.pro?raw';
+import androidManifestRaw from '../../android/app/src/main/AndroidManifest.xml?raw';
+import accessoryFilterRaw from '../../android/app/src/main/res/xml/accessory_filter.xml?raw';
+import filePathsRaw from '../../android/app/src/main/res/xml/file_paths.xml?raw';
+import icLauncherRaw from '../../android/app/src/main/res/drawable/ic_launcher_drivebridge.xml?raw';
+import themesXmlRaw from '../../android/app/src/main/res/values/themes.xml?raw';
+import stringsEnRaw from '../../android/app/src/main/res/values/strings.xml?raw';
+import stringsArRaw from '../../android/app/src/main/res/values-ar/strings.xml?raw';
+import connectionStateRaw from '../../android/app/src/main/java/dev/drivebridge/app/connection/ConnectionStateHolder.kt?raw';
+import appSettingsRaw from '../../android/app/src/main/java/dev/drivebridge/app/settings/AppSettings.kt?raw';
+import diagnosticLoggerRaw from '../../android/app/src/main/java/dev/drivebridge/app/diagnostics/DiagnosticLogger.kt?raw';
+import updateCheckerRaw from '../../android/app/src/main/java/dev/drivebridge/app/update/UpdateChecker.kt?raw';
+import aaFramingRaw from '../../android/app/src/main/java/dev/drivebridge/app/aa/AaFraming.kt?raw';
+import aaProtobufRaw from '../../android/app/src/main/java/dev/drivebridge/app/aa/AaProtobuf.kt?raw';
+import aaIdentityRaw from '../../android/app/src/main/java/dev/drivebridge/app/aa/AaIdentity.kt?raw';
+import aaTlsChannelRaw from '../../android/app/src/main/java/dev/drivebridge/app/aa/AaTlsChannel.kt?raw';
+import aaServiceDiscoveryRaw from '../../android/app/src/main/java/dev/drivebridge/app/aa/AaServiceDiscovery.kt?raw';
+import aaMediaCodecsRaw from '../../android/app/src/main/java/dev/drivebridge/app/aa/AaMediaCodecs.kt?raw';
+import androidAutoServerRaw from '../../android/app/src/main/java/dev/drivebridge/app/aa/AndroidAutoServer.kt?raw';
+import carVideoEncoderRaw from '../../android/app/src/main/java/dev/drivebridge/app/video/CarVideoEncoder.kt?raw';
+import carDisplayRaw from '../../android/app/src/main/java/dev/drivebridge/app/video/CarDisplay.kt?raw';
+import carTransportRaw from '../../android/app/src/main/java/dev/drivebridge/app/link/CarTransport.kt?raw';
+import carProtocolRaw from '../../android/app/src/main/java/dev/drivebridge/app/link/CarProtocol.kt?raw';
+import wirelessCarManagerRaw from '../../android/app/src/main/java/dev/drivebridge/app/wireless/WirelessCarManager.kt?raw';
+import usbLinkServiceRaw from '../../android/app/src/main/java/dev/drivebridge/app/service/UsbLinkForegroundService.kt?raw';
+import carCareModelsRaw from '../../android/app/src/main/java/dev/drivebridge/app/care/CarCareModels.kt?raw';
+import driveBridgeAppRaw from '../../android/app/src/main/java/dev/drivebridge/app/DriveBridgeApp.kt?raw';
+import themeKtRaw from '../../android/app/src/main/java/dev/drivebridge/app/ui/theme/Theme.kt?raw';
+import setupWizardRaw from '../../android/app/src/main/java/dev/drivebridge/app/ui/screens/SetupWizardScreen.kt?raw';
+import homeScreenRaw from '../../android/app/src/main/java/dev/drivebridge/app/ui/screens/HomeScreen.kt?raw';
+import nearbyCarsRaw from '../../android/app/src/main/java/dev/drivebridge/app/ui/screens/NearbyCarsScreen.kt?raw';
+import carCareScreenRaw from '../../android/app/src/main/java/dev/drivebridge/app/ui/screens/CarCareScreen.kt?raw';
+import settingsScreenRaw from '../../android/app/src/main/java/dev/drivebridge/app/ui/screens/SettingsScreen.kt?raw';
+import helpAboutScreensRaw from '../../android/app/src/main/java/dev/drivebridge/app/ui/screens/HelpAndAboutScreens.kt?raw';
+import mainActivityRaw from '../../android/app/src/main/java/dev/drivebridge/app/MainActivity.kt?raw';
+import carPreviewActivityRaw from '../../android/app/src/main/java/dev/drivebridge/app/CarPreviewActivity.kt?raw';
+import developerToolsActivityRaw from '../../android/app/src/main/java/dev/drivebridge/app/DeveloperToolsActivity.kt?raw';
+import readmeRaw from '../../android/README.md?raw';
 import githubApkWorkflowRaw from '../../android/.github/workflows/build-apk.yml?raw';
 
 export interface KotlinSourceFile {
@@ -32,129 +54,345 @@ export interface KotlinSourceFile {
 
 export const KOTLIN_PROJECT_FILES: KotlinSourceFile[] = [
   {
-    id: 'notification-listener',
-    fileName: 'CarNotificationListenerService.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/notifications/CarNotificationListenerService.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/notifications/CarNotificationListenerService.kt',
-    summaryAr: 'خدمة قراءة الإشعارات (واتساب/رسائل/تيليجرام) والقراءة الصوتية TTS والرد بالصوت إلى نص أو تسجيل صوتي.',
-    summaryEn: 'NotificationListenerService with TTS read-aloud, RemoteInput voice-to-text direct reply, and MediaRecorder voice-note capture.',
-    content: carNotificationListenerRaw,
-  },
-  {
-    id: 'connection-watchdog',
-    fileName: 'CarConnectionWatchdog.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/diagnostics/CarConnectionWatchdog.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/diagnostics/CarConnectionWatchdog.kt',
-    summaryAr: 'نظام الكشف التلقائي عن مشاكل الاتصال (كابل USB AOA، البلوتوث، GPS، الإنترنت، وصلاحية الإشعارات).',
-    summaryEn: 'Background watchdog auto-detecting USB accessory, Bluetooth OBD2, GPS, Internet, and Notification permission problems.',
-    content: carConnectionWatchdogRaw,
-  },
-  {
-    id: 'accessory-filter',
-    fileName: 'accessory_filter.xml',
-    path: 'android/app/src/main/res/xml/accessory_filter.xml',
-    zipPath: 'app/src/main/res/xml/accessory_filter.xml',
-    summaryAr: 'ملف فلتر USB (AOA) الذي يُظهر تطبيقنا في قائمة الاختيار بدلاً من CarbitLink EasyConnection عند توصيل الهاتف بالسيارة.',
-    summaryEn: 'USB Open Accessory (AOA) filter so Android shows Proton Saga Cockpit in the car-connect chooser instead of CarbitLink EasyConnection.',
-    content: accessoryFilterRaw,
-  },
-  {
-    id: 'voice-command-manager',
-    fileName: 'CarVoiceCommandManager.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/voice/CarVoiceCommandManager.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/voice/CarVoiceCommandManager.kt',
-    summaryAr: 'مدير الأوامر الصوتية باللغتين العربية والإنجليزية للتحكم بالخريطة والموسيقى والتكييف والمكالمات بدون لمس.',
-    summaryEn: 'Hands-free bilingual Arabic/English SpeechRecognizer voice command manager for navigation, music, climate, and calls.',
-    content: carVoiceCommandRaw,
-  },
-  {
-    id: 'call-overlay-service',
-    fileName: 'CarCallOverlayService.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/call/CarCallOverlayService.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/call/CarCallOverlayService.kt',
-    summaryAr: 'خدمة ForegroundService لمنع إغلاق النظام للتطبيق عند المكالمات وتوجيه المكالمة عبر لوحة القيادة أو Android Auto.',
-    summaryEn: 'Anti-force-close ForegroundService routing incoming calls through Dashboard Overlay or Android Auto HFP without killing the launcher.',
-    content: carCallOverlayServiceRaw,
-  },
-  {
-    id: 'radar-engine',
-    fileName: 'RadarAlertEngine.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/location/RadarAlertEngine.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/location/RadarAlertEngine.kt',
-    summaryAr: 'محرك تنبيهات الرادار على غرار Radarbot (حساب الاتجاه والمسافة التنازلية + كاميرات OSM).',
-    summaryEn: 'Radarbot-style proximity and directional speed-camera approach engine with OSM highway=speed_camera lookup.',
-    content: radarAlertEngineRaw,
-  },
-  {
-    id: 'trip-summary',
-    fileName: 'TripSummaryModal.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/ui/TripSummaryModal.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/ui/TripSummaryModal.kt',
-    summaryAr: 'متتبع الرحلة ونافذة ملخص الرحلة التي تظهر تلقائياً عند توقف السيارة (0 كم/س) لأكثر من 5 دقائق.',
-    summaryEn: 'Session TripSessionTracker and Material 3 TripSummaryModal auto-triggered after 5 minutes stationary at 0 km/h.',
-    content: tripSummaryModalRaw,
-  },
-  {
-    id: 'music-controller',
-    fileName: 'MusicAppController.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/media/MusicAppController.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/media/MusicAppController.kt',
-    summaryAr: 'وحدة التحكم بتطبيقات الموسيقى (Spotify و YouTube Music) وإرسال أوامر الصوت عبر AudioManager.',
-    summaryEn: 'Music app launcher and AudioManager transport controller supporting Spotify and YouTube Music.',
-    content: musicAppControllerRaw,
-  },
-  {
-    id: 'obd2-mock',
-    fileName: 'Obd2MockService.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/obd/Obd2MockService.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/obd/Obd2MockService.kt',
-    summaryAr: 'خدمة محاكاة OBD2 عبر Kotlin Coroutines (السرعة، RPM، الحرارة، البطارية، حدود السرعة) قابلة للتفعيل من Demo Mode.',
-    summaryEn: 'Toggleable Kotlin Coroutine OBD2 Mock Service cycling realistic speed, RPM, coolant temp, battery voltage, and speed limits.',
-    content: obd2MockServiceRaw,
+    id: 'readme',
+    fileName: 'README.md',
+    path: 'android/README.md',
+    zipPath: 'README.md',
+    summaryAr: 'دليل بناء DriveBridge، وتوفير ملفات شهادة headunit.crt/key، واستخدام أداة Protocol Sniffer.',
+    summaryEn: 'DriveBridge build guide, external headunit.crt/key setup, and Protocol Sniffer capture instructions.',
+    content: readmeRaw,
   },
   {
     id: 'main-activity',
     fileName: 'MainActivity.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/MainActivity.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/MainActivity.kt',
-    summaryAr: 'الواجهة الرئيسية بـ Jetpack Compose Material 3 مع قفل أفقي، وضع ملء الشاشة، ودعم RTL كامل بـ Arrangement.Start / End.',
-    summaryEn: 'Jetpack Compose Material 3 entry activity with sensorLandscape lock, immersive mode, LocalLayoutDirection RTL mirroring, and Arrangement.Start/End.',
+    path: 'android/app/src/main/java/dev/drivebridge/app/MainActivity.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/MainActivity.kt',
+    summaryAr: 'الواجهة الرئيسية بـ Jetpack Compose Material 3 مع دعم RTL/LTR والتنقل بين الشاشات واستقبال USB AOA.',
+    summaryEn: 'Single-activity Jetpack Compose Material 3 shell with RTL/LTR support, Screen enum, and USB accessory launch handling.',
     content: mainActivityRaw,
   },
   {
-    id: 'elm327-client',
-    fileName: 'Elm327ObdClient.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/obd/Elm327ObdClient.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/obd/Elm327ObdClient.kt',
-    summaryAr: 'عميل Bluetooth Classic SPP لمحولات ELM327 مع تهيئة AT وقراءة PIDs الحية وإعادة الاتصال التلقائي.',
-    summaryEn: 'Bluetooth Classic SPP client for ELM327 adapters with AT init sequence, PID polling (010D, 010C, 0105, ATRV), and auto-reconnect.',
-    content: elm327ClientRaw,
+    id: 'drivebridge-app',
+    fileName: 'DriveBridgeApp.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/DriveBridgeApp.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/DriveBridgeApp.kt',
+    summaryAr: 'فئة Application لتهيئة المستودعات والسجلات وحفظ علامة الأعطال CrashMarker.',
+    summaryEn: 'Application class wiring DataStore repositories, DiagnosticLogger, CrashMarker, and managers.',
+    content: driveBridgeAppRaw,
   },
   {
-    id: 'overpass-service',
-    fileName: 'OverpassSpeedLimitService.kt',
-    path: 'android/app/src/main/java/com/protonsaga/headunit/location/OverpassSpeedLimitService.kt',
-    zipPath: 'app/src/main/java/com/protonsaga/headunit/location/OverpassSpeedLimitService.kt',
-    summaryAr: 'خدمة كشف السرعة المقررة للطريق مجاناً عبر OpenStreetMap Overpass API مع التخزين المؤقت وتنظيم الطلبات.',
-    summaryEn: 'Throttled & cached OpenStreetMap Overpass API road speed limit detector (zero API key required).',
-    content: overpassServiceRaw,
+    id: 'aa-server',
+    fileName: 'AndroidAutoServer.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/aa/AndroidAutoServer.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/aa/AndroidAutoServer.kt',
+    summaryAr: 'منسق جلسة Android Auto مع Watchdog وإعادة الاتصال التلقائي حتى 120 ثانية و AaReconnectBus.',
+    summaryEn: 'Android Auto session orchestrator with TLS, service discovery, watchdog, 120s auto-reconnect, and AaReconnectBus.',
+    content: androidAutoServerRaw,
+  },
+  {
+    id: 'aa-framing',
+    fileName: 'AaFraming.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/aa/AaFraming.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/aa/AaFraming.kt',
+    summaryAr: 'تأطير حزم Android Auto وإعادة تجميع الأجزاء متعددة الحزم (Fragment Reassembly).',
+    summaryEn: 'Android Auto wire framing, channel/flag headers, and multi-fragment message reassembly.',
+    content: aaFramingRaw,
+  },
+  {
+    id: 'aa-protobuf',
+    fileName: 'AaProtobuf.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/aa/AaProtobuf.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/aa/AaProtobuf.kt',
+    summaryAr: 'مُرمز ومُفكك Protobuf يدوي خفيف لجميع رسائل Android Auto (الإصدار، القنوات، اللمس، الحساسات).',
+    summaryEn: 'Hand-written Protobuf encoder/decoder for AA version, auth, discovery, media, touch, ping, night mode, and shutdown.',
+    content: aaProtobufRaw,
+  },
+  {
+    id: 'aa-tls',
+    fileName: 'AaTlsChannel.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/aa/AaTlsChannel.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/aa/AaTlsChannel.kt',
+    summaryAr: 'قناة تشفير TLS باستخدام SSLEngine مع التبديل التلقائي بين دور العميل والخادم.',
+    summaryEn: 'SSLEngine TLS tunnel over framed AA stream with automatic client/server role fallback.',
+    content: aaTlsChannelRaw,
+  },
+  {
+    id: 'aa-identity',
+    fileName: 'AaIdentity.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/aa/AaIdentity.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/aa/AaIdentity.kt',
+    summaryAr: 'تحميل شهادة headunit.crt ومفتاح PKCS#8 من التخزين الخارجي للمستخدم فقط بدون أي مفاتيح مدمجة.',
+    summaryEn: 'Loads user-provided headunit.crt and headunit.key strictly from <externalFilesDir>/aa/ (zero bundled keys).',
+    content: aaIdentityRaw,
+  },
+  {
+    id: 'aa-discovery',
+    fileName: 'AaServiceDiscovery.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/aa/AaServiceDiscovery.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/aa/AaServiceDiscovery.kt',
+    summaryAr: 'الإعلان عن قدرات الفيديو والصوت والميكروفون واللمس والحساسات لخادم Android Auto.',
+    summaryEn: 'Service Discovery Response advertising configurable video sink, PCM audio sinks, mic, touch, and sensors.',
+    content: aaServiceDiscoveryRaw,
+  },
+  {
+    id: 'aa-codecs',
+    fileName: 'AaMediaCodecs.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/aa/AaMediaCodecs.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/aa/AaMediaCodecs.kt',
+    summaryAr: 'فك تشفير فيديو H.264، تشغيل صوت AudioTrack بتوجيه بلوتوث/سماعة، التقاط الميكروفون، والوضع الليلي الفلكي.',
+    summaryEn: 'AaVideoDecoder (MediaCodec), AaAudioPlayer (BT/speaker routing), AaMicCapture, and solar NightModeCalculator.',
+    content: aaMediaCodecsRaw,
+  },
+  {
+    id: 'car-video-encoder',
+    fileName: 'CarVideoEncoder.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/video/CarVideoEncoder.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/video/CarVideoEncoder.kt',
+    summaryAr: 'مُرمز فيديو H.264 Baseline لشاشة السيارة مع إعادة المحاولة تلقائياً بدون تلميحات إضافية.',
+    summaryEn: 'MediaCodec H.264 Baseline encoder with automatic fallback configure without profile hints.',
+    content: carVideoEncoderRaw,
+  },
+  {
+    id: 'car-display',
+    fileName: 'CarDisplay.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/video/CarDisplay.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/video/CarDisplay.kt',
+    summaryAr: 'شاشة افتراضية VirtualDisplay مع AaCarPresentation و DashboardPresentation ولوحة مفاتيح لمس.',
+    summaryEn: 'VirtualDisplay manager with AaCarPresentation, Canvas DashboardPresentation, offline tile support, and TouchKeyboardView.',
+    content: carDisplayRaw,
+  },
+  {
+    id: 'car-transport',
+    fileName: 'CarTransport.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/link/CarTransport.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/link/CarTransport.kt',
+    summaryAr: 'طبقة نقل قابلة للتبديل: USB Accessory (مهلة 30 ثانية)، Socket TCP، و AdbStyleTransport.',
+    summaryEn: 'Pluggable CarTransport interface with UsbAccessoryTransport (30s detach grace), SocketTransport, and AdbStyleTransport.',
+    content: carTransportRaw,
+  },
+  {
+    id: 'car-protocol',
+    fileName: 'CarProtocol.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/link/CarProtocol.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/link/CarProtocol.kt',
+    summaryAr: 'واجهة CarProtocol القابلة للتبديل والبروتوكول المرجعي وجلسة CarSession لبث الفيديو واللمس والعداد.',
+    summaryEn: 'Pluggable CarProtocol, documented ReferenceCarProtocol, and CarSession video/touch/car-info multiplexer.',
+    content: carProtocolRaw,
+  },
+  {
+    id: 'usb-link-service',
+    fileName: 'UsbLinkForegroundService.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/service/UsbLinkForegroundService.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/service/UsbLinkForegroundService.kt',
+    summaryAr: 'خدمة أمامية (connectedDevice|location|microphone) مع قفل التنبيه وإشعار دائم وزر فتح Android Auto.',
+    summaryEn: 'Foreground Service coordinating USB/wireless link, MediaCodec pipeline, wake lock, and ongoing notification.',
+    content: usbLinkServiceRaw,
+  },
+  {
+    id: 'wireless-manager',
+    fileName: 'WirelessCarManager.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/wireless/WirelessCarManager.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/wireless/WirelessCarManager.kt',
+    summaryAr: 'اكتشاف شاشات السيارات عبر Wi-Fi/NSD وحفظ السيارات المتصلة في DataStore.',
+    summaryEn: 'NSD/mDNS wireless car screen discovery, permission handling, and RememberedCar persistence.',
+    content: wirelessCarManagerRaw,
+  },
+  {
+    id: 'car-care-models',
+    fileName: 'CarCareModels.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/care/CarCareModels.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/care/CarCareModels.kt',
+    summaryAr: 'وحدة العناية بالسيارة: الصيانة والبنزين (كم/لتر) والمصاريف والورش و SOS مخزنة في DataStore.',
+    summaryEn: 'DataStore JSON repository for maintenance, fuel (km/L), expenses, workshops, SOS, and oil/milestone reminders.',
+    content: carCareModelsRaw,
+  },
+  {
+    id: 'connection-state',
+    fileName: 'ConnectionStateHolder.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/connection/ConnectionStateHolder.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/connection/ConnectionStateHolder.kt',
+    summaryAr: 'إدارة حالة الاتصال عبر StateFlow و ConnectionPhase و WirelessPhase.',
+    summaryEn: 'Reactive StateFlow<ConnectionSnapshot> state holder with ConnectionPhase and WirelessPhase enums.',
+    content: connectionStateRaw,
+  },
+  {
+    id: 'app-settings',
+    fileName: 'AppSettings.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/settings/AppSettings.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/settings/AppSettings.kt',
+    summaryAr: 'إعدادات الدقة ومعدل الإطارات والصوت و TLS وملفات السيارات عبر DataStore.',
+    summaryEn: 'DataStore Preferences settings repository covering display presets, audio routing, TLS role, and car profiles.',
+    content: appSettingsRaw,
+  },
+  {
+    id: 'diagnostic-logger',
+    fileName: 'DiagnosticLogger.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/diagnostics/DiagnosticLogger.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/diagnostics/DiagnosticLogger.kt',
+    summaryAr: 'مسجل الأحداث و Protocol Sniffer بالنظام الست عشري وعداد FPS ومشاركة السجلات عبر FileProvider.',
+    summaryEn: 'DiagnosticLogger ring buffer + file, Protocol Sniffer hex dump, FPS counter, crash marker, and FileProvider sharing.',
+    content: diagnosticLoggerRaw,
+  },
+  {
+    id: 'update-checker',
+    fileName: 'UpdateChecker.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/update/UpdateChecker.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/update/UpdateChecker.kt',
+    summaryAr: 'فاحص التحديثات من ملف JSON مع ملاحظات الإصدار بالعربية والإنجليزية.',
+    summaryEn: 'JSON update checker with semver comparison and Arabic/English release notes.',
+    content: updateCheckerRaw,
+  },
+  {
+    id: 'car-preview-activity',
+    fileName: 'CarPreviewActivity.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/CarPreviewActivity.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/CarPreviewActivity.kt',
+    summaryAr: 'شاشة معاينة حية لتشغيل جلسة Android Auto واختبار اللمس مباشرة على الهاتف بدون سيارة.',
+    summaryEn: 'Standalone debug Car Preview Activity running a real AA session with SurfaceView decode and touch forwarding.',
+    content: carPreviewActivityRaw,
+  },
+  {
+    id: 'dev-tools-activity',
+    fileName: 'DeveloperToolsActivity.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/DeveloperToolsActivity.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/DeveloperToolsActivity.kt',
+    summaryAr: 'شاشة أدوات المطور لعرض Protocol Sniffer و FPS وسجل الأحداث ومشاركتها.',
+    summaryEn: 'Developer Tools Activity displaying live FPS, Crash Marker, Protocol Sniffer hex stream, and log export.',
+    content: developerToolsActivityRaw,
+  },
+  {
+    id: 'ui-home',
+    fileName: 'HomeScreen.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/ui/screens/HomeScreen.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/ui/screens/HomeScreen.kt',
+    summaryAr: 'الشاشة الرئيسية بحلقة حالة متحركة ودليل الكابل والتبديل بين Android Auto ولوحة العدادات.',
+    summaryEn: 'Home screen with animated ConnectionPhase ring, USB cable guide, and AA/Dashboard mode switch.',
+    content: homeScreenRaw,
+  },
+  {
+    id: 'ui-setup',
+    fileName: 'SetupWizardScreen.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/ui/screens/SetupWizardScreen.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/ui/screens/SetupWizardScreen.kt',
+    summaryAr: 'معالج الإعداد من 3 خطوات (الصلاحيات، خادم Android Auto والشهادة، التوصيل بالسيارة).',
+    summaryEn: '3-step Setup Wizard covering permissions, Android Auto Head Unit Server + certificate check, and connection.',
+    content: setupWizardRaw,
+  },
+  {
+    id: 'ui-nearby',
+    fileName: 'NearbyCarsScreen.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/ui/screens/NearbyCarsScreen.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/ui/screens/NearbyCarsScreen.kt',
+    summaryAr: 'شاشة السيارات القريبة مع مؤشر المسح وشارة «سيارتك» والاتصال اليدوي عبر TCP.',
+    summaryEn: 'Nearby car discovery screen with scanning indicator, Your Car badges, remembered cars, and manual TCP connect.',
+    content: nearbyCarsRaw,
+  },
+  {
+    id: 'ui-care',
+    fileName: 'CarCareScreen.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/ui/screens/CarCareScreen.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/ui/screens/CarCareScreen.kt',
+    summaryAr: 'شاشة العناية بالسيارة: الملخص والصيانة والبنزين والمصاريف والورش والطوارئ SOS.',
+    summaryEn: 'Car Care tabbed screen: Summary, Maintenance, Fuel (km/L), Expenses, Workshops, and one-tap SOS.',
+    content: carCareScreenRaw,
+  },
+  {
+    id: 'ui-settings',
+    fileName: 'SettingsScreen.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/ui/screens/SettingsScreen.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/ui/screens/SettingsScreen.kt',
+    summaryAr: 'شاشة الإعدادات الشاملة للفيديو والصوت والملفات والتحديثات وخيارات TLS المتقدمة.',
+    summaryEn: 'Full Settings screen for connection, video, audio, car profiles, updates, and advanced AA/TLS configuration.',
+    content: settingsScreenRaw,
+  },
+  {
+    id: 'ui-help-about',
+    fileName: 'HelpAndAboutScreens.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/ui/screens/HelpAndAboutScreens.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/ui/screens/HelpAndAboutScreens.kt',
+    summaryAr: 'شاشات الأسئلة الشائعة وحول التطبيق ومعاينة لوحة العدادات.',
+    summaryEn: 'FAQ Help screen, About screen, and Dashboard preview screen.',
+    content: helpAboutScreensRaw,
+  },
+  {
+    id: 'ui-theme',
+    fileName: 'Theme.kt',
+    path: 'android/app/src/main/java/dev/drivebridge/app/ui/theme/Theme.kt',
+    zipPath: 'app/src/main/java/dev/drivebridge/app/ui/theme/Theme.kt',
+    summaryAr: 'ألوان وثيم Material 3 الداكن الخاص بتطبيق DriveBridge.',
+    summaryEn: 'Original dark automotive Material 3 Compose color scheme for DriveBridge.',
+    content: themeKtRaw,
   },
   {
     id: 'manifest',
     fileName: 'AndroidManifest.xml',
     path: 'android/app/src/main/AndroidManifest.xml',
     zipPath: 'app/src/main/AndroidManifest.xml',
-    summaryAr: 'ملف إعدادات أندرويد: قفل أفقي، دعم RTL، الصلاحيات، خدمة الإشعارات، وفلتر USB AOA.',
-    summaryEn: 'Android manifest configuring sensorLandscape lock, RTL support, permissions, NotificationListenerService, and USB AOA filter.',
+    summaryAr: 'ملف AndroidManifest بالصلاحيات وفلتر USB AOA و ForegroundService و FileProvider.',
+    summaryEn: 'AndroidManifest declaring permissions, USB AOA intent filter, foregroundServiceType, and FileProvider.',
     content: androidManifestRaw,
+  },
+  {
+    id: 'strings-ar',
+    fileName: 'values-ar/strings.xml',
+    path: 'android/app/src/main/res/values-ar/strings.xml',
+    zipPath: 'app/src/main/res/values-ar/strings.xml',
+    summaryAr: 'النصوص العربية الكاملة لتطبيق DriveBridge.',
+    summaryEn: 'Complete Arabic (RTL) string resources.',
+    content: stringsArRaw,
+  },
+  {
+    id: 'strings-en',
+    fileName: 'values/strings.xml',
+    path: 'android/app/src/main/res/values/strings.xml',
+    zipPath: 'app/src/main/res/values/strings.xml',
+    summaryAr: 'النصوص الإنجليزية الكاملة لتطبيق DriveBridge.',
+    summaryEn: 'Complete English string resources.',
+    content: stringsEnRaw,
+  },
+  {
+    id: 'accessory-filter',
+    fileName: 'accessory_filter.xml',
+    path: 'android/app/src/main/res/xml/accessory_filter.xml',
+    zipPath: 'app/src/main/res/xml/accessory_filter.xml',
+    summaryAr: 'فلتر USB Open Accessory للتشغيل التلقائي عند توصيل كابل السيارة.',
+    summaryEn: 'USB Open Accessory filter for auto-launch on USB_ACCESSORY_ATTACHED.',
+    content: accessoryFilterRaw,
+  },
+  {
+    id: 'file-paths',
+    fileName: 'file_paths.xml',
+    path: 'android/app/src/main/res/xml/file_paths.xml',
+    zipPath: 'app/src/main/res/xml/file_paths.xml',
+    summaryAr: 'مسارات FileProvider لمشاركة ملفات السجلات و Protocol Sniffer.',
+    summaryEn: 'FileProvider paths enabling secure log & sniffer bundle sharing.',
+    content: filePathsRaw,
+  },
+  {
+    id: 'launcher-icon',
+    fileName: 'ic_launcher_drivebridge.xml',
+    path: 'android/app/src/main/res/drawable/ic_launcher_drivebridge.xml',
+    zipPath: 'app/src/main/res/drawable/ic_launcher_drivebridge.xml',
+    summaryAr: 'أيقونة متجهة أصلية لتطبيق DriveBridge.',
+    summaryEn: 'Original vector launcher icon for DriveBridge.',
+    content: icLauncherRaw,
+  },
+  {
+    id: 'themes-xml',
+    fileName: 'themes.xml',
+    path: 'android/app/src/main/res/values/themes.xml',
+    zipPath: 'app/src/main/res/values/themes.xml',
+    summaryAr: 'ثيم نافذة أندرويد الداكن بدون شريط عنوان.',
+    summaryEn: 'Dark Material NoActionBar Android window theme.',
+    content: themesXmlRaw,
   },
   {
     id: 'app-gradle',
     fileName: 'app/build.gradle.kts',
     path: 'android/app/build.gradle.kts',
     zipPath: 'app/build.gradle.kts',
-    summaryAr: 'ملف بناء Gradle للتطبيق (Compose Material 3، minSdk 26، targetSdk 35) لتوليد ملف APK.',
-    summaryEn: 'Android app Gradle script (Jetpack Compose Material 3, minSdk 26, targetSdk 35) ready for APK compilation.',
+    summaryAr: 'إعدادات وحدة app (Compose Material 3، DataStore، Coroutines، minSdk 26، targetSdk 35).',
+    summaryEn: 'App Gradle module configuring Compose Material 3, DataStore, Coroutines, minSdk 26, targetSdk 35.',
     content: appBuildGradleRaw,
   },
   {
@@ -162,8 +400,8 @@ export const KOTLIN_PROJECT_FILES: KotlinSourceFile[] = [
     fileName: 'build.gradle.kts',
     path: 'android/build.gradle.kts',
     zipPath: 'build.gradle.kts',
-    summaryAr: 'ملف Gradle الرئيسي وإصدارات AGP 8.7 و Kotlin 2.0.',
-    summaryEn: 'Root Gradle build configuration pinning AGP 8.7.2 and Kotlin 2.0.21.',
+    summaryAr: 'ملف Gradle الرئيسي بإصدارات AGP 8.7.2 و Kotlin 2.0.21.',
+    summaryEn: 'Root Gradle file pinning AGP 8.7.2 and Kotlin 2.0.21.',
     content: rootBuildGradleRaw,
   },
   {
@@ -171,8 +409,8 @@ export const KOTLIN_PROJECT_FILES: KotlinSourceFile[] = [
     fileName: 'settings.gradle.kts',
     path: 'android/settings.gradle.kts',
     zipPath: 'settings.gradle.kts',
-    summaryAr: 'تعريف مستودعات Google/Maven Central واسم مشروع ProtonSaga2025Cockpit.',
-    summaryEn: 'Gradle settings declaring Google/Maven repositories and :app module.',
+    summaryAr: 'تعريف مستودعات Google/Maven واسم مشروع DriveBridge.',
+    summaryEn: 'Gradle settings declaring repositories and DriveBridge :app module.',
     content: settingsGradleRaw,
   },
   {
@@ -180,35 +418,17 @@ export const KOTLIN_PROJECT_FILES: KotlinSourceFile[] = [
     fileName: 'gradle.properties',
     path: 'android/gradle.properties',
     zipPath: 'gradle.properties',
-    summaryAr: 'إعدادات ذاكرة JVM و AndroidX لبناء APK بسلاسة.',
-    summaryEn: 'Gradle JVM memory and AndroidX build flags.',
+    summaryAr: 'إعدادات ذاكرة JVM و AndroidX لبناء APK.',
+    summaryEn: 'Gradle JVM memory and AndroidX flags.',
     content: gradlePropertiesRaw,
-  },
-  {
-    id: 'themes-xml',
-    fileName: 'themes.xml',
-    path: 'android/app/src/main/res/values/themes.xml',
-    zipPath: 'app/src/main/res/values/themes.xml',
-    summaryAr: 'ثيم العرض الداكن الكامل للشاشة بدون أشرطة نظام.',
-    summaryEn: 'Fullscreen OLED dark NoActionBar Android theme.',
-    content: themesXmlRaw,
-  },
-  {
-    id: 'launcher-icon',
-    fileName: 'ic_launcher_proton.xml',
-    path: 'android/app/src/main/res/drawable/ic_launcher_proton.xml',
-    zipPath: 'app/src/main/res/drawable/ic_launcher_proton.xml',
-    summaryAr: 'أيقونة تطبيق Proton Saga 2025 Cockpit لملف APK.',
-    summaryEn: 'Vector Android launcher icon for Proton Saga 2025 Cockpit APK.',
-    content: icLauncherProtonRaw,
   },
   {
     id: 'proguard-rules',
     fileName: 'proguard-rules.pro',
     path: 'android/app/proguard-rules.pro',
     zipPath: 'app/proguard-rules.pro',
-    summaryAr: 'قواعد ProGuard لحماية حزم التطبيق عند البناء.',
-    summaryEn: 'ProGuard keep rules for release APK compilation.',
+    summaryAr: 'قواعد ProGuard لحماية حزمة dev.drivebridge.app.',
+    summaryEn: 'ProGuard keep rules for dev.drivebridge.app.',
     content: proguardRulesRaw,
   },
   {
@@ -216,8 +436,8 @@ export const KOTLIN_PROJECT_FILES: KotlinSourceFile[] = [
     fileName: 'build-apk.yml',
     path: 'android/.github/workflows/build-apk.yml',
     zipPath: '.github/workflows/build-apk.yml',
-    summaryAr: 'سير عمل GitHub Actions لبناء وتنزيل ملف APK تلقائياً سحابياً بدون تثبيت Android Studio.',
-    summaryEn: 'GitHub Actions cloud workflow that automatically compiles and publishes app-debug.apk without local Android Studio.',
+    summaryAr: 'سير عمل GitHub Actions لبناء APK أصلي لـ DriveBridge سحابياً.',
+    summaryEn: 'GitHub Actions workflow compiling the native DriveBridge APK automatically.',
     content: githubApkWorkflowRaw,
   },
 ];

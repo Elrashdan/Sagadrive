@@ -1,0 +1,157 @@
+package dev.drivebridge.app.video
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.view.Surface
+import dev.drivebridge.app.diagnostics.DiagnosticLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class EncodedVideoPacket(
+    val data: ByteArray,
+    val presentationTimeUs: Long,
+    val isConfig: Boolean,
+    val isKeyFrame: Boolean,
+)
+
+/**
+ * Hardware-accelerated MediaCodec H.264 Baseline encoder producing frames for the car display.
+ * Automatically retries configure() without profile/bitrate hints if a device codec rejects them.
+ */
+class CarVideoEncoder(private val logger: DiagnosticLogger) {
+    private var codec: MediaCodec? = null
+    private var drainJob: Job? = null
+
+    @Volatile
+    var inputSurface: Surface? = null
+        private set
+
+    fun start(
+        scope: CoroutineScope,
+        width: Int,
+        height: Int,
+        fps: Int,
+        bitrateBps: Int = 3_500_000,
+        onEncodedFrame: (EncodedVideoPacket) -> Unit,
+    ): Surface? {
+        stop()
+
+        val alignedW = (width / 16).coerceAtLeast(30) * 16
+        val alignedH = (height / 16).coerceAtLeast(20) * 16
+        val safeFps = fps.coerceIn(15, 60)
+
+        val encoder = try {
+            configureEncoder(alignedW, alignedH, safeFps, bitrateBps, includeProfileHints = true)
+        } catch (primaryErr: Throwable) {
+            logger.w(
+                "CarVideoEncoder",
+                "Primary H.264 Baseline configure failed (${primaryErr.message}); retrying without profile hints"
+            )
+            try {
+                configureEncoder(alignedW, alignedH, safeFps, bitrateBps, includeProfileHints = false)
+            } catch (fallbackErr: Throwable) {
+                logger.e("CarVideoEncoder", "H.264 encoder configure failed completely", fallbackErr)
+                return null
+            }
+        }
+
+        return runCatching {
+            val surface = encoder.createInputSurface()
+            encoder.start()
+            codec = encoder
+            inputSurface = surface
+            logger.i("CarVideoEncoder", "Started H.264 encoder ${alignedW}x${alignedH}@${safeFps}fps")
+
+            drainJob = scope.launch(Dispatchers.IO) {
+                val info = MediaCodec.BufferInfo()
+                while (isActive) {
+                    val outIndex = try {
+                        encoder.dequeueOutputBuffer(info, 15_000L)
+                    } catch (err: Throwable) {
+                        if (isActive) logger.w("CarVideoEncoder", "Encoder dequeue ended: ${err.message}")
+                        break
+                    }
+                    if (outIndex >= 0) {
+                        val outBuf = encoder.getOutputBuffer(outIndex)
+                        if (outBuf != null && info.size > 0) {
+                            outBuf.position(info.offset)
+                            outBuf.limit(info.offset + info.size)
+                            val bytes = ByteArray(info.size)
+                            outBuf.get(bytes)
+                            val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            if (!isConfig) {
+                                logger.recordEncodedCarFrame()
+                            }
+                            onEncodedFrame(
+                                EncodedVideoPacket(
+                                    data = bytes,
+                                    presentationTimeUs = info.presentationTimeUs,
+                                    isConfig = isConfig,
+                                    isKeyFrame = isKey,
+                                )
+                            )
+                        }
+                        encoder.releaseOutputBuffer(outIndex, false)
+                    }
+                }
+            }
+            surface
+        }.onFailure { err ->
+            logger.e("CarVideoEncoder", "Failed to start encoder surface", err)
+            runCatching { encoder.release() }
+            stop()
+        }.getOrNull()
+    }
+
+    private fun configureEncoder(
+        width: Int,
+        height: Int,
+        fps: Int,
+        bitrateBps: Int,
+        includeProfileHints: Boolean,
+    ): MediaCodec {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            if (includeProfileHints) {
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                setInteger(
+                    MediaFormat.KEY_BITRATE_MODE,
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
+                )
+            }
+        }
+        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            return encoder
+        } catch (err: Throwable) {
+            runCatching { encoder.release() }
+            throw err
+        }
+    }
+
+    fun stop() {
+        drainJob?.cancel()
+        drainJob = null
+        val surface = inputSurface
+        inputSurface = null
+        val encoder = codec
+        codec = null
+        if (encoder != null) {
+            runCatching { encoder.signalEndOfInputStream() }
+            runCatching { encoder.stop() }
+            runCatching { encoder.release() }
+            logger.i("CarVideoEncoder", "Stopped H.264 encoder")
+        }
+        runCatching { surface?.release() }
+    }
+}

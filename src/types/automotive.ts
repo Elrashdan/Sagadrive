@@ -101,6 +101,7 @@ export interface TripStats {
   distanceKm: number;
   movingSeconds: number;
   averageSpeedKmh: number;
+  avgConsumptionL100: number | null;
   maxRpm: number;
   maxSpeedKmh: number;
   stationarySeconds: number;

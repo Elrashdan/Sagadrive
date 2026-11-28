@@ -147,6 +147,7 @@ export interface Dictionary {
     subtitleManual: string;
     distanceLabel: string;
     avgSpeedLabel: string;
+    fuelConsumptionLabel: string;
     maxRpmLabel: string;
     drivingTime: string;
     topSpeed: string;
@@ -154,6 +155,9 @@ export interface Dictionary {
     resetTrip: string;
     continueDriving: string;
     tripResetToast: string;
+    downloadCsv: string;
+    csvDownloaded: string;
+    csvDownloadedToast: string;
   };
 }
 
@@ -310,6 +314,7 @@ export const TRANSLATIONS: Record<AppLanguage, Dictionary> = {
       subtitleManual: 'إحصائيات الأداء المباشرة للرحلة الجارية (تظهر تلقائياً عند التوقف 5 دقائق)',
       distanceLabel: 'المسافة المقطوعة',
       avgSpeedLabel: 'متوسط السرعة',
+      fuelConsumptionLabel: 'استهلاك الوقود',
       maxRpmLabel: 'أقصى دورات محرك',
       drivingTime: 'مدة القيادة',
       topSpeed: 'أقصى سرعة',
@@ -317,6 +322,9 @@ export const TRANSLATIONS: Record<AppLanguage, Dictionary> = {
       resetTrip: 'بدء رحلة جديدة',
       continueDriving: 'متابعة القيادة',
       tripResetToast: 'تم تصفير عداد الرحلة لبدء جلسة جديدة',
+      downloadCsv: 'تحميل CSV',
+      csvDownloaded: 'تم التحميل',
+      csvDownloadedToast: 'تم تصدير إحصائيات الرحلة إلى ملف CSV بنجاح',
     },
   },
   en: {
@@ -471,6 +479,7 @@ export const TRANSLATIONS: Record<AppLanguage, Dictionary> = {
       subtitleManual: 'Live current session statistics (auto-displays after 5 minutes at 0 km/h)',
       distanceLabel: 'Distance Covered',
       avgSpeedLabel: 'Average Speed',
+      fuelConsumptionLabel: 'Fuel Consumption',
       maxRpmLabel: 'Max RPM Reached',
       drivingTime: 'Driving Time',
       topSpeed: 'Top Speed',
@@ -478,6 +487,9 @@ export const TRANSLATIONS: Record<AppLanguage, Dictionary> = {
       resetTrip: 'Start New Trip',
       continueDriving: 'Continue Driving',
       tripResetToast: 'Trip counters reset for a new driving session',
+      downloadCsv: 'Download CSV',
+      csvDownloaded: 'Downloaded',
+      csvDownloadedToast: 'Trip statistics exported as CSV',
     },
   },
 };

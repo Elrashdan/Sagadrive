@@ -2,94 +2,102 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
-    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Advertise USB Accessory (AOA) capability so Android shows our app when plugging into the car -->
     <uses-feature
         android:name="android.hardware.usb.accessory"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
 
     <queries>
-        <!-- Android Auto & Head Unit Reloaded -->
-        <package android:name="gb.xxy.hr" />
-        <package android:name="gb.xxy.trial" />
         <package android:name="com.google.android.projection.gearhead" />
-        <!-- CarbitLink / EasyConnection (Proton Saga Factory 7-inch Head Unit) -->
-        <package android:name="net.easyconn" />
-        <package android:name="com.carbitlink.easyconnection" />
-        <package android:name="net.easyconn.carman.neutral.pad" />
-        <package android:name="com.carbit.carlink" />
-        <!-- Navigation, Messaging & Media Apps -->
-        <package android:name="com.google.android.apps.maps" />
-        <package android:name="com.spotify.music" />
-        <package android:name="com.google.android.apps.youtube.music" />
-        <package android:name="com.android.vending" />
-        <package android:name="com.whatsapp" />
-        <package android:name="org.telegram.messenger" />
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
     </queries>
 
     <application
+        android:name=".DriveBridgeApp"
         android:allowBackup="true"
-        android:hardwareAccelerated="true"
-        android:icon="@drawable/ic_launcher_proton"
-        android:label="Proton Saga 2025 Cockpit"
-        android:persistent="true"
+        android:icon="@drawable/ic_launcher_drivebridge"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_launcher_drivebridge"
         android:supportsRtl="true"
-        android:theme="@style/Theme.ProtonSagaHeadUnit"
+        android:theme="@style/Theme.DriveBridge"
         android:usesCleartextTraffic="true">
-
-        <service
-            android:name=".call.CarCallOverlayService"
-            android:exported="false"
-            android:foregroundServiceType="phoneCall" />
-
-        <service
-            android:name=".notifications.CarNotificationListenerService"
-            android:exported="true"
-            android:label="Proton Saga Notifications &amp; Voice Reply"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboardHidden|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"
-            android:resizeableActivity="true"
-            android:screenOrientation="unspecified">
+            android:configChanges="orientation|screenSize|keyboardHidden|locale|layoutDirection">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.CAR_MODE" />
-                <category android:name="android.intent.category.CAR_DOCK" />
-                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-
-            <!-- Intercepts Car USB Connection so Android lets you pick this app instead of CarbitLink -->
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
             </intent-filter>
-
             <meta-data
                 android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
                 android:resource="@xml/accessory_filter" />
         </activity>
+
+        <activity
+            android:name=".CarPreviewActivity"
+            android:exported="false"
+            android:label="@string/car_preview_title"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
+            android:name=".DeveloperToolsActivity"
+            android:exported="false"
+            android:label="@string/dev_tools_title"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <service
+            android:name=".service.UsbLinkForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|location|microphone" />
+
+        <receiver
+            android:name=".link.UsbAccessoryReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_ACCESSORY_DETACHED" />
+                <action android:name="dev.drivebridge.app.USB_PERMISSION" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
     </application>
 </manifest>

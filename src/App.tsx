@@ -321,6 +321,7 @@ function createEmptyTrip(): TripStats {
     distanceKm: 0,
     movingSeconds: 0,
     averageSpeedKmh: 0,
+    avgConsumptionL100: null,
     maxRpm: 0,
     maxSpeedKmh: 0,
     stationarySeconds: 0,
@@ -905,9 +906,15 @@ export default function App() {
       fuelSumRef.current.samples += 1;
     }
 
+    const liveAvgConsumptionL100 =
+      fuelSumRef.current.samples > 0
+        ? Number((fuelSumRef.current.totalL100 / fuelSumRef.current.samples).toFixed(1))
+        : null;
+
     setTripStats((prev) => {
       const nextMaxRpm = Math.max(prev.maxRpm, telemetry.rpm);
       const nextMaxSpeed = Math.max(prev.maxSpeedKmh, telemetry.speedKmh);
+      const nextAvgConsumption = liveAvgConsumptionL100 ?? prev.avgConsumptionL100;
 
       if (telemetry.speedKmh > 0) {
         stationarySinceRef.current = null;
@@ -923,6 +930,7 @@ export default function App() {
           distanceKm: nextDistanceKm,
           movingSeconds: nextMovingSeconds,
           averageSpeedKmh: nextAvgSpeed,
+          avgConsumptionL100: nextAvgConsumption,
           maxRpm: nextMaxRpm,
           maxSpeedKmh: nextMaxSpeed,
           stationarySeconds: 0,
@@ -949,6 +957,7 @@ export default function App() {
 
       return {
         ...prev,
+        avgConsumptionL100: nextAvgConsumption,
         maxRpm: nextMaxRpm,
         stationarySeconds: Math.floor(stationaryMs / 1000),
       };
@@ -2050,10 +2059,12 @@ export default function App() {
         lang={lang}
         stats={tripStats}
         history={tripHistory}
+        currentRouteName={lang === 'ar' ? gps.roadNameAr : gps.roadNameEn}
         t={t}
         onResetTrip={handleResetTrip}
         onDeleteHistoryItem={handleDeleteHistoryItem}
         onClearHistory={handleClearTripHistory}
+        onCsvDownloaded={showToast}
         onClose={() => setTripModalOpen(false)}
       />
 

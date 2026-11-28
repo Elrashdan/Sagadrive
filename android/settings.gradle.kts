@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ProtonSaga2025Cockpit"
+rootProject.name = "DriveBridge"
 include(":app")

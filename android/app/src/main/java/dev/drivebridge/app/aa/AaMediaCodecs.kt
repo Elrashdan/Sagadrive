@@ -1,0 +1,272 @@
+package dev.drivebridge.app.aa
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.media.MediaRecorder
+import android.view.Surface
+import dev.drivebridge.app.diagnostics.DiagnosticLogger
+import dev.drivebridge.app.settings.AudioRoute
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.tan
+
+class AaVideoDecoder(private val logger: DiagnosticLogger) {
+    private var codec: MediaCodec? = null
+    private val bufferInfo = MediaCodec.BufferInfo()
+    private var configured = false
+
+    @Synchronized
+    fun start(surface: Surface, width: Int, height: Int) {
+        stop()
+        runCatching {
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
+            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            decoder.configure(format, surface, null, 0)
+            decoder.start()
+            codec = decoder
+            configured = true
+            logger.i("AaVideoDecoder", "Started H.264 decoder ${width}x${height}")
+        }.onFailure { err ->
+            logger.e("AaVideoDecoder", "Failed to start H.264 decoder", err)
+            stop()
+        }
+    }
+
+    @Synchronized
+    fun decodeFrame(data: ByteArray, presentationTimeUs: Long) {
+        val decoder = codec ?: return
+        if (!configured || data.isEmpty()) return
+
+        runCatching {
+            val inputIndex = decoder.dequeueInputBuffer(8_000L)
+            if (inputIndex >= 0) {
+                val inputBuf = decoder.getInputBuffer(inputIndex)
+                if (inputBuf != null) {
+                    inputBuf.clear()
+                    val count = minOf(data.size, inputBuf.capacity())
+                    inputBuf.put(data, 0, count)
+                    decoder.queueInputBuffer(inputIndex, 0, count, presentationTimeUs, 0)
+                }
+            }
+
+            var outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+            while (outIndex >= 0) {
+                decoder.releaseOutputBuffer(outIndex, true)
+                logger.recordDecodedVideoFrame()
+                outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+            }
+        }.onFailure { err ->
+            logger.w("AaVideoDecoder", "Decode frame error: ${err.message}")
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        configured = false
+        val decoder = codec
+        codec = null
+        if (decoder != null) {
+            runCatching { decoder.stop() }
+            runCatching { decoder.release() }
+            logger.i("AaVideoDecoder", "Stopped H.264 decoder")
+        }
+    }
+}
+
+class AaAudioPlayer(
+    private val context: Context,
+    private val logger: DiagnosticLogger,
+) {
+    private val tracks = mutableMapOf<Int, AudioTrack>()
+    private var currentRoute: AudioRoute = AudioRoute.BLUETOOTH_OR_SPEAKER
+
+    fun setAudioRoute(route: AudioRoute) {
+        currentRoute = route
+        applyRoutingToAllTracks()
+    }
+
+    @Synchronized
+    fun writePcm(channelId: Int, pcmData: ByteArray) {
+        if (pcmData.isEmpty()) return
+        val track = tracks.getOrPut(channelId) { createTrackForChannel(channelId) ?: return }
+        runCatching {
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                track.play()
+            }
+            track.write(pcmData, 0, pcmData.size, AudioTrack.WRITE_NON_BLOCKING)
+        }.onFailure { err ->
+            logger.w("AaAudioPlayer", "PCM write failed on channel $channelId: ${err.message}")
+        }
+    }
+
+    private fun createTrackForChannel(channelId: Int): AudioTrack? {
+        val isMedia = channelId == AaChannels.MEDIA_AUDIO
+        val sampleRate = if (isMedia) 48000 else 16000
+        val channelMask = if (isMedia) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+        val usage = if (isMedia) {
+            AudioAttributes.USAGE_MEDIA
+        } else {
+            AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+        }
+
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            channelMask,
+            AudioFormat.ENCODING_PCM_16BIT,
+        ).coerceAtLeast(4096)
+
+        return runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(usage)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(channelMask)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf * 2)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+                .also { applyRouting(it) }
+        }.onFailure { err ->
+            logger.e("AaAudioPlayer", "Failed to create AudioTrack for ch=$channelId", err)
+        }.getOrNull()
+    }
+
+    private fun applyRoutingToAllTracks() {
+        tracks.values.forEach { applyRouting(it) }
+    }
+
+    private fun applyRouting(track: AudioTrack) {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val preferred: AudioDeviceInfo? = when (currentRoute) {
+            AudioRoute.ALWAYS_SPEAKER -> outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            }
+            AudioRoute.BLUETOOTH_OR_SPEAKER -> outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            } ?: outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            }
+        }
+        runCatching { track.preferredDevice = preferred }
+    }
+
+    @Synchronized
+    fun stopAll() {
+        tracks.values.forEach { track ->
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
+        tracks.clear()
+    }
+}
+
+class AaMicCapture(private val logger: DiagnosticLogger) {
+    private var recorder: AudioRecord? = null
+    private var captureJob: Job? = null
+
+    @SuppressLint("MissingPermission")
+    fun start(scope: CoroutineScope, onPcmChunk: (ByteArray) -> Unit) {
+        stop()
+        val sampleRate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        ).coerceAtLeast(3200)
+
+        val audioRecord = runCatching {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2,
+            )
+        }.onFailure { err ->
+            logger.e("AaMicCapture", "Unable to initialize AudioRecord", err)
+        }.getOrNull() ?: return
+
+        if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+            audioRecord.release()
+            logger.w("AaMicCapture", "AudioRecord not initialized (check RECORD_AUDIO permission)")
+            return
+        }
+
+        recorder = audioRecord
+        audioRecord.startRecording()
+        captureJob = scope.launch(Dispatchers.IO) {
+            val buffer = ByteArray(minBuf)
+            logger.i("AaMicCapture", "Microphone capture started (16kHz mono)")
+            while (isActive) {
+                val read = audioRecord.read(buffer, 0, buffer.size)
+                if (read > 0) {
+                    onPcmChunk(buffer.copyOf(read))
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        captureJob?.cancel()
+        captureJob = null
+        val rec = recorder
+        recorder = null
+        if (rec != null) {
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+            logger.i("AaMicCapture", "Microphone capture stopped")
+        }
+    }
+}
+
+/**
+ * Computes night mode from geographic coordinates using NOAA sunrise/sunset approximation,
+ * falling back to local wall-clock hours (18:30–06:00) when location is unavailable.
+ */
+object NightModeCalculator {
+    fun isNightNow(latitude: Double?, longitude: Double?): Boolean {
+        val cal = Calendar.getInstance()
+        val localHour = cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60.0
+        if (latitude == null || longitude == null) {
+            return localHour < 6.0 || localHour >= 18.5
+        }
+        val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        val tzOffsetHours = TimeZone.getDefault().getOffset(cal.timeInMillis) / 3_600_000.0
+        val declRad = Math.toRadians(23.44 * sin(Math.toRadians((360.0 / 365.0) * (dayOfYear - 81))))
+        val latRad = Math.toRadians(latitude.coerceIn(-65.0, 65.0))
+        val cosH = (cos(Math.toRadians(90.833)) / (cos(latRad) * cos(declRad))) -
+            (tan(latRad) * tan(declRad))
+        if (cosH >= 1.0) return true
+        if (cosH <= -1.0) return false
+        val halfDayHours = Math.toDegrees(acos(cosH)) / 15.0
+        val solarNoon = 12.0 - (longitude / 15.0) + tzOffsetHours
+        val sunrise = solarNoon - halfDayHours
+        val sunset = solarNoon + halfDayHours
+        return localHour < sunrise || localHour >= sunset
+    }
+}
