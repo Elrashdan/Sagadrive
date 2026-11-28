@@ -16,6 +16,8 @@ import rootBuildGradleRaw from '../../android/build.gradle.kts?raw';
 import gradlePropertiesRaw from '../../android/gradle.properties?raw';
 import appBuildGradleRaw from '../../android/app/build.gradle.kts?raw';
 import themesXmlRaw from '../../android/app/src/main/res/values/themes.xml?raw';
+import icLauncherProtonRaw from '../../android/app/src/main/res/drawable/ic_launcher_proton.xml?raw';
+import proguardRulesRaw from '../../android/app/proguard-rules.pro?raw';
 import githubApkWorkflowRaw from '../../android/.github/workflows/build-apk.yml?raw';
 
 export interface KotlinSourceFile {
@@ -190,6 +192,24 @@ export const KOTLIN_PROJECT_FILES: KotlinSourceFile[] = [
     summaryAr: 'ثيم العرض الداكن الكامل للشاشة بدون أشرطة نظام.',
     summaryEn: 'Fullscreen OLED dark NoActionBar Android theme.',
     content: themesXmlRaw,
+  },
+  {
+    id: 'launcher-icon',
+    fileName: 'ic_launcher_proton.xml',
+    path: 'android/app/src/main/res/drawable/ic_launcher_proton.xml',
+    zipPath: 'app/src/main/res/drawable/ic_launcher_proton.xml',
+    summaryAr: 'أيقونة تطبيق Proton Saga 2025 Cockpit لملف APK.',
+    summaryEn: 'Vector Android launcher icon for Proton Saga 2025 Cockpit APK.',
+    content: icLauncherProtonRaw,
+  },
+  {
+    id: 'proguard-rules',
+    fileName: 'proguard-rules.pro',
+    path: 'android/app/proguard-rules.pro',
+    zipPath: 'app/proguard-rules.pro',
+    summaryAr: 'قواعد ProGuard لحماية حزم التطبيق عند البناء.',
+    summaryEn: 'ProGuard keep rules for release APK compilation.',
+    content: proguardRulesRaw,
   },
   {
     id: 'github-apk-workflow',

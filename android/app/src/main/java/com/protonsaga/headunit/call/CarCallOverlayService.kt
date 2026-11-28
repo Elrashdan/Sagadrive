@@ -66,6 +66,7 @@ class CarCallOverlayService : Service() {
             nm.createNotificationChannel(channel)
 
             val notification = Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setContentTitle("Proton Saga 2025 Cockpit")
                 .setContentText("Active Call Overlay & Anti-Kill Protection")
                 .setOngoing(true)
