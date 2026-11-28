@@ -2,8 +2,6 @@ package dev.drivebridge.app.video
 
 import android.app.Presentation
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -126,7 +124,7 @@ class AaCarPresentation(
 
 /**
  * Custom Canvas automotive speedometer & cockpit dashboard Presentation,
- * optionally loading offline map tiles from assets/tiles/{z}/{x}/{y}.png.
+ * showing speed (phone GPS on Carbit screens) and a heading marker.
  */
 class DashboardPresentation(
     outerContext: Context,
@@ -205,10 +203,6 @@ class DashboardCanvasView(
         style = Paint.Style.FILL
     }
 
-    private val offlineTile: Bitmap? = runCatching {
-        context.assets.open("tiles/12/2398/1685.png").use { BitmapFactory.decodeStream(it) }
-    }.getOrNull()
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -233,19 +227,11 @@ class DashboardCanvasView(
         val lampsText = if (state.headlampsOn) "LIGHTS ON" else "LIGHTS AUTO"
         canvas.drawText("ODO ${state.odometerKm} km · $lampsText", cx, h - 32f, labelPaint)
 
-        // Right cockpit panel: Offline map tile or synthetic road grid
+        // Right cockpit panel: road grid with a heading marker (no map tiles are bundled).
         val mapRect = RectF(w * 0.52f, 28f, w - 28f, h - 28f)
         canvas.drawRoundRect(mapRect, 28f, 28f, panelPaint)
 
-        if (offlineTile != null) {
-            val dst = Rect(
-                mapRect.left.toInt() + 12,
-                mapRect.top.toInt() + 12,
-                mapRect.right.toInt() - 12,
-                mapRect.bottom.toInt() - 12,
-            )
-            canvas.drawBitmap(offlineTile, null, dst, null)
-        } else {
+        run {
             val step = 48f
             var gx = mapRect.left + step
             while (gx < mapRect.right) {
@@ -428,30 +414,12 @@ class CarDisplay(
     }
 
     companion object {
-        /** Mode-switch button in the top-right corner of the car screen (display pixels). */
-        fun switchButtonRect(displayWidth: Int, displayHeight: Int): Rect {
-            val h = (displayHeight * 0.11f).toInt().coerceAtLeast(40)
-            val w = (h * 2.6f).toInt()
-            val margin = h / 4
-            return Rect(displayWidth - w - margin, margin, displayWidth - margin, margin + h)
-        }
+        fun switchButtonRect(displayWidth: Int, displayHeight: Int): Rect =
+            CarScreenGeometry.switchButton(displayWidth, displayHeight).toRect()
 
-        /**
-         * Where the Android Auto picture lands on the car display for [fillMode]:
-         * FILL stretches, FIT letterboxes, AUTO_CROP covers and crops the overflow.
-         */
-        fun videoRect(displayWidth: Int, displayHeight: Int, videoWidth: Int, videoHeight: Int, fillMode: FillMode): Rect {
-            if (fillMode == FillMode.FILL || videoWidth <= 0 || videoHeight <= 0) {
-                return Rect(0, 0, displayWidth, displayHeight)
-            }
-            val sx = displayWidth.toFloat() / videoWidth
-            val sy = displayHeight.toFloat() / videoHeight
-            val scale = if (fillMode == FillMode.FIT) minOf(sx, sy) else maxOf(sx, sy)
-            val w = (videoWidth * scale).toInt()
-            val h = (videoHeight * scale).toInt()
-            val left = (displayWidth - w) / 2
-            val top = (displayHeight - h) / 2
-            return Rect(left, top, left + w, top + h)
-        }
+        fun videoRect(displayWidth: Int, displayHeight: Int, videoWidth: Int, videoHeight: Int, fillMode: FillMode): Rect =
+            CarScreenGeometry.videoBox(displayWidth, displayHeight, videoWidth, videoHeight, fillMode).toRect()
+
+        private fun CarScreenGeometry.Box.toRect() = Rect(left, top, right, bottom)
     }
 }

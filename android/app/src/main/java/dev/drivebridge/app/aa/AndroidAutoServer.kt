@@ -72,6 +72,11 @@ class AndroidAutoServer(
     private var lastCodecConfig: ByteArray? = null
     @Volatile
     private var videoProjected: Boolean = true
+    @Volatile
+    private var videoFrameCount: Long = 0L
+    @Volatile
+    private var serverScope: CoroutineScope? = null
+    private var resumeCheckJob: Job? = null
 
     fun attachVideoSurface(surface: Surface?, width: Int, height: Int) {
         activeSurface = surface
@@ -91,14 +96,30 @@ class AndroidAutoServer(
     fun setVideoProjected(projected: Boolean) {
         videoProjected = projected
         lastVideoFrameMs = System.currentTimeMillis()
+        resumeCheckJob?.cancel()
         if (!sessionConnected) return
-        sendEncrypted(
-            AaChannels.VIDEO,
-            false,
-            AaMessageType.VIDEO_FOCUS_INDICATION,
-            AaProtobuf.buildVideoFocusIndication(focusMode = if (projected) 1 else 2, unrequested = true),
-        )
+        sendVideoFocus(projected)
+        if (!projected) return
+        // Fallback if the phone does not resume video: ask again, then rebuild the session.
+        val framesBefore = videoFrameCount
+        resumeCheckJob = serverScope?.launch(Dispatchers.IO) {
+            delay(4_000L)
+            if (!videoProjected || videoFrameCount != framesBefore) return@launch
+            logger.w("AndroidAutoServer", "No video 4s after returning to Android Auto — re-sending video focus")
+            sendVideoFocus(true)
+            delay(6_000L)
+            if (!videoProjected || videoFrameCount != framesBefore) return@launch
+            logger.w("AndroidAutoServer", "Still no video after returning to Android Auto — reconnecting session")
+            closeCurrentTransport()
+        }
     }
+
+    private fun sendVideoFocus(projected: Boolean) = sendEncrypted(
+        AaChannels.VIDEO,
+        false,
+        AaMessageType.VIDEO_FOCUS_INDICATION,
+        AaProtobuf.buildVideoFocusIndication(focusMode = if (projected) 1 else 2, unrequested = true),
+    )
 
     fun start(
         scope: CoroutineScope,
@@ -106,6 +127,7 @@ class AndroidAutoServer(
         locationProvider: () -> Pair<Double?, Double?> = { null to null },
     ) {
         stop()
+        serverScope = scope
         reconnectBusJob = scope.launch(Dispatchers.IO) {
             AaReconnectBus.events.collect { reason ->
                 logger.i("AndroidAutoServer", "Reconnect requested: $reason")
@@ -432,7 +454,7 @@ class AndroidAutoServer(
                 if (msg.body.size > 8) {
                     val ts = readBigEndianLong(msg.body, 0)
                     val h264 = msg.body.copyOfRange(8, msg.body.size)
-                    lastVideoFrameMs = System.currentTimeMillis()
+                    lastVideoFrameMs = System.currentTimeMillis(); videoFrameCount++
                     videoDecoder.decodeFrame(h264, ts)
                     sendEncrypted(
                         AaChannels.VIDEO,
