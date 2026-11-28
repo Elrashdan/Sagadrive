@@ -1,0 +1,6 @@
+{
+  "name": "Proton Saga 2025 Cockpit",
+  "description": "Automotive-grade 7-inch horizontal car dashboard & infotainment launcher for Proton Saga 2025 with RTL Arabic/English localization, live OpenStreetMap navigation, Overpass road speed limits, and OBD2 ELM327 telemetry.",
+  "requestFramePermissions": ["geolocation", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

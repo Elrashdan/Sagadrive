@@ -1,0 +1,289 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  :root {
+    --font-ui: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-ui);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+}
+
+.font-telemetry {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth animated road lane lines */
+@keyframes laneFlow {
+  0% {
+    stroke-dashoffset: 48;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-lane-flow {
+  animation: laneFlow var(--lane-duration, 0.9s) linear infinite;
+}
+
+@keyframes overspeedPulse {
+  0%, 100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.75));
+  }
+  50% {
+    opacity: 0.45;
+    filter: drop-shadow(0 0 18px rgba(239, 68, 68, 0.95));
+  }
+}
+
+.animate-overspeed-glow {
+  animation: overspeedPulse 0.85s ease-in-out infinite;
+}
+
+/* Smooth fade + directional slide when GPS speed limit changes */
+@keyframes speedLimitSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes speedLimitSlideDown {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes speedLimitSignPop {
+  0% {
+    transform: scale(0.92);
+  }
+  55% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-speed-limit-up {
+  animation: speedLimitSlideUp 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-speed-limit-down {
+  animation: speedLimitSlideDown 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-speed-limit-pop {
+  animation: speedLimitSignPop 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Ambient Automotive Backdrop for Liquid Glass Refraction */
+.liquid-backdrop {
+  background-color: #e9eff7;
+  background-image:
+    radial-gradient(at 14% 12%, rgba(56, 189, 248, 0.24) 0px, transparent 48%),
+    radial-gradient(at 86% 18%, rgba(99, 102, 241, 0.16) 0px, transparent 46%),
+    radial-gradient(at 52% 92%, rgba(14, 165, 233, 0.18) 0px, transparent 52%);
+}
+
+.dark .liquid-backdrop {
+  background-color: #05070d;
+  background-image:
+    radial-gradient(at 15% 10%, rgba(14, 165, 233, 0.22) 0px, transparent 48%),
+    radial-gradient(at 85% 16%, rgba(59, 130, 246, 0.16) 0px, transparent 46%),
+    radial-gradient(at 50% 94%, rgba(6, 182, 212, 0.16) 0px, transparent 52%);
+}
+
+/* Liquid Glass Primary Panels */
+.liquid-glass {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(248, 250, 252, 0.62) 100%
+  );
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 0 rgba(15, 23, 42, 0.04),
+    0 12px 32px -12px rgba(15, 23, 42, 0.14);
+}
+
+.dark .liquid-glass {
+  background: linear-gradient(
+    150deg,
+    rgba(30, 38, 56, 0.66) 0%,
+    rgba(16, 20, 31, 0.56) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04),
+    0 18px 40px -14px rgba(0, 0, 0, 0.68);
+}
+
+/* Liquid Glass Dock Rail */
+.liquid-glass-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(241, 245, 249, 0.68) 100%
+  );
+  backdrop-filter: blur(32px) saturate(195%);
+  -webkit-backdrop-filter: blur(32px) saturate(195%);
+  box-shadow:
+    inset -1px 0 0 0 rgba(255, 255, 255, 0.75),
+    0 8px 28px rgba(15, 23, 42, 0.08);
+}
+
+.dark .liquid-glass-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(24, 30, 44, 0.74) 0%,
+    rgba(13, 16, 25, 0.68) 100%
+  );
+  box-shadow:
+    inset -1px 0 0 0 rgba(255, 255, 255, 0.12),
+    0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+/* Liquid Glass Floating Pill & Interactive Icon Tile */
+.liquid-glass-pill {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(241, 245, 249, 0.68) 100%
+  );
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 8px 20px -6px rgba(15, 23, 42, 0.18);
+}
+
+.dark .liquid-glass-pill {
+  background: linear-gradient(
+    145deg,
+    rgba(32, 41, 60, 0.76) 0%,
+    rgba(16, 21, 33, 0.68) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    0 10px 24px -6px rgba(0, 0, 0, 0.6);
+}
+
+.liquid-glass-tile {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(241, 245, 249, 0.52) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 6px 14px -6px rgba(15, 23, 42, 0.15);
+}
+
+.dark .liquid-glass-tile {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 8px 18px -8px rgba(0, 0, 0, 0.65);
+}
+
+.liquid-glass-tile:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+/* Custom sleek automotive scrollbars */
+.auto-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.auto-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.auto-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 9999px;
+}
+
+.dark .auto-scroll::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.4);
+}
+
+/* Leaflet map refinements for automotive cockpit */
+.leaflet-container {
+  font-family: var(--font-ui) !important;
+  background: #0b0f17 !important;
+}
+
+html:not(.dark) .leaflet-container {
+  background: #e2e8f0 !important;
+}
+
+.leaflet-control-attribution {
+  font-size: 9px !important;
+  background: rgba(11, 15, 23, 0.65) !important;
+  color: rgba(203, 213, 225, 0.75) !important;
+  padding: 1px 6px !important;
+  border-top-left-radius: 6px;
+}
+
+.leaflet-control-attribution a {
+  color: rgba(56, 189, 248, 0.9) !important;
+}
+
+html:not(.dark) .leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.78) !important;
+  color: #475569 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-lane-flow,
+  .animate-overspeed-glow,
+  .animate-speed-limit-up,
+  .animate-speed-limit-down,
+  .animate-speed-limit-pop {
+    animation: none !important;
+  }
+}

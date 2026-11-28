@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  USB Accessory (AOA) filter so Android's "Select an app for the USB accessory" dialog
+  offers Proton Saga 2025 Cockpit alongside / instead of CarbitLink EasyConnection
+  whenever the phone is plugged into the Proton Saga factory 7-inch head unit.
+-->
+<resources>
+    <!-- CarbitLink / EasyConnection OEM Head Unit AOA Signatures -->
+    <usb-accessory manufacturer="Carbit" />
+    <usb-accessory manufacturer="CarbitLink" />
+    <usb-accessory manufacturer="EasyConnection" />
+    <usb-accessory model="EasyConnection" />
+    <usb-accessory model="CarbitLink" />
+    <usb-accessory model="CarLife" />
+    <usb-accessory manufacturer="Proton" />
+    <usb-accessory manufacturer="Geely" />
+    <!-- Generic Android Open Accessory (AOA) Car Head Unit Fallback -->
+    <usb-accessory manufacturer="Android" />
+    <usb-accessory />
+</resources>
