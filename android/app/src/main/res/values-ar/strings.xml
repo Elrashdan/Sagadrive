@@ -65,7 +65,7 @@
     <string name="setup_grant_btn">منح الصلاحيات</string>
     <string name="setup_step2_title">2. تفعيل خادم Android Auto</string>
     <string name="setup_step2_desc">افتح إعدادات Android Auto، انزل لرقم الإصدار واضغط عليه 10 مرات لتفعيل وضع المطورين، ثم من القائمة العلوية اختر «بدء خادم وحدة التحكم» (Start head unit server).</string>
-    <string name="setup_cert_missing">ملفات الشهادة غير موجودة. ضع headunit.crt و headunit.key داخل:\n%1$s</string>
+    <string name="setup_cert_missing">سيتم تحميل الشهادة تلقائياً عند أول اتصال (يحتاج إنترنت مرة واحدة). مجلد اختياري لملفاتك الخاصة:\n%1$s</string>
     <string name="setup_cert_ready">شهادة وحدة التحكم جاهزة: %1$s</string>
     <string name="setup_step3_title">3. توصيل السيارة</string>
     <string name="setup_step3_desc">وصّل كابل البيانات بمنفذ شاشة السيارة واختر DriveBridge (دائماً)، أو ابحث عن السيارة لاسلكياً.</string>
@@ -113,7 +113,7 @@
 
     <!-- About -->
     <string name="about_title">حول Proton : Direct Drive</string>
-    <string name="about_body">Proton : Direct Drive هو جسر ثنائي اللغة لعرض Android Auto ولوحة عدادات ورفيق لصيانة السيارة، مبني بـ Kotlin و Jetpack Compose.\n\nلا يحتوي التطبيق على أي مفاتيح أو شهادات مدمجة لطرف ثالث. يجب وضع headunit.crt و headunit.key في مجلد ملفات التطبيق الخارجية.</string>
+    <string name="about_body">Proton : Direct Drive هو جسر ثنائي اللغة لعرض Android Auto ولوحة عدادات ورفيق لصيانة السيارة، مبني بـ Kotlin و Jetpack Compose.\n\nلا يحتوي التطبيق على أي مفاتيح أو شهادات مدمجة. يتم تحميل شهادة aasdk العامة مرة واحدة عند أول استخدام، ويمكنك استبدالها بملفاتك headunit.crt و headunit.key في مجلد ملفات التطبيق الخارجية.</string>
 
     <!-- Car Care -->
     <string name="care_title">العناية بالسيارة</string>

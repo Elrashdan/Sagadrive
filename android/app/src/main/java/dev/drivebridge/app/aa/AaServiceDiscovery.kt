@@ -29,6 +29,7 @@ object AaServiceDiscovery {
         val density = settings.densityDpi.coerceIn(100, 320)
         val fpsEnum = if (settings.fps >= 60) 1 else 2 // 1=60fps, 2=30fps in AA proto
         val resolutionEnum = when {
+            width >= 1920 && height >= 1080 -> 3 // VIDEO_1920x1080
             width >= 1280 && height >= 720 -> 2 // 720p
             else -> 1 // 480p
         }
@@ -136,6 +137,7 @@ object AaServiceDiscovery {
             writeStringField(8, "Virtual Projection")
             writeStringField(9, "1.0.0")
             writeStringField(10, "1.0.0")
+            writeStringField(14, "DriveBridge") // display_name
         }.toByteArray()
     }
 }

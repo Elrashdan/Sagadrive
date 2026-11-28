@@ -65,7 +65,7 @@
     <string name="setup_grant_btn">Grant Permissions</string>
     <string name="setup_step2_title">2. Android Auto Head Unit Server</string>
     <string name="setup_step2_desc">Open Android Auto settings on your phone, scroll to Version, tap it 10 times to unlock Developer Mode, then open the top menu and tap \"Start head unit server\".</string>
-    <string name="setup_cert_missing">Head-unit certificate missing. Place headunit.crt and headunit.key inside:\n%1$s</string>
+    <string name="setup_cert_missing">Head-unit certificate will be downloaded automatically on first connection (internet needed once). Optional override folder:\n%1$s</string>
     <string name="setup_cert_ready">Head-unit certificate ready: %1$s</string>
     <string name="setup_step3_title">3. Connect to Your Car</string>
     <string name="setup_step3_desc">Plug your USB data cable into the car\'s data port and choose DriveBridge (Always), or scan for a wireless head unit.</string>
@@ -113,7 +113,7 @@
 
     <!-- About -->
     <string name="about_title">About Proton : Direct Drive</string>
-    <string name="about_body">Proton : Direct Drive is a bilingual Android Auto projection bridge, automotive dashboard, and car-care companion built with Kotlin and Jetpack Compose.\n\nNo third-party certificates or private keys are bundled. Supply your own headunit.crt and headunit.key in the app external files directory.</string>
+    <string name="about_body">Proton : Direct Drive is a bilingual Android Auto projection bridge, automotive dashboard, and car-care companion built with Kotlin and Jetpack Compose.\n\nNo certificates or private keys are bundled. The public aasdk head-unit identity is downloaded once on first use; you can override it with your own headunit.crt and headunit.key in the app external files directory.</string>
 
     <!-- Car Care -->
     <string name="care_title">Car Care</string>

@@ -20,6 +20,8 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Broadcast bus that restarts the active Android Auto session whenever video/audio/TLS
@@ -44,6 +46,8 @@ class AndroidAutoServer(
     private val audioPlayer = AaAudioPlayer(context, logger)
     private val micCapture = AaMicCapture(logger)
     private val reassembler = AaFragmentReassembler()
+    private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "aa-writer").apply { isDaemon = true } }
+    private val audioSessionIds = ConcurrentHashMap<Int, Int>()
 
     private var sessionJob: Job? = null
     private var watchdogJob: Job? = null
@@ -95,17 +99,28 @@ class AndroidAutoServer(
                 val settings = settingsProvider()
                 audioPlayer.setAudioRoute(settings.audioRoute)
 
-                val idResult = identity.load()
+                connectionState.update {
+                    it.copy(
+                        phase = ConnectionPhase.CONNECTING,
+                        detailAr = "جارٍ تجهيز هوية Android Auto…",
+                        detailEn = "Preparing Android Auto identity…",
+                    )
+                }
+                val idResult = identity.ensureReady()
                 if (idResult !is IdentityLoadResult.Ready) {
                     val msgEn = when (idResult) {
-                        is IdentityLoadResult.Missing ->
+                        is IdentityLoadResult.Missing -> if (idResult.downloadError != null)
+                            "Connect to the internet once to finish setup (${idResult.downloadError})"
+                        else
                             "Missing ${idResult.missingFiles.joinToString()} in ${idResult.expectedDir}"
                         is IdentityLoadResult.Invalid ->
                             "Invalid certificate/key: ${idResult.reason}"
                         else -> "Identity not ready"
                     }
                     val msgAr = when (idResult) {
-                        is IdentityLoadResult.Missing ->
+                        is IdentityLoadResult.Missing -> if (idResult.downloadError != null)
+                            "اتصل بالإنترنت مرة واحدة لإكمال الإعداد"
+                        else
                             "ملفات الشهادة غير موجودة (${idResult.missingFiles.joinToString()}) داخل ${idResult.expectedDir}"
                         is IdentityLoadResult.Invalid ->
                             "شهادة أو مفتاح غير صالح: ${idResult.reason}"
@@ -201,6 +216,7 @@ class AndroidAutoServer(
         val output = DataOutputStream(socket.getOutputStream())
         activeOutput = output
         reassembler.clear()
+        audioSessionIds.clear()
 
         connectionState.update { it.copy(aaServerReachable = true) }
         logger.i("AndroidAutoServer", "TCP connected to ${settings.aaHost}:${settings.aaPort}")
@@ -239,12 +255,12 @@ class AndroidAutoServer(
             },
         )
 
-        // 3. Auth Complete
-        sendEncrypted(
-            channelId = AaChannels.CONTROL,
-            isControl = true,
-            messageType = AaMessageType.AUTH_COMPLETE,
-            body = AaProtobuf.buildAuthComplete(0),
+        // 3. Auth Complete — sent PLAIN (aasdk ControlServiceChannel::sendAuthComplete); everything after is encrypted
+        AaFraming.writeMessage(
+            output,
+            AaChannels.CONTROL,
+            AaFrameFlags.CONTROL,
+            AaFraming.packTypedPayload(AaMessageType.AUTH_COMPLETE, AaProtobuf.buildAuthComplete(0)),
         )
 
         socket.soTimeout = 15_000
@@ -346,7 +362,7 @@ class AndroidAutoServer(
                     AaMessageType.SHUTDOWN_RESPONSE,
                     AaProtobuf.buildShutdownResponse(),
                 )
-                closeCurrentTransport()
+                writer.execute { closeCurrentTransport() } // after the response is written
             }
         }
     }
@@ -403,8 +419,9 @@ class AndroidAutoServer(
                 }
             }
             AaMessageType.MEDIA_DATA -> {
+                // 0x0001 = MEDIA_MESSAGE_CODEC_CONFIG (SPS/PPS), not a picture
                 lastVideoFrameMs = System.currentTimeMillis()
-                videoDecoder.decodeFrame(msg.body, System.nanoTime() / 1000L)
+                videoDecoder.decodeFrame(msg.body, System.nanoTime() / 1000L, isCodecConfig = true)
                 sendEncrypted(
                     AaChannels.VIDEO,
                     false,
@@ -433,15 +450,30 @@ class AndroidAutoServer(
                     AaProtobuf.buildMediaSetupResponse(status = 2, maxUnacked = 2, configIndex = 0),
                 )
             }
+            AaMessageType.MEDIA_START_INDICATION -> {
+                audioSessionIds[msg.channelId] = AaProtobuf.parseMediaStartSessionId(msg.body)
+            }
             AaMessageType.MEDIA_DATA_WITH_TIMESTAMP -> {
                 if (msg.body.size > 8) {
                     audioPlayer.writePcm(msg.channelId, msg.body.copyOfRange(8, msg.body.size))
                 }
+                ackAudio(msg.channelId)
             }
             AaMessageType.MEDIA_DATA -> {
                 audioPlayer.writePcm(msg.channelId, msg.body)
+                ackAudio(msg.channelId)
             }
         }
+    }
+
+    // Without an ACK per packet the phone stops sending audio after max_unacked packets.
+    private fun ackAudio(channelId: Int) {
+        sendEncrypted(
+            channelId,
+            false,
+            AaMessageType.MEDIA_ACK,
+            AaProtobuf.buildMediaAck(audioSessionIds[channelId] ?: 0, 1),
+        )
     }
 
     private fun handleMicrophoneMessage(scope: CoroutineScope, msg: AaMessage) {
@@ -465,7 +497,12 @@ class AndroidAutoServer(
                 )
                 if (openMic) {
                     micCapture.start(scope) { pcm ->
-                        sendEncrypted(AaChannels.MICROPHONE, false, AaMessageType.MEDIA_DATA, pcm)
+                        // aasdk sendMediaSourceWithTimestampIndication: MEDIA_MESSAGE_DATA + 8-byte timestamp (µs)
+                        val tsUs = System.nanoTime() / 1000L
+                        val body = ByteArray(8 + pcm.size)
+                        for (i in 0 until 8) body[i] = (tsUs ushr (56 - 8 * i)).toByte()
+                        System.arraycopy(pcm, 0, body, 8, pcm.size)
+                        sendEncrypted(AaChannels.MICROPHONE, false, AaMessageType.MEDIA_DATA_WITH_TIMESTAMP, body)
                     }
                 } else {
                     micCapture.stop()
@@ -549,6 +586,10 @@ class AndroidAutoServer(
         )
     }
 
+    /**
+     * Queues the message on one writer thread so TLS encrypt + socket write always happen in
+     * the same order (out-of-order records break the session) and never on the main thread.
+     */
     private fun sendEncrypted(
         channelId: Int,
         isControl: Boolean,
@@ -557,13 +598,14 @@ class AndroidAutoServer(
     ) {
         val output = activeOutput ?: return
         val tls = activeTls ?: return
-        runCatching {
-            val packed = AaFraming.packTypedPayload(messageType, body)
-            val encrypted = tls.encrypt(packed)
-            val flags = AaFrameFlags.ENCRYPTED or (if (isControl) AaFrameFlags.CONTROL else 0)
-            AaFraming.writeMessage(output, channelId, flags, encrypted)
-        }.onFailure { err ->
-            logger.w("AndroidAutoServer", "Send encrypted failed ch=$channelId: ${err.message}")
+        val packed = AaFraming.packTypedPayload(messageType, body)
+        val flags = if (isControl) AaFrameFlags.CONTROL else 0
+        writer.execute {
+            runCatching {
+                AaFraming.writeMessage(output, channelId, flags, packed, tls::encrypt)
+            }.onFailure { err ->
+                logger.w("AndroidAutoServer", "Send encrypted failed ch=$channelId: ${err.message}")
+            }
         }
     }
 
