@@ -123,4 +123,14 @@
     <string name="care_tab_expenses">Expenses</string>
     <string name="care_tab_workshops">Workshops</string>
     <string name="care_tab_sos">SOS</string>
+
+    <!-- Car screen + form labels -->
+    <string name="car_switch_to_dashboard">Dashboard</string>
+    <string name="car_switch_to_aa">Android Auto</string>
+    <string name="label_host">IP / Host</string>
+    <string name="label_port">Port</string>
+    <string name="label_width">Width</string>
+    <string name="label_height">Height</string>
+    <string name="label_aa_host">Android Auto host</string>
+    <string name="label_tls_role">TLS role</string>
 </resources>

@@ -123,4 +123,14 @@
     <string name="care_tab_expenses">المصاريف</string>
     <string name="care_tab_workshops">الورش</string>
     <string name="care_tab_sos">الطوارئ</string>
+
+    <!-- Car screen + form labels -->
+    <string name="car_switch_to_dashboard">العدادات</string>
+    <string name="car_switch_to_aa">Android Auto</string>
+    <string name="label_host">عنوان IP</string>
+    <string name="label_port">المنفذ</string>
+    <string name="label_width">العرض</string>
+    <string name="label_height">الارتفاع</string>
+    <string name="label_aa_host">عنوان Android Auto</string>
+    <string name="label_tls_role">دور TLS</string>
 </resources>

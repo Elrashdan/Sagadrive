@@ -126,14 +126,14 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = customW,
                         onValueChange = { customW = it.filter(Char::isDigit) },
-                        label = { Text("Width") },
+                        label = { Text(stringResource(R.string.label_width)) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
                         value = customH,
                         onValueChange = { customH = it.filter(Char::isDigit) },
-                        label = { Text("Height") },
+                        label = { Text(stringResource(R.string.label_height)) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
@@ -310,14 +310,14 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = hostInput,
                     onValueChange = { hostInput = it },
-                    label = { Text("AA Host") },
+                    label = { Text(stringResource(R.string.label_aa_host)) },
                     singleLine = true,
                     modifier = Modifier.weight(2f),
                 )
                 OutlinedTextField(
                     value = portInput,
                     onValueChange = { portInput = it.filter(Char::isDigit) },
-                    label = { Text("Port") },
+                    label = { Text(stringResource(R.string.label_port)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -337,7 +337,7 @@ fun SettingsScreen(
                 Text(if (isArabic) "حفظ Host/Port وإعادة الاتصال" else "Save Host/Port & Reconnect")
             }
 
-            Text("TLS Role", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.label_tls_role), style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TlsRole.entries.forEach { role ->
                     FilterChip(

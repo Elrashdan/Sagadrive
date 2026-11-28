@@ -68,13 +68,36 @@ class AndroidAutoServer(
     @Volatile
     private var sessionConnected: Boolean = false
 
+    @Volatile
+    private var lastCodecConfig: ByteArray? = null
+    @Volatile
+    private var videoProjected: Boolean = true
+
     fun attachVideoSurface(surface: Surface?, width: Int, height: Int) {
         activeSurface = surface
         if (surface != null) {
             videoDecoder.start(surface, width, height)
+            // A fresh decoder needs SPS/PPS; the phone only sends them at stream start.
+            lastCodecConfig?.let { videoDecoder.decodeFrame(it, System.nanoTime() / 1000L, isCodecConfig = true) }
         } else {
             videoDecoder.stop()
         }
+    }
+
+    /**
+     * Dashboard shown → tell the phone the head unit took the screen (VIDEO_FOCUS_NATIVE) so it
+     * pauses video. Back to Android Auto → VIDEO_FOCUS_PROJECTED so it resumes with a fresh keyframe.
+     */
+    fun setVideoProjected(projected: Boolean) {
+        videoProjected = projected
+        lastVideoFrameMs = System.currentTimeMillis()
+        if (!sessionConnected) return
+        sendEncrypted(
+            AaChannels.VIDEO,
+            false,
+            AaMessageType.VIDEO_FOCUS_INDICATION,
+            AaProtobuf.buildVideoFocusIndication(focusMode = if (projected) 1 else 2, unrequested = true),
+        )
     }
 
     fun start(
@@ -217,6 +240,7 @@ class AndroidAutoServer(
         activeOutput = output
         reassembler.clear()
         audioSessionIds.clear()
+        lastCodecConfig = null
 
         connectionState.update { it.copy(aaServerReachable = true) }
         logger.i("AndroidAutoServer", "TCP connected to ${settings.aaHost}:${settings.aaPort}")
@@ -277,7 +301,7 @@ class AndroidAutoServer(
             while (isActive && sessionConnected) {
                 delay(5_000L)
                 val idleMs = System.currentTimeMillis() - lastVideoFrameMs
-                if (idleMs > 18_000L) {
+                if (videoProjected && idleMs > 18_000L) { // no video is expected while the dashboard owns the screen
                     logger.w("AndroidAutoServer", "Watchdog: no video frame for ${idleMs}ms — reconnecting")
                     closeCurrentTransport()
                     break
@@ -388,7 +412,7 @@ class AndroidAutoServer(
                     AaChannels.VIDEO,
                     false,
                     AaMessageType.VIDEO_FOCUS_INDICATION,
-                    AaProtobuf.buildVideoFocusIndication(focusMode = 1, unrequested = false),
+                    AaProtobuf.buildVideoFocusIndication(focusMode = if (videoProjected) 1 else 2, unrequested = false),
                 )
             }
             AaMessageType.VIDEO_FOCUS_REQUEST -> {
@@ -396,7 +420,7 @@ class AndroidAutoServer(
                     AaChannels.VIDEO,
                     false,
                     AaMessageType.VIDEO_FOCUS_INDICATION,
-                    AaProtobuf.buildVideoFocusIndication(focusMode = 1, unrequested = false),
+                    AaProtobuf.buildVideoFocusIndication(focusMode = if (videoProjected) 1 else 2, unrequested = false),
                 )
             }
             AaMessageType.MEDIA_START_INDICATION -> {
@@ -421,6 +445,7 @@ class AndroidAutoServer(
             AaMessageType.MEDIA_DATA -> {
                 // 0x0001 = MEDIA_MESSAGE_CODEC_CONFIG (SPS/PPS), not a picture
                 lastVideoFrameMs = System.currentTimeMillis()
+                lastCodecConfig = msg.body
                 videoDecoder.decodeFrame(msg.body, System.nanoTime() / 1000L, isCodecConfig = true)
                 sendEncrypted(
                     AaChannels.VIDEO,

@@ -204,6 +204,7 @@ class CarSession(
     private val onTouchForAa: (x: Int, y: Int, aaAction: Int) -> Unit,
     private val onCarInfo: (CarInfoPacket, LiveCarState) -> Unit,
     private val onSessionClosed: (Throwable?) -> Unit,
+    private val onOpened: () -> Unit = {},
 ) {
     private var readJob: Job? = null
     private var heartbeatJob: Job? = null
@@ -223,6 +224,7 @@ class CarSession(
         readJob = scope.launch(Dispatchers.IO) {
             try {
                 transport.open()
+                onOpened()
                 sendPacket(protocol.encodeAppStatus(1))
                 val rxBuffer = ByteArray(16384)
                 val accumulator = ByteArrayOutputStream()

@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Bundle
@@ -25,6 +26,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
+import dev.drivebridge.app.R
 import dev.drivebridge.app.care.LiveCarState
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.diagnostics.DiagnosticLogger
@@ -39,6 +42,8 @@ class AaCarPresentation(
     outerContext: Context,
     display: Display,
     private val fillMode: FillMode,
+    private val aaWidth: Int,
+    private val aaHeight: Int,
     private val onVideoSurfaceReady: (Surface?) -> Unit,
 ) : Presentation(outerContext, display) {
 
@@ -50,12 +55,10 @@ class AaCarPresentation(
             setBackgroundColor(Color.BLACK)
         }
 
+        val metrics = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
+        val video = CarDisplay.videoRect(metrics.widthPixels, metrics.heightPixels, aaWidth, aaHeight, fillMode)
         val surfaceView = SurfaceView(context).apply {
-            val lp = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER,
-            )
+            val lp = FrameLayout.LayoutParams(video.width(), video.height(), Gravity.CENTER)
             layoutParams = lp
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
@@ -73,6 +76,27 @@ class AaCarPresentation(
         }
 
         root.addView(surfaceView)
+
+        // Car touches arrive as coordinates, not view clicks: the service hit-tests the same rect.
+        val button = CarDisplay.switchButtonRect(metrics.widthPixels, metrics.heightPixels)
+        val switchLabel = TextView(context).apply {
+            text = context.getString(R.string.car_switch_to_dashboard)
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = button.height() / 4f
+                setColor(Color.parseColor("#B30B1220"))
+            }
+        }
+        root.addView(
+            switchLabel,
+            // Absolute LEFT so an Arabic (RTL) layout does not mirror it away from the hit-test rect.
+            FrameLayout.LayoutParams(button.width(), button.height(), Gravity.TOP or Gravity.LEFT).apply {
+                leftMargin = button.left
+                topMargin = button.top
+            },
+        )
         setContentView(root)
     }
 
@@ -241,6 +265,21 @@ class DashboardCanvasView(
             canvas.drawCircle(tipX, tipY, 13f, markerPaint)
         }
         canvas.drawText("DriveBridge Cockpit", mapRect.centerX(), mapRect.top + 42f, labelPaint)
+
+        // Same rect the service hit-tests for car touches.
+        val button = RectF(CarDisplay.switchButtonRect(width, height))
+        canvas.drawRoundRect(button, button.height() / 4f, button.height() / 4f, switchBgPaint)
+        val textY = button.centerY() - (switchTextPaint.descent() + switchTextPaint.ascent()) / 2f
+        canvas.drawText(switchLabel, button.centerX(), textY, switchTextPaint)
+    }
+
+    private val switchLabel = context.getString(R.string.car_switch_to_aa)
+    private val switchBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#14E0C5") }
+    private val switchTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#031917")
+        textSize = 24f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
     }
 }
 
@@ -307,6 +346,8 @@ class CarDisplay(
     private var virtualDisplay: VirtualDisplay? = null
     private var activePresentation: Presentation? = null
     private var activeMode: DisplayMode = DisplayMode.ANDROID_AUTO
+    private var aaWidth: Int = 800
+    private var aaHeight: Int = 480
 
     fun start(
         encoderSurface: Surface,
@@ -315,10 +356,14 @@ class CarDisplay(
         densityDpi: Int,
         mode: DisplayMode,
         fillMode: FillMode,
+        aaWidth: Int,
+        aaHeight: Int,
         liveStateProvider: () -> LiveCarState,
         onAaSurfaceReady: (Surface?) -> Unit,
     ) {
         stop()
+        this.aaWidth = aaWidth
+        this.aaHeight = aaHeight
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
@@ -350,6 +395,8 @@ class CarDisplay(
                     outerContext = context,
                     display = display,
                     fillMode = fillMode,
+                    aaWidth = aaWidth,
+                    aaHeight = aaHeight,
                     onVideoSurfaceReady = onAaSurfaceReady,
                 )
                 DisplayMode.DASHBOARD -> {
@@ -378,5 +425,33 @@ class CarDisplay(
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         logger.i("CarDisplay", "VirtualDisplay released")
+    }
+
+    companion object {
+        /** Mode-switch button in the top-right corner of the car screen (display pixels). */
+        fun switchButtonRect(displayWidth: Int, displayHeight: Int): Rect {
+            val h = (displayHeight * 0.11f).toInt().coerceAtLeast(40)
+            val w = (h * 2.6f).toInt()
+            val margin = h / 4
+            return Rect(displayWidth - w - margin, margin, displayWidth - margin, margin + h)
+        }
+
+        /**
+         * Where the Android Auto picture lands on the car display for [fillMode]:
+         * FILL stretches, FIT letterboxes, AUTO_CROP covers and crops the overflow.
+         */
+        fun videoRect(displayWidth: Int, displayHeight: Int, videoWidth: Int, videoHeight: Int, fillMode: FillMode): Rect {
+            if (fillMode == FillMode.FILL || videoWidth <= 0 || videoHeight <= 0) {
+                return Rect(0, 0, displayWidth, displayHeight)
+            }
+            val sx = displayWidth.toFloat() / videoWidth
+            val sy = displayHeight.toFloat() / videoHeight
+            val scale = if (fillMode == FillMode.FIT) minOf(sx, sy) else maxOf(sx, sy)
+            val w = (videoWidth * scale).toInt()
+            val h = (videoHeight * scale).toInt()
+            val left = (displayWidth - w) / 2
+            val top = (displayHeight - h) / 2
+            return Rect(left, top, left + w, top + h)
+        }
     }
 }

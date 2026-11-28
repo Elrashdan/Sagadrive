@@ -12,9 +12,18 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
+import android.annotation.SuppressLint
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
+import android.os.Looper
+import dev.drivebridge.app.care.LiveCarState
+import dev.drivebridge.app.settings.FillMode
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -51,6 +60,36 @@ class UsbLinkForegroundService : Service() {
     private var activeTransport: CarTransport? = null
     private var activeCarSession: CarSession? = null
 
+    // Current pipeline geometry: the car display (virtual display) and the Android Auto video inside it.
+    @Volatile private var displayWidth = 800
+    @Volatile private var displayHeight = 480
+    @Volatile private var aaWidth = 800
+    @Volatile private var aaHeight = 480
+    @Volatile private var fillMode = FillMode.AUTO_CROP
+
+    // A touch that started on the mode-switch button is not forwarded to Android Auto.
+    private var swallowingTouch = false
+
+    // Car-link auto-reconnect (like the original app: keep trying for 120 s).
+    @Volatile private var carLinkWanted = false
+    @Volatile private var carLinkLostSinceMs: Long? = null
+
+    // Phone GPS, used on the dashboard when the car does not report speed.
+    @Volatile private var gpsSpeedKmh = 0
+    @Volatile private var gpsHeadingDeg = 0f
+    // Full object, not a SAM lambda: on Android 8–10 the other callbacks are abstract (AbstractMethodError).
+    private val locationListener = object : LocationListener {
+        override fun onLocationChanged(loc: Location) {
+            gpsSpeedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).roundToInt() else 0
+            if (loc.hasBearing()) gpsHeadingDeg = loc.bearing
+        }
+
+        @Deprecated("Required on API < 29")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) = Unit
+    }
+
     override fun onCreate() {
         super.onCreate()
         app = application as DriveBridgeApp
@@ -79,22 +118,7 @@ class UsbLinkForegroundService : Service() {
                 val rawMode = intent?.getStringExtra(EXTRA_DISPLAY_MODE)
                 val mode = runCatching { DisplayMode.valueOf(rawMode ?: "") }
                     .getOrDefault(DisplayMode.ANDROID_AUTO)
-                app.connectionState.setDisplayMode(mode)
-                serviceScope.launch {
-                    val settings = app.settingsRepository.currentSettings()
-                    carDisplay.switchMode(
-                        mode = mode,
-                        fillMode = settings.fillMode,
-                        liveStateProvider = { app.carCareRepository.liveCarState.value },
-                        onAaSurfaceReady = { surface ->
-                            aaServer.attachVideoSurface(
-                                surface,
-                                settings.effectiveWidth,
-                                settings.effectiveHeight,
-                            )
-                        },
-                    )
-                }
+                applyDisplayMode(mode)
                 return START_STICKY
             }
 
@@ -230,51 +254,29 @@ class UsbLinkForegroundService : Service() {
     private fun startPipelineWithTransport(transport: CarTransport) {
         stopBridgeSession(resetState = false)
         activeTransport = transport
+        carLinkWanted = true
+        carLinkLostSinceMs = null
 
         serviceScope.launch {
             val settings = app.settingsRepository.currentSettings()
-            val width = settings.effectiveWidth
-            val height = settings.effectiveHeight
+            aaWidth = settings.effectiveWidth
+            aaHeight = settings.effectiveHeight
+            fillMode = settings.fillMode
+            // Match the car screen once it has reported its size, so Fill/Crop has room to act.
+            val snap = app.connectionState.snapshot.value
+            displayWidth = if (snap.carScreenLinked) snap.carWidth else aaWidth
+            displayHeight = if (snap.carScreenLinked) snap.carHeight else aaHeight
+            val mode = snap.displayMode
 
-            val carSession = CarSession(
-                transport = transport,
-                protocol = ReferenceCarProtocol(),
-                logger = app.logger,
-                aaWidth = width,
-                aaHeight = height,
-                onTouchForAa = { x, y, aaAction -> aaServer.sendTouch(x, y, aaAction) },
-                onCarInfo = { info, live ->
-                    app.carCareRepository.updateLiveCarState(live)
-                    app.connectionState.update {
-                        it.copy(
-                            carScreenLinked = true,
-                            carWidth = info.screenWidth,
-                            carHeight = info.screenHeight,
-                        )
-                    }
-                },
-                onSessionClosed = { err ->
-                    if (err != null) {
-                        app.connectionState.setPhase(
-                            phase = ConnectionPhase.FAILED,
-                            detailAr = "انقطع الاتصال بشاشة السيارة: ${err.message}",
-                            detailEn = "Car screen link closed: ${err.message}",
-                            errorAr = err.message,
-                            errorEn = err.message,
-                        )
-                    }
-                },
-            )
-            activeCarSession = carSession
-            carSession.start(serviceScope)
+            startCarSession(transport)
 
             val encoderSurface = carVideoEncoder.start(
                 scope = serviceScope,
-                width = width,
-                height = height,
+                width = displayWidth,
+                height = displayHeight,
                 fps = settings.fps,
                 onEncodedFrame = { packet ->
-                    carSession.sendEncodedVideo(
+                    activeCarSession?.sendEncodedVideo(
                         h264Data = packet.data,
                         isKeyFrame = packet.isKeyFrame || packet.isConfig,
                         ptsUs = packet.presentationTimeUs,
@@ -285,18 +287,20 @@ class UsbLinkForegroundService : Service() {
             if (encoderSurface != null) {
                 carDisplay.start(
                     encoderSurface = encoderSurface,
-                    width = width,
-                    height = height,
+                    width = displayWidth,
+                    height = displayHeight,
                     densityDpi = settings.densityDpi,
-                    mode = app.connectionState.snapshot.value.displayMode,
-                    fillMode = settings.fillMode,
-                    liveStateProvider = { app.carCareRepository.liveCarState.value },
-                    onAaSurfaceReady = { surface ->
-                        aaServer.attachVideoSurface(surface, width, height)
-                    },
+                    mode = mode,
+                    fillMode = fillMode,
+                    aaWidth = aaWidth,
+                    aaHeight = aaHeight,
+                    liveStateProvider = ::dashboardState,
+                    onAaSurfaceReady = { surface -> aaServer.attachVideoSurface(surface, aaWidth, aaHeight) },
                 )
             }
 
+            aaServer.setVideoProjected(mode == DisplayMode.ANDROID_AUTO)
+            startGpsUpdates()
             aaServer.start(
                 scope = serviceScope,
                 settingsProvider = { app.settingsRepository.currentSettings() },
@@ -305,7 +309,126 @@ class UsbLinkForegroundService : Service() {
         }
     }
 
+    private fun startCarSession(transport: CarTransport) {
+        val session = CarSession(
+            transport = transport,
+            protocol = ReferenceCarProtocol(),
+            logger = app.logger,
+            // CarSession scales car touches into these coordinates: the car display, not the AA video.
+            aaWidth = displayWidth,
+            aaHeight = displayHeight,
+            onTouchForAa = { x, y, action -> routeCarTouch(x, y, action) },
+            onCarInfo = { info, live ->
+                app.carCareRepository.updateLiveCarState(live)
+                app.connectionState.update {
+                    it.copy(
+                        carScreenLinked = true,
+                        carWidth = info.screenWidth,
+                        carHeight = info.screenHeight,
+                    )
+                }
+            },
+            onOpened = {
+                carLinkLostSinceMs = null
+                carVideoEncoder.requestKeyFrame() // the car needs an IDR to start decoding
+            },
+            onSessionClosed = { err -> onCarLinkClosed(transport, err) },
+        )
+        activeCarSession = session
+        session.start(serviceScope)
+    }
+
+    private fun onCarLinkClosed(transport: CarTransport, err: Throwable?) {
+        if (!carLinkWanted || activeTransport !== transport) return
+        val now = System.currentTimeMillis()
+        val lostSince = carLinkLostSinceMs ?: now.also { carLinkLostSinceMs = it }
+        if (now - lostSince >= CAR_RECONNECT_WINDOW_MS) {
+            app.connectionState.setPhase(
+                phase = ConnectionPhase.FAILED,
+                detailAr = "انقطع الاتصال بشاشة السيارة: ${err?.message ?: "-"}",
+                detailEn = "Car screen link closed: ${err?.message ?: "-"}",
+                errorAr = err?.message,
+                errorEn = err?.message,
+            )
+            return
+        }
+        val elapsedS = (now - lostSince) / 1000
+        app.connectionState.setPhase(
+            phase = ConnectionPhase.CONNECTING,
+            detailAr = "انقطع الاتصال بشاشة السيارة — إعادة المحاولة (${elapsedS}ث / 120ث)",
+            detailEn = "Car screen link lost — reconnecting (${elapsedS}s / 120s)",
+        )
+        serviceScope.launch {
+            delay(3_000L)
+            if (!carLinkWanted || activeTransport !== transport) return@launch
+            activeCarSession?.stop()
+            startCarSession(transport)
+        }
+    }
+
+    /** Touch from the car screen, in car-display pixels. Actions: 0 = DOWN, 1 = UP, 2 = MOVE. */
+    private fun routeCarTouch(x: Int, y: Int, action: Int) {
+        if (action == 0 && CarDisplay.switchButtonRect(displayWidth, displayHeight).contains(x, y)) {
+            swallowingTouch = true
+            val current = app.connectionState.snapshot.value.displayMode
+            applyDisplayMode(
+                if (current == DisplayMode.ANDROID_AUTO) DisplayMode.DASHBOARD else DisplayMode.ANDROID_AUTO,
+            )
+            return
+        }
+        if (swallowingTouch) {
+            if (action == 1) swallowingTouch = false
+            return
+        }
+        // On the dashboard there is nothing behind the touch; never send it to a hidden Android Auto.
+        if (app.connectionState.snapshot.value.displayMode != DisplayMode.ANDROID_AUTO) return
+        val video = CarDisplay.videoRect(displayWidth, displayHeight, aaWidth, aaHeight, fillMode)
+        if (video.width() <= 0 || video.height() <= 0) return
+        val ax = ((x - video.left) * aaWidth / video.width()).coerceIn(0, aaWidth - 1)
+        val ay = ((y - video.top) * aaHeight / video.height()).coerceIn(0, aaHeight - 1)
+        aaServer.sendTouch(ax, ay, action)
+    }
+
+    private fun applyDisplayMode(mode: DisplayMode) {
+        app.connectionState.setDisplayMode(mode)
+        aaServer.setVideoProjected(mode == DisplayMode.ANDROID_AUTO)
+        serviceScope.launch {
+            fillMode = app.settingsRepository.currentSettings().fillMode
+            carDisplay.switchMode(
+                mode = mode,
+                fillMode = fillMode,
+                liveStateProvider = ::dashboardState,
+                onAaSurfaceReady = { surface -> aaServer.attachVideoSurface(surface, aaWidth, aaHeight) },
+            )
+        }
+    }
+
+    /** Car data when the car reports it; otherwise the phone's GPS speed and heading. */
+    private fun dashboardState(): LiveCarState {
+        val car = app.carCareRepository.liveCarState.value
+        return if (app.connectionState.snapshot.value.carScreenLinked) car
+        else car.copy(speedKmh = gpsSpeedKmh, headingDeg = gpsHeadingDeg)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startGpsUpdates() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        runCatching {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, locationListener, Looper.getMainLooper())
+        }.onFailure { app.logger.w("UsbLinkService", "GPS updates unavailable: ${it.message}") }
+    }
+
+    private fun stopGpsUpdates() {
+        runCatching { (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.removeUpdates(locationListener) }
+        gpsSpeedKmh = 0
+    }
+
     private fun stopBridgeSession(resetState: Boolean = true) {
+        carLinkWanted = false
+        stopGpsUpdates()
         aaServer.stop()
         carDisplay.stop()
         carVideoEncoder.stop()
@@ -432,6 +555,7 @@ class UsbLinkForegroundService : Service() {
         const val ACTION_START_USB = "dev.drivebridge.app.ACTION_START_USB"
         const val ACTION_START_WIRELESS = "dev.drivebridge.app.ACTION_START_WIRELESS"
         const val ACTION_SWITCH_DISPLAY_MODE = "dev.drivebridge.app.ACTION_SWITCH_DISPLAY_MODE"
+        private const val CAR_RECONNECT_WINDOW_MS = 120_000L
         const val ACTION_STOP = "dev.drivebridge.app.ACTION_STOP"
         const val EXTRA_HOST = "extra_host"
         const val EXTRA_PORT = "extra_port"
