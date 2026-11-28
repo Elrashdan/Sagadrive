@@ -109,7 +109,7 @@ export const PhoneCompanionView: React.FC<PhoneCompanionViewProps> = ({
               SAGA DRIVE LINK
             </h1>
             <p className="text-xs font-semibold text-slate-400 mt-0.5">
-              Proton Saga 2025 · Phone Companion
+              Proton Saga 2025 · v3.0.0
             </p>
             <div className="text-[11px] font-telemetry text-slate-500 mt-1 flex items-center gap-2">
               <span>{gpsLocked ? (lang === 'ar' ? 'GPS متصل' : 'GPS Lock') : (lang === 'ar' ? 'GPS بانتظار الإشارة' : 'GPS Waiting')}</span>

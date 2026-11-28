@@ -191,11 +191,14 @@ export const LiveMapPanel: React.FC<LiveMapPanelProps> = ({
     });
   }, [radars, activeRadarId, lang]);
 
-  // Update vehicle marker & auto-follow center
+  // Update vehicle marker & auto-follow center only when GPS has a real lock
   useEffect(() => {
     const map = mapRef.current;
     const marker = markerRef.current;
     if (!map || !marker) return;
+
+    marker.setOpacity(gps.locked ? 1 : 0);
+    if (!gps.locked) return;
 
     marker.setLatLng([gps.lat, gps.lng]);
     marker.setIcon(createVehicleIcon(gps.heading));
@@ -203,11 +206,13 @@ export const LiveMapPanel: React.FC<LiveMapPanelProps> = ({
     if (autoFollow) {
       map.panTo([gps.lat, gps.lng], { animate: true, duration: 0.45 });
     }
-  }, [gps.lat, gps.lng, gps.heading, autoFollow]);
+  }, [gps.locked, gps.lat, gps.lng, gps.heading, autoFollow]);
 
   const handleRecenter = () => {
     setAutoFollow(true);
-    mapRef.current?.setView([gps.lat, gps.lng], 15, { animate: true });
+    if (gps.locked) {
+      mapRef.current?.setView([gps.lat, gps.lng], 15, { animate: true });
+    }
   };
 
   const roadLabel = lang === 'ar' ? gps.roadNameAr : gps.roadNameEn;
@@ -251,6 +256,23 @@ export const LiveMapPanel: React.FC<LiveMapPanelProps> = ({
     >
       {/* Interactive OpenStreetMap Leaflet Canvas */}
       <div ref={mapContainerRef} className="w-full h-full z-0" />
+
+      {/* Honest Waiting for Live GPS Overlay when GPS is not yet locked */}
+      {!gps.locked && (
+        <div className="absolute inset-0 z-[350] bg-slate-950/65 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center pointer-events-none">
+          <div className="w-12 h-12 rounded-full bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center mb-3">
+            <Navigation className="w-6 h-6 text-cyan-400" />
+          </div>
+          <div className="text-sm font-extrabold text-white">
+            {lang === 'ar' ? 'في انتظار إشارة GPS الحقيقية...' : 'Waiting for Live GPS Signal...'}
+          </div>
+          <p className="text-xs font-semibold text-slate-300 mt-1 max-w-xs leading-relaxed">
+            {lang === 'ar'
+              ? 'فعّل الموقع الجغرافي (Location) في الهاتف لعرض موقعك الحقيقي وسرعتك الفعلية.'
+              : 'Enable Location / GPS permission on your device to show your real position and live speed.'}
+          </p>
+        </div>
+      )}
 
       {/* Top Liquid Glass Floating Street Pill + Full-Screen & Map Action Circles */}
       <div className="absolute top-3.5 inset-x-3.5 z-[400] flex items-center justify-between gap-2 pointer-events-none">

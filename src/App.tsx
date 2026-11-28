@@ -306,14 +306,13 @@ const SEED_TRIP_HISTORY: TripHistoryEntry[] = [
 ];
 
 function loadInitialTripHistory(): TripHistoryEntry[] {
-  const native = isRunningNativeAndroid();
   try {
     const raw = window.localStorage.getItem(TRIP_HISTORY_STORAGE_KEY);
-    if (!raw) return native ? [] : SEED_TRIP_HISTORY;
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : native ? [] : SEED_TRIP_HISTORY;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return native ? [] : SEED_TRIP_HISTORY;
+    return [];
   }
 }
 
@@ -332,11 +331,24 @@ function createEmptyTrip(): TripStats {
 export default function App() {
   const isNativeAndroid = useMemo(() => isRunningNativeAndroid(), []);
 
-  // Phone Companion vs Car Cockpit view mode (Android Phone starts on SAGA DRIVE LINK Companion screen!)
+  // Phone Companion vs Car Cockpit view mode:
+  // 1) Explicit ?mode=companion or ?mode=cockpit query param from Android MainActivity / CarScreenPresentation
+  // 2) Native Android phone form factor -> ALWAYS Phone Companion (SAGA DRIVE LINK)
+  // 3) Portrait / mobile phone browser viewport -> ALWAYS Phone Companion
   const [viewMode, setViewMode] = useState<'companion' | 'cockpit'>(() => {
-    const bridge = getNativeBridge();
-    if (bridge?.isNativeAndroid?.()) {
-      return bridge.isPhoneFormFactor?.() === false ? 'cockpit' : 'companion';
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const forcedMode = params.get('mode');
+      if (forcedMode === 'companion' || forcedMode === 'cockpit') {
+        return forcedMode;
+      }
+      const bridge = getNativeBridge();
+      if (bridge?.isNativeAndroid?.()) {
+        return bridge.isPhoneFormFactor?.() === false ? 'cockpit' : 'companion';
+      }
+      if (window.innerWidth < 820 || window.innerHeight > window.innerWidth) {
+        return 'companion';
+      }
     }
     return 'cockpit';
   });
@@ -426,7 +438,7 @@ export default function App() {
     lastUpdated: Date.now(),
   });
 
-  const [radars, setRadars] = useState<RadarLocation[]>(KNOWN_RADAR_LOCATIONS);
+  const [radars, setRadars] = useState<RadarLocation[]>([]);
   const [dismissedRadarIds, setDismissedRadarIds] = useState<Record<string, number>>({});
 
   // Trip Session Summary & Persistent History State (auto-opens after 5 mins continuous 0 km/h)
@@ -464,9 +476,7 @@ export default function App() {
   const [mapFullscreen, setMapFullscreen] = useState(false);
   const [androidAutoOpen, setAndroidAutoOpen] = useState(false);
   const [kotlinModalOpen, setKotlinModalOpen] = useState(false);
-  const [notifications, setNotifications] = useState<CarNotification[]>(() =>
-    isRunningNativeAndroid() ? [] : INITIAL_NOTIFICATIONS
-  );
+  const [notifications, setNotifications] = useState<CarNotification[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [bannerNotification, setBannerNotification] = useState<CarNotification | null>(null);
@@ -986,12 +996,38 @@ export default function App() {
     }
   }, [isOverSpeed, overspeedBeep, activeRadarAlert]);
 
-  // Media Player State & Progress Ticker
+  // Media Player State & Progress Ticker (real Phone Media Controller when Demo Mode is OFF)
   const activePlaylist = MEDIA_PLAYLISTS[musicSource];
-  const currentTrack = activePlaylist[trackIndex % activePlaylist.length];
+  const currentTrack: MediaTrack = demoMode
+    ? activePlaylist[trackIndex % activePlaylist.length]
+    : {
+        id: 'live-media-ctrl',
+        source: musicSource,
+        titleAr:
+          musicSource === 'spotify'
+            ? 'تحكم Spotify المباشر'
+            : musicSource === 'ytmusic'
+            ? 'تحكم YouTube Music المباشر'
+            : 'صوت بلوتوث السيارة (A2DP)',
+        titleEn:
+          musicSource === 'spotify'
+            ? 'Live Spotify Controller'
+            : musicSource === 'ytmusic'
+            ? 'Live YouTube Music Controller'
+            : 'Car Bluetooth Audio (A2DP)',
+        artistAr: 'أزرار التحكم تتصل بمشغل الصوت النشط في الهاتف',
+        artistEn: 'Transport keys control your phone’s active media player',
+        durationSec: 1,
+        accent:
+          musicSource === 'spotify'
+            ? '#1DB954'
+            : musicSource === 'ytmusic'
+            ? '#FF0033'
+            : '#0284C7',
+      };
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!demoMode || !isPlaying) return;
     const timer = window.setInterval(() => {
       setTrackElapsedSec((prev) => {
         if (prev + 1 >= currentTrack.durationSec) {
@@ -1002,7 +1038,7 @@ export default function App() {
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [isPlaying, currentTrack.durationSec, activePlaylist.length]);
+  }, [demoMode, isPlaying, currentTrack.durationSec, activePlaylist.length]);
 
   // Handlers
   const handleSelectMusicSource = (source: MusicSource) => {
@@ -1142,6 +1178,7 @@ export default function App() {
     setDemoMode(enabled);
     if (enabled) {
       setObdState('demo');
+      setRadars(KNOWN_RADAR_LOCATIONS);
       showToast(
         lang === 'ar'
           ? 'تم تفعيل وضع المحاكاة التجريبية (بيانات افتراضية للاختبار)'
@@ -1150,6 +1187,7 @@ export default function App() {
     } else {
       setObdState('disconnected');
       setTelemetry(createParkedTelemetry());
+      setRadars([]);
       setSpeedLimit({ limitKmh: null, source: 'unknown', lastUpdated: Date.now() });
       showToast(
         lang === 'ar'
@@ -1625,10 +1663,9 @@ export default function App() {
     [activePlaylist.length, callRoute, incomingCall, lang, showToast, theme]
   );
 
-  const trackProgressPct = Math.min(
-    100,
-    Math.round((trackElapsedSec / currentTrack.durationSec) * 100)
-  );
+  const trackProgressPct = demoMode
+    ? Math.min(100, Math.round((trackElapsedSec / currentTrack.durationSec) * 100))
+    : 0;
 
   if (viewMode === 'companion') {
     return (

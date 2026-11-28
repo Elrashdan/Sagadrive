@@ -2,6 +2,8 @@ package com.protonsaga.headunit
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.app.Presentation
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -11,6 +13,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
 import android.location.Location
@@ -20,6 +23,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Display
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -62,10 +66,17 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val ACTION_USB_PERMISSION = "com.protonsaga.headunit.USB_PERMISSION"
+        private const val BUNDLE_VERSION = "3"
+    }
+
     private var cockpitWebView: WebView? = null
+    private var carPresentation: CarScreenPresentation? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var obdClient: Elm327ObdClient
     private var locationManager: LocationManager? = null
+    private var displayManager: DisplayManager? = null
     private var obdCollectJob: Job? = null
     private var notifCollectJob: Job? = null
     private var linkMonitorJob: Job? = null
@@ -91,8 +102,27 @@ class MainActivity : ComponentActivity() {
                     appendLog("USB_ACCESSORY_DETACHED broadcast received")
                     pushLinkStatusOnce()
                 }
+                ACTION_USB_PERMISSION -> {
+                    val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                    appendLog("USB accessory permission result: granted=$granted")
+                    pushLinkStatusOnce()
+                }
             }
         }
+    }
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {
+            appendLog("External display added: id=$displayId")
+            updateExternalCarDisplay()
+            pushLinkStatusOnce()
+        }
+        override fun onDisplayRemoved(displayId: Int) {
+            appendLog("External display removed: id=$displayId")
+            updateExternalCarDisplay()
+            pushLinkStatusOnce()
+        }
+        override fun onDisplayChanged(displayId: Int) = Unit
     }
 
     private val nativeLocationListener = object : LocationListener {
@@ -114,12 +144,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         obdClient = Elm327ObdClient(activityScope)
+        // Always start in Portrait Phone Companion mode on smartphones; only auto-start Cockpit on tablets/car head units
         isCockpitMode = !isPhoneFormFactor()
-        appendLog("App started · formFactor=${if (isPhoneFormFactor()) "phone" else "headunit"} · SDK=${Build.VERSION.SDK_INT}")
+        appendLog("Saga Drive Link v3.0 started · formFactor=${if (isPhoneFormFactor()) "phone" else "headunit"} · SDK=${Build.VERSION.SDK_INT}")
 
         applyScreenMode(if (isCockpitMode) "cockpit" else "companion")
         handleCarUsbConnectionIntent(intent)
         registerUsbReceiver()
+        registerDisplayListener()
         requestCarPermissions()
 
         val assetLoader = WebViewAssetLoader.Builder()
@@ -133,6 +165,10 @@ class MainActivity : ComponentActivity() {
             )
             setBackgroundColor(Color.parseColor("#060E0D"))
 
+            // Prevent Android WebView from serving stale cached HTML/JS across APK upgrades!
+            clearCache(true)
+            clearHistory()
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -153,7 +189,11 @@ class MainActivity : ComponentActivity() {
                     onDisconnectObd = { obdClient.disconnect() },
                     onGetLogs = { getFormattedLogs() },
                     onLogEvent = { msg -> appendLog(msg) },
-                    onRefreshLinkStatus = { pushLinkStatusOnce() }
+                    onRefreshLinkStatus = {
+                        requestUsbPermissionIfAttached()
+                        updateExternalCarDisplay()
+                        pushLinkStatusOnce()
+                    }
                 ),
                 "ProtonAndroidBridge"
             )
@@ -171,6 +211,7 @@ class MainActivity : ComponentActivity() {
                     startNativeGpsUpdates()
                     startNativeStreams()
                     startLinkMonitor()
+                    updateExternalCarDisplay()
                 }
             }
 
@@ -190,14 +231,15 @@ class MainActivity : ComponentActivity() {
 
         cockpitWebView = webView
         setContentView(webView)
-        webView.loadUrl("https://appassets.androidplatform.net/index.html")
+        val startMode = if (isCockpitMode) "cockpit" else "companion"
+        webView.loadUrl("https://appassets.androidplatform.net/index.html?mode=$startMode&v=$BUNDLE_VERSION")
     }
 
     private fun isPhoneFormFactor(): Boolean {
         val cfg = resources.configuration
         val isCarMode = (cfg.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_CAR
-        val isTabletOrHeadUnit = cfg.smallestScreenWidthDp >= 600
-        return !isCarMode && !isTabletOrHeadUnit
+        val isLargeHeadUnit = cfg.smallestScreenWidthDp >= 600
+        return !isCarMode && !isLargeHeadUnit
     }
 
     private fun applyScreenMode(mode: String) {
@@ -216,10 +258,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun registerDisplayListener() {
+        val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager ?: return
+        displayManager = dm
+        dm.registerDisplayListener(displayListener, null)
+    }
+
+    private fun updateExternalCarDisplay() {
+        val dm = displayManager ?: return
+        val externalDisplays = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+        val targetDisplay = externalDisplays.firstOrNull()
+        if (targetDisplay != null) {
+            if (carPresentation?.display?.displayId != targetDisplay.displayId) {
+                carPresentation?.dismiss()
+                carPresentation = CarScreenPresentation(this, targetDisplay).also {
+                    try {
+                        it.show()
+                        appendLog("Projected Car Cockpit onto secondary display: ${targetDisplay.name}")
+                    } catch (e: Exception) {
+                        appendLog("Secondary display presentation failed: ${e.message}")
+                    }
+                }
+            }
+        } else {
+            carPresentation?.dismiss()
+            carPresentation = null
+        }
+    }
+
     private fun registerUsbReceiver() {
         val filter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
             addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
+            addAction(ACTION_USB_PERMISSION)
         }
         ContextCompat.registerReceiver(
             this,
@@ -229,10 +300,30 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun requestUsbPermissionIfAttached() {
+        val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
+        val accessory = usbManager.accessoryList?.firstOrNull() ?: return
+        if (!usbManager.hasPermission(accessory)) {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            val pi = PendingIntent.getBroadcast(
+                this,
+                0,
+                Intent(ACTION_USB_PERMISSION).setPackage(packageName),
+                flags
+            )
+            usbManager.requestPermission(accessory, pi)
+            appendLog("Requested USB permission for ${accessory.manufacturer} ${accessory.model}")
+        }
+    }
+
     private fun appendLog(entry: String) {
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(diagnosticLogs) {
-            if (diagnosticLogs.size >= 60) {
+            if (diagnosticLogs.size >= 80) {
                 diagnosticLogs.removeAt(0)
             }
             diagnosticLogs.add("[$ts] $entry")
@@ -241,16 +332,18 @@ class MainActivity : ComponentActivity() {
 
     private fun getFormattedLogs(): String {
         val header = buildString {
-            appendLine("=== Proton Saga Drive Link Diagnostics ===")
+            appendLine("=== Saga Drive Link v3.0 Diagnostics ===")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT})")
             appendLine("Form Factor: ${if (isPhoneFormFactor()) "Phone Companion" else "Car Head Unit"}")
             val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager
             val acc = usbManager?.accessoryList?.firstOrNull()
             if (acc != null) {
-                appendLine("USB Accessory: mfr=${acc.manufacturer}, model=${acc.model}, desc=${acc.description}, ver=${acc.version}")
+                appendLine("USB Accessory: mfr=${acc.manufacturer}, model=${acc.model}, desc=${acc.description}, ver=${acc.version}, hasPerm=${usbManager.hasPermission(acc)}")
             } else {
                 appendLine("USB Accessory: none attached")
             }
+            val extDisplays = displayManager?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)?.size ?: 0
+            appendLine("External Presentation Displays: $extDisplays")
             appendLine("-----------------------------------------")
         }
         val body = synchronized(diagnosticLogs) { diagnosticLogs.joinToString("\n") }
@@ -273,6 +366,8 @@ class MainActivity : ComponentActivity() {
             val usbManager = getSystemService(Context.USB_SERVICE) as? UsbManager
             val accessory = usbManager?.accessoryList?.firstOrNull()
             val cableConnected = accessory != null
+            val hasExternalCarDisplay =
+                (displayManager?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)?.isNotEmpty() == true)
             val btManager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             val btEnabled = btManager?.adapter?.isEnabled == true
             val locManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -283,7 +378,7 @@ class MainActivity : ComponentActivity() {
             val payload = JSONObject().apply {
                 put("serverRunning", serverRunning)
                 put("cableConnected", cableConnected)
-                put("carConnected", cableConnected && (serverRunning || isCockpitMode))
+                put("carConnected", hasExternalCarDisplay || (cableConnected && serverRunning))
                 put("usbAccessoryConnected", cableConnected)
                 put("accessoryManufacturer", accessory?.manufacturer ?: "")
                 put("accessoryModel", accessory?.model ?: "")
@@ -295,10 +390,9 @@ class MainActivity : ComponentActivity() {
                 put("screenMode", if (isCockpitMode) "cockpit" else "companion")
             }.toString()
 
-            cockpitWebView?.evaluateJavascript(
-                "window.onNativeLinkStatusUpdate && window.onNativeLinkStatusUpdate($payload);",
-                null
-            )
+            val js = "window.onNativeLinkStatusUpdate && window.onNativeLinkStatusUpdate($payload);"
+            cockpitWebView?.evaluateJavascript(js, null)
+            carPresentation?.evaluateJs(js)
         }
     }
 
@@ -365,11 +459,10 @@ class MainActivity : ComponentActivity() {
             put("accuracy", location.accuracy.roundToInt())
         }.toString()
 
+        val js = "window.onNativeGpsUpdate && window.onNativeGpsUpdate($payload);"
         runOnUiThread {
-            cockpitWebView?.evaluateJavascript(
-                "window.onNativeGpsUpdate && window.onNativeGpsUpdate($payload);",
-                null
-            )
+            cockpitWebView?.evaluateJavascript(js, null)
+            carPresentation?.evaluateJs(js)
         }
     }
 
@@ -392,10 +485,9 @@ class MainActivity : ComponentActivity() {
                     put("fuelRateLPerHour", sample.fuelRateLPerHour.toDouble())
                     put("isConnected", sample.isConnected)
                 }.toString()
-                cockpitWebView?.evaluateJavascript(
-                    "window.onNativeObd2Update && window.onNativeObd2Update($payload);",
-                    null
-                )
+                val js = "window.onNativeObd2Update && window.onNativeObd2Update($payload);"
+                cockpitWebView?.evaluateJavascript(js, null)
+                carPresentation?.evaluateJs(js)
             }
         }
 
@@ -420,10 +512,9 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val jsonStr = arr.toString()
-                cockpitWebView?.evaluateJavascript(
-                    "window.onNativeNotificationsUpdate && window.onNativeNotificationsUpdate($jsonStr);",
-                    null
-                )
+                val js = "window.onNativeNotificationsUpdate && window.onNativeNotificationsUpdate($jsonStr);"
+                cockpitWebView?.evaluateJavascript(js, null)
+                carPresentation?.evaluateJs(js)
             }
         }
     }
@@ -493,6 +584,7 @@ class MainActivity : ComponentActivity() {
                 appendLog(
                     "USB Car Accessory Attached -> mfr=${accessory.manufacturer}, model=${accessory.model}, desc=${accessory.description}"
                 )
+                requestUsbPermissionIfAttached()
             }
         }
     }
@@ -505,6 +597,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        carPresentation?.dismiss()
+        carPresentation = null
+        try {
+            displayManager?.unregisterDisplayListener(displayListener)
+        } catch (_: Exception) {
+            // ignore
+        }
         try {
             unregisterReceiver(usbAccessoryReceiver)
         } catch (_: Exception) {
@@ -520,6 +619,59 @@ class MainActivity : ComponentActivity() {
         cockpitWebView?.destroy()
         cockpitWebView = null
         super.onDestroy()
+    }
+}
+
+/**
+ * Projects the landscape 7-inch Proton Saga Car Cockpit directly onto any connected secondary
+ * car display (HDMI / Miracast / DisplayLink) while keeping the phone on SAGA DRIVE LINK!
+ */
+class CarScreenPresentation(
+    outerContext: Context,
+    display: Display
+) : Presentation(outerContext, display) {
+    private var presentationWebView: WebView? = null
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(context))
+            .build()
+
+        val webView = WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#090D16"))
+            clearCache(true)
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.setGeolocationEnabled(true)
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+            }
+        }
+        presentationWebView = webView
+        setContentView(webView)
+        webView.loadUrl("https://appassets.androidplatform.net/index.html?mode=cockpit&v=3")
+    }
+
+    fun evaluateJs(script: String) {
+        presentationWebView?.post {
+            presentationWebView?.evaluateJavascript(script, null)
+        }
+    }
+
+    override fun onStop() {
+        presentationWebView?.destroy()
+        presentationWebView = null
+        super.onStop()
     }
 }
 
@@ -557,7 +709,7 @@ class ProtonAndroidBridge(
         val fullLogs = onGetLogs() + if (extraText.isNotBlank()) "\n$extraText" else ""
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Proton Saga Drive Link Diagnostics")
+            putExtra(Intent.EXTRA_SUBJECT, "Saga Drive Link v3.0 Diagnostics")
             putExtra(Intent.EXTRA_TEXT, fullLogs)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
