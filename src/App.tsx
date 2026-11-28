@@ -43,12 +43,12 @@ import {
 } from './services/radarAlertService';
 import { evaluateConnectionIssues } from './services/connectionWatchdog';
 import { CarPlayDock } from './components/CarPlayDock';
+import { CarStatusBar } from './components/CarStatusBar';
 import { IncomingCallBanner } from './components/IncomingCallBanner';
 import { RadarAlertBanner } from './components/RadarAlertBanner';
 import { NotificationBanner } from './components/NotificationBanner';
 import { NativeLinkStatus, PhoneCompanionView } from './components/PhoneCompanionView';
 import { LiveMapPanel } from './components/cockpit/LiveMapPanel';
-import { SagaStatusPanel } from './components/cockpit/SagaStatusPanel';
 import { SpeedometerMediaPanel } from './components/cockpit/SpeedometerMediaPanel';
 import { YouTubeScreen } from './components/screens/YouTubeScreen';
 import { BrowserScreen } from './components/screens/BrowserScreen';
@@ -347,12 +347,38 @@ export default function App() {
       if (bridge?.isNativeAndroid?.()) {
         return bridge.isPhoneFormFactor?.() === false ? 'cockpit' : 'companion';
       }
-      if (window.innerWidth < 820 || window.innerHeight > window.innerWidth) {
+      if (window.innerWidth < 768 || window.innerHeight > window.innerWidth) {
         return 'companion';
       }
     }
     return 'cockpit';
   });
+
+  // Live responsive sync: when switching to Mobile Preview (portrait / narrow viewport) or back to
+  // Landscape Car Screen without a page reload, automatically switch to PhoneCompanionView / Cockpit.
+  const lastViewportMobileRef = useRef<boolean>(
+    typeof window !== 'undefined'
+      ? window.innerWidth < 768 || window.innerHeight > window.innerWidth
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const forcedMode = params.get('mode');
+    if (forcedMode === 'companion' || forcedMode === 'cockpit') return;
+
+    const handleResize = () => {
+      const isMobileNow = window.innerWidth < 768 || window.innerHeight > window.innerWidth;
+      if (isMobileNow !== lastViewportMobileRef.current) {
+        lastViewportMobileRef.current = isMobileNow;
+        setViewMode(isMobileNow ? 'companion' : 'cockpit');
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Real Android Bridge Link Status (SERVER · CABLE · CAR)
   const [linkStatus, setLinkStatus] = useState<NativeLinkStatus>(() => {
@@ -422,6 +448,9 @@ export default function App() {
   const [telemetry, setTelemetry] = useState<Obd2Telemetry>(() => createParkedTelemetry());
 
   // GPS, Road Speed Limit & Radarbot Speed Camera State — real waiting state until GPS locks
+  const [gpsStatus, setGpsStatus] = useState<'searching' | 'locked' | 'denied' | 'unavailable'>('searching');
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState<boolean>(false);
+
   const [gps, setGps] = useState<GpsPosition>(() => ({
     lat: 30.0444,
     lng: 31.2357,
@@ -541,6 +570,13 @@ export default function App() {
       // Ignore storage quota issues in restricted iframes
     }
   }, [tripHistory]);
+
+  // Listen for Google Maps Platform quota exhaustion events (Case A Demo Key Defense)
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   // Monitor Real Network Online / Offline Status for Connection Auto-Detection
   useEffect(() => {
@@ -792,6 +828,7 @@ export default function App() {
   useEffect(() => {
     if (demoMode || isNativeAndroid) return;
     if (!('geolocation' in navigator)) {
+      setGpsStatus('unavailable');
       setGps((prev) => ({ ...prev, locked: false }));
       return;
     }
@@ -806,6 +843,7 @@ export default function App() {
             ? Math.round(position.coords.speed * 3.6)
             : 0;
 
+        setGpsStatus('locked');
         setGps((prev) => ({
           lat,
           lng,
@@ -851,7 +889,8 @@ export default function App() {
           // ignore network errors
         }
       },
-      () => {
+      (err) => {
+        setGpsStatus(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable');
         setGps((prev) => ({ ...prev, locked: false }));
       },
       { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
@@ -859,6 +898,85 @@ export default function App() {
 
     return () => navigator.geolocation.clearWatch(watchId);
   }, [demoMode, isNativeAndroid, obdState]);
+
+  const handleRequestLiveGps = useCallback(() => {
+    if (demoMode) {
+      showToast(
+        lang === 'ar'
+          ? 'وضع المحاكاة مفعل — أوقفه من الإعدادات لعرض موقعك الحقيقي'
+          : 'Demo mode is active — turn it off in Settings for live GPS'
+      );
+      return;
+    }
+
+    if (isNativeAndroid) {
+      getNativeBridge()?.refreshLinkStatus?.();
+      showToast(
+        lang === 'ar'
+          ? 'جاري تحديث إشارة GPS من الهاتف...'
+          : 'Refreshing live phone GPS signal...'
+      );
+      return;
+    }
+
+    if (!('geolocation' in navigator)) {
+      setGpsStatus('unavailable');
+      showToast(
+        lang === 'ar'
+          ? 'المتصفح لا يدعم خدمة تحديد الموقع GPS.'
+          : 'Browser geolocation is not supported on this device.'
+      );
+      return;
+    }
+
+    setGpsStatus('searching');
+    showToast(
+      lang === 'ar' ? 'جاري تحديد موقعك الفعلي (GPS)...' : 'Locating your live GPS position...'
+    );
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const heading = position.coords.heading ?? 0;
+        const gpsSpeedKmh =
+          position.coords.speed !== null && position.coords.speed >= 0
+            ? Math.round(position.coords.speed * 3.6)
+            : 0;
+        setGpsStatus('locked');
+        setGps((prev) => ({
+          ...prev,
+          lat,
+          lng,
+          heading: Number.isNaN(heading) ? prev.heading : heading,
+          gpsSpeedKmh,
+          accuracyMeters: Math.round(position.coords.accuracy || 10),
+          locked: true,
+          roadNameAr: 'موقعك الحالي (GPS)',
+          roadNameEn: 'Current GPS Location',
+        }));
+        showToast(
+          lang === 'ar'
+            ? 'تم تحديد موقعك الحقيقي بنجاح'
+            : 'Live GPS location locked'
+        );
+      },
+      (err) => {
+        const denied = err.code === err.PERMISSION_DENIED;
+        setGpsStatus(denied ? 'denied' : 'unavailable');
+        showToast(
+          denied
+            ? lang === 'ar'
+              ? 'يرجى السماح بصلاحية الموقع (Location) في المتصفح أو الهاتف لتحديد موقعك الحقيقي.'
+              : 'Please allow Location permission in your browser/phone to show your real position.'
+            : lang === 'ar'
+            ? 'تعذّر التقاط إشارة GPS الآن — تأكد من تفعيل الموقع (Location) في الجهاز.'
+            : 'Unable to acquire GPS fix — make sure device Location is enabled.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  }, [demoMode, isNativeAndroid, lang, showToast]);
 
   // Web-preview-only simulated OBD2 stream if user explicitly connects a demo adapter outside Android
   useEffect(() => {
@@ -1780,7 +1898,7 @@ export default function App() {
 
   return (
     <div
-      className="h-screen w-screen overflow-hidden flex flex-row liquid-backdrop text-slate-900 dark:text-slate-50 transition-colors duration-200"
+      className="h-screen w-screen overflow-hidden flex flex-col liquid-backdrop text-slate-900 dark:text-slate-50 transition-colors duration-200"
       style={{ fontSize: `${Math.round(uiScale * 100)}%` }}
     >
       {/* Floating Non-Disruptive Top Incoming/Active Call Banner */}
@@ -1822,51 +1940,65 @@ export default function App() {
         />
       )}
 
-      {/* Sleek Apple CarPlay Vertical Dock Rail (auto-mirrors to Right in RTL Arabic, Left in LTR English) */}
-      <CarPlayDock
-        activeTab={activeTab}
-        onSelectTab={(tab) => {
-          setActiveTab(tab);
-          setMapFullscreen(false);
-        }}
+      {/* Google Maps Platform Case A Demo Quota Defense Banner */}
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
+      {/* Slim Non-Overlapping Top Vehicle Status Strip (Clock, Connection Health, Climate, Trips, Alerts, Theme, Voice) */}
+      <CarStatusBar
         lang={lang}
         t={t}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
         gpsLocked={gps.locked}
         obdState={obdState}
-        musicSource={musicSource}
         cabinTempC={climate.tempC}
-        hasActiveCall={Boolean(incomingCall?.active)}
         unreadNotificationsCount={unreadNotificationsCount}
         connectionIssueCount={connectionIssues.length}
-        onOpenMusicHub={() => setMusicHubOpen(true)}
+        onGoHome={() => {
+          setActiveTab('cockpit');
+          setMapFullscreen(false);
+        }}
         onOpenClimate={() => setClimateOpen(true)}
         onOpenTripHistory={() => {
           setTripModalInitialTab('history');
           setTripModalAutoTriggered(false);
           setTripModalOpen(true);
         }}
-        onOpenAndroidAuto={() => setAndroidAutoOpen(true)}
-        onOpenVoice={() => setVoiceOpen(true)}
         onOpenNotifications={() => setNotificationsOpen(true)}
         onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+        onOpenVoice={() => setVoiceOpen(true)}
       />
 
-      {/* Full-Height CarPlay Stage */}
-      <main className="flex-1 min-w-0 h-full p-3.5 overflow-hidden">
+      {/* Spacious 7-Inch Apple CarPlay Stage */}
+      <main className="flex-1 min-h-0 w-full px-3 py-2.5 overflow-hidden">
         {activeTab === 'cockpit' && (
-          <div className="h-full w-full flex flex-col md:flex-row gap-3.5 overflow-hidden">
-            {/* Start Panel (38% split, or 100% in Google Maps Full-Screen Mode) */}
+          <div className="h-full w-full flex flex-col md:flex-row gap-3 overflow-hidden">
+            {/* Primary Panel (52% CarPlay Split, or 100% in Google Maps Full-Screen Mode) */}
             <div
               className={
                 mapFullscreen
                   ? 'w-full h-full min-h-0 flex-1'
-                  : 'md:w-[38%] h-[36%] md:h-full min-h-0 shrink-0'
+                  : 'md:w-[52%] h-[46%] md:h-full min-h-0 shrink-0'
               }
             >
               <LiveMapPanel
                 gps={gps}
+                gpsStatus={gpsStatus}
                 theme={theme}
                 lang={lang}
                 t={t}
@@ -1877,79 +2009,73 @@ export default function App() {
                 speedLimitKmh={speedLimit.limitKmh}
                 isOverSpeed={isOverSpeed}
                 onToggleFullscreen={() => setMapFullscreen((prev) => !prev)}
+                onRequestLiveGps={handleRequestLiveGps}
                 onReportRadar={handleReportRadarHere}
                 onNavigateDestination={handleNavigateDestination}
+                onShowToast={showToast}
               />
             </div>
 
             {!mapFullscreen && (
-              <>
-                {/* Center Panel (31%): Proton Branding, Speed Limit, Saga Silhouette, Current Consumption & Quick App Icons */}
-                <div className="md:w-[31%] h-[32%] md:h-full min-h-0 shrink-0">
-                  <SagaStatusPanel
-                    telemetry={telemetry}
-                    speedLimit={speedLimit}
-                    obdState={obdState}
-                    isOverSpeed={isOverSpeed}
-                    lang={lang}
-                    t={t}
-                    onOpenAndroidAuto={() => setAndroidAutoOpen(true)}
-                    onOpenPlayStore={() => {
-                      const bridge = (window as unknown as {
-                        ProtonAndroidBridge?: { launchPackage?: (pkg: string) => boolean };
-                      }).ProtonAndroidBridge;
-                      bridge?.launchPackage?.('com.android.vending');
-                      showToast(
-                        lang === 'ar'
-                          ? 'تم التبديل إلى متجر Google Play (com.android.vending)'
-                          : 'Switching to Google Play Store (com.android.vending)'
-                      );
-                    }}
-                    onSelectTab={setActiveTab}
-                    onOpenMusicApp={handleOpenMusicApp}
-                  />
-                </div>
-
-                {/* End Panel (31%): Minimalist Speedometer/RPM Arc + CarPlay Now Playing Tile */}
-                <div className="md:w-[31%] h-[32%] md:h-full min-h-0 flex-1">
-                  <SpeedometerMediaPanel
-                    telemetry={telemetry}
-                    isOverSpeed={isOverSpeed}
-                    lang={lang}
-                    t={t}
-                    musicSource={musicSource}
-                    currentTrack={currentTrack}
-                    isPlaying={isPlaying}
-                    trackProgressPct={trackProgressPct}
-                    volume={volume}
-                    onSelectMusicSource={handleSelectMusicSource}
-                    onOpenMusicHub={() => setMusicHubOpen(true)}
-                    onPlayPause={() => {
-                      getNativeBridge()?.dispatchMediaKeyCode?.(85);
-                      setIsPlaying((p) => !p);
-                    }}
-                    onPrevTrack={() => {
-                      getNativeBridge()?.dispatchMediaKeyCode?.(88);
-                      setTrackIndex((i) => (i - 1 + activePlaylist.length) % activePlaylist.length);
-                      setTrackElapsedSec(0);
-                    }}
-                    onNextTrack={() => {
-                      getNativeBridge()?.dispatchMediaKeyCode?.(87);
-                      setTrackIndex((i) => (i + 1) % activePlaylist.length);
-                      setTrackElapsedSec(0);
-                    }}
-                    onVolumeChange={(delta) => {
-                      getNativeBridge()?.adjustVolume?.(delta > 0);
-                      setVolume((v) => Math.max(0, Math.min(100, v + delta)));
-                    }}
-                  />
-                </div>
-              </>
+              /* Secondary Panel (48%): Unified Speedometer + Proton Saga OBD2 Cluster + Oversized CarPlay Media Tile */
+              <div className="md:w-[48%] h-[54%] md:h-full min-h-0 flex-1">
+                <SpeedometerMediaPanel
+                  telemetry={telemetry}
+                  speedLimit={speedLimit}
+                  obdState={obdState}
+                  isOverSpeed={isOverSpeed}
+                  lang={lang}
+                  t={t}
+                  musicSource={musicSource}
+                  currentTrack={currentTrack}
+                  isPlaying={isPlaying}
+                  trackProgressPct={trackProgressPct}
+                  volume={volume}
+                  onSelectMusicSource={handleSelectMusicSource}
+                  onOpenMusicHub={() => setMusicHubOpen(true)}
+                  onPlayPause={() => {
+                    getNativeBridge()?.dispatchMediaKeyCode?.(85);
+                    setIsPlaying((p) => !p);
+                  }}
+                  onPrevTrack={() => {
+                    getNativeBridge()?.dispatchMediaKeyCode?.(88);
+                    setTrackIndex((i) => (i - 1 + activePlaylist.length) % activePlaylist.length);
+                    setTrackElapsedSec(0);
+                  }}
+                  onNextTrack={() => {
+                    getNativeBridge()?.dispatchMediaKeyCode?.(87);
+                    setTrackIndex((i) => (i + 1) % activePlaylist.length);
+                    setTrackElapsedSec(0);
+                  }}
+                  onVolumeChange={(delta) => {
+                    getNativeBridge()?.adjustVolume?.(delta > 0);
+                    setVolume((v) => Math.max(0, Math.min(100, v + delta)));
+                  }}
+                />
+              </div>
             )}
           </div>
         )}
 
-        {activeTab === 'youtube' && <YouTubeScreen lang={lang} t={t} />}
+        {activeTab === 'youtube' && (
+          <YouTubeScreen
+            lang={lang}
+            t={t}
+            onLaunchNativeYouTube={() => {
+              const launched = getNativeBridge()?.launchPackage?.('com.google.android.youtube');
+              showToast(
+                launched
+                  ? lang === 'ar'
+                    ? 'جاري فتح تطبيق YouTube الحقيقي على الهاتف...'
+                    : 'Launching real YouTube app on phone...'
+                  : lang === 'ar'
+                  ? 'افتح تطبيق YouTube مباشرة من هاتف أندرويد أو استخدم زر الفتح الخارجي'
+                  : 'Open YouTube natively on Android or use Open Externally'
+              );
+            }}
+            onShowToast={showToast}
+          />
+        )}
 
         {activeTab === 'browser' && (
           <BrowserScreen lang={lang} t={t} initialUrl={browserStartUrl} />
@@ -2036,20 +2162,25 @@ export default function App() {
         )}
       </main>
 
-      {/* Auto-Detected Connection Problem Floating Chip (Only appears when a real issue is detected) */}
-      {connectionIssues.length > 0 && !diagnosticsOpen && (
-        <button
-          type="button"
-          onClick={() => setDiagnosticsOpen(true)}
-          className="fixed bottom-4 end-4 z-40 min-h-[44px] px-4 rounded-2xl bg-amber-500 text-slate-950 font-extrabold text-xs shadow-2xl border border-amber-300 flex items-center gap-2 cursor-pointer active:scale-95"
-        >
-          <span>
-            {lang === 'ar'
-              ? `تم اكتشاف ${connectionIssues.length} مشكلة اتصال · اضغط للإصلاح`
-              : `${connectionIssues.length} Connection Issue(s) Detected · Tap to Fix`}
-          </span>
-        </button>
-      )}
+      {/* Spacious Bottom Apple CarPlay / Android Auto App Bar (Home, Maps, Android Auto, YouTube, Music, Phone, Browser, Settings) */}
+      <CarPlayDock
+        activeTab={activeTab}
+        isMapFullscreen={mapFullscreen}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          setMapFullscreen(false);
+        }}
+        onOpenMapsFullscreen={() => {
+          setActiveTab('cockpit');
+          setMapFullscreen(true);
+        }}
+        lang={lang}
+        t={t}
+        musicSource={musicSource}
+        hasActiveCall={Boolean(incomingCall?.active)}
+        onOpenMusicHub={() => setMusicHubOpen(true)}
+        onOpenAndroidAuto={() => setAndroidAutoOpen(true)}
+      />
 
       {/* Trip Summary & Trip History Modal (Auto-triggered after 5 mins at 0 km/h or opened from dock) */}
       <TripSummaryModal
@@ -2082,7 +2213,22 @@ export default function App() {
         open={musicHubOpen}
         lang={lang}
         activeSource={musicSource}
+        isPlaying={isPlaying}
         onSelectSource={handleSelectMusicSource}
+        onPlayPause={() => {
+          getNativeBridge()?.dispatchMediaKeyCode?.(85);
+          setIsPlaying((p) => !p);
+        }}
+        onPrevTrack={() => {
+          getNativeBridge()?.dispatchMediaKeyCode?.(88);
+          setTrackIndex((i) => (i - 1 + activePlaylist.length) % activePlaylist.length);
+          setTrackElapsedSec(0);
+        }}
+        onNextTrack={() => {
+          getNativeBridge()?.dispatchMediaKeyCode?.(87);
+          setTrackIndex((i) => (i + 1) % activePlaylist.length);
+          setTrackElapsedSec(0);
+        }}
         onClose={() => setMusicHubOpen(false)}
         onLaunchNativeIntent={(pkg, label) => {
           setMusicHubOpen(false);
@@ -2096,6 +2242,7 @@ export default function App() {
               : `Dispatched native launch intent for ${label} (${pkg})`
           );
         }}
+        onShowToast={showToast}
       />
 
       {/* Hands-Free Bilingual Voice Command Modal */}
@@ -2209,11 +2356,11 @@ export default function App() {
         onClose={() => setKotlinModalOpen(false)}
       />
 
-      {/* Clean Non-Disruptive Toast Feedback */}
+      {/* Clean Non-Disruptive Toast Feedback (Positioned cleanly above Bottom Dock) */}
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-16 inset-x-4 z-50 flex justify-center pointer-events-none"
+          className="fixed bottom-28 inset-x-4 z-50 flex justify-center pointer-events-none"
         >
           <div className="px-5 py-2.5 rounded-2xl bg-slate-900/95 dark:bg-cyan-500 text-white dark:text-[#041018] text-sm font-extrabold shadow-xl border border-slate-700 dark:border-cyan-300">
             {toastMessage}

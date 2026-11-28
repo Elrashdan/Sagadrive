@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DriveBridge English string resources -->
+<resources>
+    <string name="app_name">Proton : Direct Drive</string>
+    <string name="app_tagline">Proton Saga Cockpit &amp; Phone-Link Bridge</string>
+    <string name="car_preview_title">Car Preview</string>
+    <string name="dev_tools_title">Developer Tools</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_nearby">Nearby</string>
+    <string name="nav_care">Car Care</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_help">Help</string>
+    <string name="nav_about">About</string>
+    <string name="nav_dashboard">Dashboard</string>
+
+    <!-- Connection phases -->
+    <string name="phase_idle_title">Ready to Connect</string>
+    <string name="phase_idle_sub">Connect your USB data cable or choose a nearby car screen.</string>
+    <string name="phase_searching_title">Searching…</string>
+    <string name="phase_searching_sub">Looking for USB accessory or nearby car head unit.</string>
+    <string name="phase_found_title">Car Found Nearby</string>
+    <string name="phase_found_sub">Tap to start bridging Android Auto to your car screen.</string>
+    <string name="phase_connecting_title">Connecting…</string>
+    <string name="phase_connecting_sub">Establishing Android Auto TLS session and video stream.</string>
+    <string name="phase_needs_tap_title">Tap on Phone</string>
+    <string name="phase_needs_tap_sub">Open Android Auto and start Head Unit Server, or approve the USB prompt.</string>
+    <string name="phase_connected_title">Connected</string>
+    <string name="phase_connected_sub">Projecting live stream to your car display.</string>
+    <string name="phase_failed_title">Connection Failed</string>
+    <string name="phase_failed_sub">Check USB data cable, Head Unit Server, and certificate files.</string>
+    <string name="phase_not_found_title">No Car Screen Found</string>
+    <string name="phase_not_found_sub">Make sure the car ignition is on and phone-link mode is open.</string>
+    <string name="phase_wifi_off_title">Wi-Fi is Off</string>
+    <string name="phase_wifi_off_sub">Turn on Wi-Fi to discover wireless car displays.</string>
+
+    <!-- Actions -->
+    <string name="action_try_again">Try Again</string>
+    <string name="action_wifi_settings">Wi-Fi Settings</string>
+    <string name="action_open_aa">Open Android Auto</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_choose_car">Choose Another Car</string>
+    <string name="action_send_logs">Send Logs</string>
+    <string name="action_connect_now">Connect</string>
+    <string name="action_mode_aa">Android Auto</string>
+    <string name="action_mode_dashboard">Car Dashboard</string>
+    <string name="action_run_setup">Run Setup Wizard</string>
+    <string name="action_car_preview">Open Car Preview</string>
+    <string name="action_dev_tools">Developer Tools</string>
+
+    <!-- Cable guide -->
+    <string name="cable_guide_title">USB Cable Quick Guide</string>
+    <string name="cable_guide_body">1. Use a quality USB data cable (not charge-only).\n2. Open Phone-Link on the car screen.\n3. When Android asks which app to open, choose Proton : Direct Drive and tap Always.</string>
+
+    <!-- Setup Wizard -->
+    <string name="setup_title">Setup Proton : Direct Drive</string>
+    <string name="setup_step_progress">Step %1$d of 3</string>
+    <string name="setup_step1_title">1. Grant Permissions</string>
+    <string name="setup_step1_desc">Required for foreground USB bridging, day/night sunrise detection, Android Auto voice commands, and wireless car discovery.</string>
+    <string name="setup_perm_notifications">Notifications — keeps the bridge active while driving.</string>
+    <string name="setup_perm_location">Location — automatic sunrise/sunset night mode and speed display.</string>
+    <string name="setup_perm_mic">Microphone — routes voice commands to Android Auto.</string>
+    <string name="setup_perm_nearby">Nearby Devices — discovers wireless car head units.</string>
+    <string name="setup_grant_btn">Grant Permissions</string>
+    <string name="setup_step2_title">2. Android Auto Head Unit Server</string>
+    <string name="setup_step2_desc">Open Android Auto settings on your phone, scroll to Version, tap it 10 times to unlock Developer Mode, then open the top menu and tap \"Start head unit server\".</string>
+    <string name="setup_cert_missing">Head-unit certificate missing. Place headunit.crt and headunit.key inside:\n%1$s</string>
+    <string name="setup_cert_ready">Head-unit certificate ready: %1$s</string>
+    <string name="setup_step3_title">3. Connect to Your Car</string>
+    <string name="setup_step3_desc">Plug your USB data cable into the car\'s data port and choose DriveBridge (Always), or scan for a wireless head unit.</string>
+    <string name="setup_next">Next</string>
+    <string name="setup_back">Back</string>
+    <string name="setup_finish">Finish &amp; Go Home</string>
+
+    <!-- Foreground notification -->
+    <string name="notif_channel_name">Proton : Direct Drive Active Link</string>
+    <string name="notif_channel_desc">Keeps USB and Android Auto projection alive in the background</string>
+    <string name="notif_title">Proton : Direct Drive Active</string>
+    <string name="notif_text_connected">Connected to car screen</string>
+    <string name="notif_text_connecting">Connecting to car screen…</string>
+
+    <!-- Nearby -->
+    <string name="nearby_title">Nearby Car Screens</string>
+    <string name="nearby_scanning">Scanning Wi-Fi network for compatible car screens…</string>
+    <string name="nearby_perm_notice">Nearby Devices and Location permissions are needed on Android to discover local car screens over Wi-Fi/mDNS.</string>
+    <string name="nearby_your_car">Your Car</string>
+    <string name="nearby_remembered">Remembered Cars</string>
+    <string name="nearby_manual_connect">Manual TCP Connection</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_sec_connection">Car Connection</string>
+    <string name="settings_sec_video">Video &amp; Display</string>
+    <string name="settings_sec_audio">Audio Routing</string>
+    <string name="settings_sec_wireless">Wireless Car</string>
+    <string name="settings_sec_profiles">Car Profiles</string>
+    <string name="settings_sec_updates">Updates</string>
+    <string name="settings_sec_advanced">Advanced</string>
+    <string name="settings_sec_about">About</string>
+    <string name="settings_language">Language</string>
+
+    <!-- Help & FAQ -->
+    <string name="help_title">Help &amp; Troubleshooting</string>
+    <string name="faq_q1">Car screen shows nothing after plugging USB?</string>
+    <string name="faq_a1">Ensure you are using a USB data cable in the car\'s primary media USB port, open the car\'s phone-link screen, and verify your resolution matches 800x480 or 1280x720 in Settings.</string>
+    <string name="faq_q2">Why does Android Auto say it needs a tap?</string>
+    <string name="faq_a2">Android Auto\'s local Head Unit Server must be started manually once per session from Android Auto → Settings → 3-dot menu → Start head unit server.</string>
+    <string name="faq_q3">Phone keeps asking which app to open when USB connects?</string>
+    <string name="faq_a3">Select DriveBridge and tap \"Always\" (or clear defaults on any pre-installed phone-link app in Android App Info).</string>
+    <string name="faq_q4">How do I run the Setup Wizard again?</string>
+    <string name="faq_a4">Tap the button below to revisit permissions, Head Unit Server steps, and certificate checks.</string>
+
+    <!-- About -->
+    <string name="about_title">About Proton : Direct Drive</string>
+    <string name="about_body">Proton : Direct Drive is a bilingual Android Auto projection bridge, automotive dashboard, and car-care companion built with Kotlin and Jetpack Compose.\n\nNo third-party certificates or private keys are bundled. Supply your own headunit.crt and headunit.key in the app external files directory.</string>
+
+    <!-- Car Care -->
+    <string name="care_title">Car Care</string>
+    <string name="care_tab_summary">Summary</string>
+    <string name="care_tab_maintenance">Maintenance</string>
+    <string name="care_tab_fuel">Fuel</string>
+    <string name="care_tab_expenses">Expenses</string>
+    <string name="care_tab_workshops">Workshops</string>
+    <string name="care_tab_sos">SOS</string>
+</resources>

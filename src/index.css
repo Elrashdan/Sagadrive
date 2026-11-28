@@ -177,6 +177,37 @@
     0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
+/* Liquid Glass Top Status Strip & Bottom CarPlay App Dock */
+.liquid-glass-topbar {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.dark .liquid-glass-topbar {
+  background: rgba(12, 16, 25, 0.82);
+}
+
+.liquid-glass-bottom-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(241, 245, 249, 0.94) 100%
+  );
+  backdrop-filter: blur(32px) saturate(195%);
+  -webkit-backdrop-filter: blur(32px) saturate(195%);
+  box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.08);
+}
+
+.dark .liquid-glass-bottom-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(20, 26, 39, 0.88) 0%,
+    rgba(10, 14, 22, 0.94) 100%
+  );
+  box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.6);
+}
+
 /* Liquid Glass Floating Pill & Interactive Icon Tile */
 .liquid-glass-pill {
   background: linear-gradient(
@@ -259,6 +290,10 @@
 
 html:not(.dark) .leaflet-container {
   background: #e2e8f0 !important;
+}
+
+.osm-dark-tiles {
+  filter: brightness(0.82) invert(1) contrast(1.06) hue-rotate(195deg) saturate(0.62);
 }
 
 .leaflet-control-attribution {

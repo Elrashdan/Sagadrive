@@ -12,6 +12,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AppLanguage, ObdConnectionState } from '../types/automotive';
+import { ProtonLogo } from './ProtonLogo';
 
 export interface NativeLinkStatus {
   serverRunning: boolean;
@@ -99,14 +100,10 @@ export const PhoneCompanionView: React.FC<PhoneCompanionViewProps> = ({
       {/* Top Brand Header */}
       <header className="w-full max-w-md mx-auto flex items-start justify-between gap-4">
         <div className="flex items-start gap-3.5 text-start">
-          <div className="w-11 h-11 rounded-full bg-gradient-to-b from-slate-200 to-slate-500 p-[2px] shadow-lg shrink-0 mt-0.5">
-            <div className="w-full h-full rounded-full bg-[#091514] flex items-center justify-center">
-              <Car className="w-5 h-5 text-teal-300" />
-            </div>
-          </div>
+          <ProtonLogo className="w-12 h-12 drop-shadow-lg shrink-0 mt-0.5" />
           <div className="min-w-0">
-            <h1 className="text-lg font-extrabold tracking-wide text-teal-300">
-              SAGA DRIVE LINK
+            <h1 dir="ltr" className="text-lg font-extrabold tracking-wide text-white">
+              Proton <span className="text-teal-300">: Direct Drive</span>
             </h1>
             <p className="text-xs font-semibold text-slate-400 mt-0.5">
               Proton Saga 2025 · v3.0.0

@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DriveBridge Arabic (RTL) string resources -->
+<resources>
+    <string name="app_name">Proton : Direct Drive</string>
+    <string name="app_tagline">لوحة قيادة بروتون وجسر شاشة السيارة</string>
+    <string name="car_preview_title">معاينة شاشة السيارة</string>
+    <string name="dev_tools_title">أدوات المطور</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_nearby">القريبة</string>
+    <string name="nav_care">العناية</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="nav_help">مساعدة</string>
+    <string name="nav_about">حول</string>
+    <string name="nav_dashboard">العدادات</string>
+
+    <!-- Connection phases -->
+    <string name="phase_idle_title">جاهز للاتصال</string>
+    <string name="phase_idle_sub">وصّل كابل USB للبيانات أو اختر شاشة سيارة قريبة عبر Wi-Fi.</string>
+    <string name="phase_searching_title">جاري البحث…</string>
+    <string name="phase_searching_sub">جاري البحث عن وصلة USB أو شاشة سيارة قريبة.</string>
+    <string name="phase_found_title">تم العثور على سيارة قريبة</string>
+    <string name="phase_found_sub">اضغط للبدء في عرض Android Auto على شاشة السيارة.</string>
+    <string name="phase_connecting_title">جاري الاتصال…</string>
+    <string name="phase_connecting_sub">جاري تأسيس جلسة Android Auto TLS وبث الفيديو.</string>
+    <string name="phase_needs_tap_title">مطلوب ضغطة على الهاتف</string>
+    <string name="phase_needs_tap_sub">افتح Android Auto وشغّل Head Unit Server أو وافق على نافذة USB.</string>
+    <string name="phase_connected_title">متصل</string>
+    <string name="phase_connected_sub">يتم الآن عرض البث المباشر على شاشة السيارة.</string>
+    <string name="phase_failed_title">فشل الاتصال</string>
+    <string name="phase_failed_sub">تأكد من كابل البيانات وخادم Head Unit Server وملفات الشهادة.</string>
+    <string name="phase_not_found_title">لم يتم العثور على شاشة</string>
+    <string name="phase_not_found_sub">تأكد من تشغيل شاشة السيارة وفتح وضع الربط بالهاتف.</string>
+    <string name="phase_wifi_off_title">الواي فاي مغلق</string>
+    <string name="phase_wifi_off_sub">قم بتشغيل Wi-Fi للبحث عن شاشات السيارات اللاسلكية.</string>
+
+    <!-- Actions -->
+    <string name="action_try_again">حاول مرة أخرى</string>
+    <string name="action_wifi_settings">إعدادات Wi-Fi</string>
+    <string name="action_open_aa">فتح Android Auto</string>
+    <string name="action_disconnect">قطع الاتصال</string>
+    <string name="action_choose_car">اختيار سيارة أخرى</string>
+    <string name="action_send_logs">إرسال السجلات</string>
+    <string name="action_connect_now">اتصال</string>
+    <string name="action_mode_aa">Android Auto</string>
+    <string name="action_mode_dashboard">لوحة العدادات</string>
+    <string name="action_run_setup">تشغيل معالج الإعداد</string>
+    <string name="action_car_preview">معاينة العرض على الهاتف</string>
+    <string name="action_dev_tools">أدوات المطور</string>
+
+    <!-- Cable guide -->
+    <string name="cable_guide_title">دليل توصيل كابل USB</string>
+    <string name="cable_guide_body">1. استخدم كابل USB أصلي لنقل البيانات (وليس للشحن فقط).\n2. افتح تطبيق الربط على شاشة السيارة.\n3. عند سؤال أندرويد عن التطبيق، اختر Proton : Direct Drive ثم «دائماً».</string>
+
+    <!-- Setup Wizard -->
+    <string name="setup_title">إعداد Proton : Direct Drive</string>
+    <string name="setup_step_progress">الخطوة %1$d من 3</string>
+    <string name="setup_step1_title">1. منح الصلاحيات</string>
+    <string name="setup_step1_desc">مطلوبة لإبقاء الربط عبر USB نشطاً، والوضع الليلي التلقائي، والأوامر الصوتية، والبحث عن الشاشات القريبة.</string>
+    <string name="setup_perm_notifications">الإشعارات — للحفاظ على استقرار الربط أثناء القيادة.</string>
+    <string name="setup_perm_location">الموقع — لحساب الشروق والغروب للوضع الليلي والسرعة.</string>
+    <string name="setup_perm_mic">الميكروفون — لنقل الأوامر الصوتية إلى Android Auto.</string>
+    <string name="setup_perm_nearby">الأجهزة القريبة — لاكتشاف شاشات السيارات عبر Wi-Fi.</string>
+    <string name="setup_grant_btn">منح الصلاحيات</string>
+    <string name="setup_step2_title">2. تفعيل خادم Android Auto</string>
+    <string name="setup_step2_desc">افتح إعدادات Android Auto، انزل لرقم الإصدار واضغط عليه 10 مرات لتفعيل وضع المطورين، ثم من القائمة العلوية اختر «بدء خادم وحدة التحكم» (Start head unit server).</string>
+    <string name="setup_cert_missing">ملفات الشهادة غير موجودة. ضع headunit.crt و headunit.key داخل:\n%1$s</string>
+    <string name="setup_cert_ready">شهادة وحدة التحكم جاهزة: %1$s</string>
+    <string name="setup_step3_title">3. توصيل السيارة</string>
+    <string name="setup_step3_desc">وصّل كابل البيانات بمنفذ شاشة السيارة واختر DriveBridge (دائماً)، أو ابحث عن السيارة لاسلكياً.</string>
+    <string name="setup_next">التالي</string>
+    <string name="setup_back">السابق</string>
+    <string name="setup_finish">إنهاء والانتقال للرئيسية</string>
+
+    <!-- Foreground notification -->
+    <string name="notif_channel_name">اتصال Proton : Direct Drive النشط</string>
+    <string name="notif_channel_desc">يحافظ على استقرار ربط USB وبث Android Auto في الخلفية</string>
+    <string name="notif_title">Proton : Direct Drive يعمل الآن</string>
+    <string name="notif_text_connected">متصل بشاشة السيارة</string>
+    <string name="notif_text_connecting">جاري الاتصال بشاشة السيارة…</string>
+
+    <!-- Nearby -->
+    <string name="nearby_title">شاشات السيارات القريبة</string>
+    <string name="nearby_scanning">جاري البحث في شبكة Wi-Fi عن شاشات متوافقة…</string>
+    <string name="nearby_perm_notice">يحتاج أندرويد إلى صلاحيات الأجهزة القريبة والموقع لاكتشاف شاشات السيارات عبر الشبكة المحلية.</string>
+    <string name="nearby_your_car">سيارتك</string>
+    <string name="nearby_remembered">السيارات المحفوظة</string>
+    <string name="nearby_manual_connect">اتصال TCP يدوي</string>
+
+    <!-- Settings -->
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_sec_connection">اتصال السيارة</string>
+    <string name="settings_sec_video">الفيديو والشاشة</string>
+    <string name="settings_sec_audio">توجيه الصوت</string>
+    <string name="settings_sec_wireless">السيارة اللاسلكية</string>
+    <string name="settings_sec_profiles">ملفات السيارات</string>
+    <string name="settings_sec_updates">التحديثات</string>
+    <string name="settings_sec_advanced">متقدم</string>
+    <string name="settings_sec_about">حول التطبيق</string>
+    <string name="settings_language">اللغة</string>
+
+    <!-- Help & FAQ -->
+    <string name="help_title">المساعدة وحل المشكلات</string>
+    <string name="faq_q1">شاشة السيارة لا تعرض شيئاً بعد توصيل الكابل؟</string>
+    <string name="faq_a1">تأكد من استخدام كابل بيانات في منفذ USB الرئيسي للشاشة، وافتح وضع الربط على الشاشة، وتأكد من مطابقة الدقة 800x480 أو 1280x720 في الإعدادات.</string>
+    <string name="faq_q2">لماذا يطلب Android Auto ضغطة على الهاتف؟</string>
+    <string name="faq_a2">يجب تشغيل خادم وحدة التحكم (Start head unit server) يدوياً من إعدادات مطوري Android Auto مرة في بداية الجلسة.</string>
+    <string name="faq_q3">الهاتف يسأل دائماً أي تطبيق يفتح عند توصيل USB؟</string>
+    <string name="faq_a3">اختر DriveBridge ثم «دائماً»، أو امسح الإعدادات الافتراضية لأي تطبيق ربط سابق من إعدادات تطبيقات أندرويد.</string>
+    <string name="faq_q4">كيف أعيد تشغيل معالج الإعداد؟</string>
+    <string name="faq_a4">اضغط الزر أدناه لمراجعة الصلاحيات وخطوات خادم Android Auto وفحص ملفات الشهادة.</string>
+
+    <!-- About -->
+    <string name="about_title">حول Proton : Direct Drive</string>
+    <string name="about_body">Proton : Direct Drive هو جسر ثنائي اللغة لعرض Android Auto ولوحة عدادات ورفيق لصيانة السيارة، مبني بـ Kotlin و Jetpack Compose.\n\nلا يحتوي التطبيق على أي مفاتيح أو شهادات مدمجة لطرف ثالث. يجب وضع headunit.crt و headunit.key في مجلد ملفات التطبيق الخارجية.</string>
+
+    <!-- Car Care -->
+    <string name="care_title">العناية بالسيارة</string>
+    <string name="care_tab_summary">الملخص</string>
+    <string name="care_tab_maintenance">الصيانة</string>
+    <string name="care_tab_fuel">الوقود</string>
+    <string name="care_tab_expenses">المصاريف</string>
+    <string name="care_tab_workshops">الورش</string>
+    <string name="care_tab_sos">الطوارئ</string>
+</resources>
