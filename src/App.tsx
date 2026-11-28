@@ -1420,13 +1420,17 @@ export default function App() {
                     lang={lang}
                     t={t}
                     onOpenAndroidAuto={() => setAndroidAutoOpen(true)}
-                    onOpenPlayStore={() =>
+                    onOpenPlayStore={() => {
+                      const bridge = (window as unknown as {
+                        ProtonAndroidBridge?: { launchPackage?: (pkg: string) => boolean };
+                      }).ProtonAndroidBridge;
+                      bridge?.launchPackage?.('com.android.vending');
                       showToast(
                         lang === 'ar'
                           ? 'تم التبديل إلى متجر Google Play (com.android.vending)'
                           : 'Switching to Google Play Store (com.android.vending)'
-                      )
-                    }
+                      );
+                    }}
                     onSelectTab={setActiveTab}
                     onOpenMusicApp={handleOpenMusicApp}
                   />
@@ -1579,6 +1583,10 @@ export default function App() {
         onClose={() => setMusicHubOpen(false)}
         onLaunchNativeIntent={(pkg, label) => {
           setMusicHubOpen(false);
+          const bridge = (window as unknown as {
+            ProtonAndroidBridge?: { launchPackage?: (pkg: string) => boolean };
+          }).ProtonAndroidBridge;
+          bridge?.launchPackage?.(pkg);
           showToast(
             lang === 'ar'
               ? `تم إرسال أمر تشغيل ${label} (${pkg})`
@@ -1661,6 +1669,20 @@ export default function App() {
         onClose={() => setAndroidAutoOpen(false)}
         onLaunch={(pkg) => {
           setAndroidAutoOpen(false);
+          const bridge = (window as unknown as {
+            ProtonAndroidBridge?: {
+              launchPackage?: (pkg: string) => boolean;
+              launchAndroidAuto?: () => boolean;
+              launchCarbitLink?: () => boolean;
+            };
+          }).ProtonAndroidBridge;
+          if (pkg === 'gb.xxy.hr' || pkg === 'com.google.android.projection.gearhead') {
+            bridge?.launchAndroidAuto?.();
+          } else if (pkg === 'net.easyconn' || pkg === 'com.carbitlink.easyconnection') {
+            bridge?.launchCarbitLink?.();
+          } else {
+            bridge?.launchPackage?.(pkg);
+          }
           showToast(`${t.androidAuto.launchedToast} (${pkg})`);
         }}
         onOpenTutorial={() => {
