@@ -36,10 +36,14 @@ Pushing to GitHub automatically runs `.github/workflows/build-apk.yml` and publi
 
 ---
 
-## 3. Supplying Head-Unit Certificate Files (Required for Android Auto TLS)
+## 3. Head-Unit Certificate (Automatic)
 
-DriveBridge **never bundles any third-party private key or certificate inside the APK**.
-Before starting an Android Auto session, place your own PEM files on the phone at:
+DriveBridge **does not bundle any private key or certificate inside the APK**.
+On the first Android Auto start it downloads the public aasdk test identity from
+`https://raw.githubusercontent.com/opencardev/aasdk/newdev/cert/`, checks that the key matches
+the certificate, and caches it in the app's private storage. Only that first run needs internet.
+
+Optional override: put your own PEM files here and they win over the downloaded ones:
 
 ```text
 /sdcard/Android/data/dev.drivebridge.app/files/aa/headunit.crt
@@ -47,7 +51,8 @@ Before starting an Android Auto session, place your own PEM files on the phone a
 ```
 
 - `headunit.crt`: X.509 certificate chain in PEM format (`-----BEGIN CERTIFICATE-----`).
-- `headunit.key`: Unencrypted PKCS#8 RSA or EC private key (`-----BEGIN PRIVATE KEY-----`).
+- `headunit.key`: Unencrypted private key, PKCS#8 (`-----BEGIN PRIVATE KEY-----`) or
+  PKCS#1 RSA (`-----BEGIN RSA PRIVATE KEY-----`).
 
 You can push them via ADB:
 ```bash

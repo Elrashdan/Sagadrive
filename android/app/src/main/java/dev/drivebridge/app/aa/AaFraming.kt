@@ -55,45 +55,43 @@ object AaFraming {
         return AaRawFrame(channelId, flags, payload, totalLen)
     }
 
+    /**
+     * Splits the PLAINTEXT payload into <=16 KB frames. When [encrypt] is given, each frame's
+     * chunk is encrypted on its own (aasdk MessageOutStream::compoundFrame) and the
+     * total length on the first frame is the plaintext size.
+     */
     @Throws(IOException::class)
     fun writeMessage(
         output: DataOutputStream,
         channelId: Int,
         baseFlags: Int,
         payload: ByteArray,
+        encrypt: ((ByteArray) -> ByteArray)? = null,
     ) {
-        if (payload.size <= MAX_FRAGMENT_PAYLOAD) {
-            val flags = baseFlags or AaFrameFlags.BULK
-            synchronized(output) {
-                output.writeByte(channelId and 0xFF)
-                output.writeByte(flags and 0xFF)
-                output.writeShort(payload.size)
-                output.write(payload)
-                output.flush()
-            }
-            return
-        }
-
         var offset = 0
         var isFirst = true
         synchronized(output) {
-            while (offset < payload.size) {
+            do {
                 val chunk = minOf(MAX_FRAGMENT_PAYLOAD, payload.size - offset)
                 val isLast = offset + chunk >= payload.size
                 var flags = baseFlags and (AaFrameFlags.FIRST or AaFrameFlags.LAST).inv()
+                if (encrypt != null) flags = flags or AaFrameFlags.ENCRYPTED
                 if (isFirst) flags = flags or AaFrameFlags.FIRST
                 if (isLast) flags = flags or AaFrameFlags.LAST
 
+                val plain = payload.copyOfRange(offset, offset + chunk)
+                val data = encrypt?.invoke(plain) ?: plain
+
                 output.writeByte(channelId and 0xFF)
                 output.writeByte(flags and 0xFF)
-                output.writeShort(chunk)
+                output.writeShort(data.size)
                 if (isFirst && !isLast) {
                     output.writeInt(payload.size)
                 }
-                output.write(payload, offset, chunk)
+                output.write(data)
                 offset += chunk
                 isFirst = false
-            }
+            } while (offset < payload.size)
             output.flush()
         }
     }

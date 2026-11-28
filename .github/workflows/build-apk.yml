@@ -40,7 +40,7 @@ jobs:
       - name: Build Debug APK
         working-directory: android
         run: |
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle assembleDebug testDebugUnitTest --no-daemon --stacktrace
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload DriveBridge APK

@@ -2,14 +2,13 @@ package dev.drivebridge.app.video
 
 import android.app.Presentation
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Bundle
@@ -25,6 +24,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
+import dev.drivebridge.app.R
 import dev.drivebridge.app.care.LiveCarState
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.diagnostics.DiagnosticLogger
@@ -39,6 +40,8 @@ class AaCarPresentation(
     outerContext: Context,
     display: Display,
     private val fillMode: FillMode,
+    private val aaWidth: Int,
+    private val aaHeight: Int,
     private val onVideoSurfaceReady: (Surface?) -> Unit,
 ) : Presentation(outerContext, display) {
 
@@ -50,12 +53,10 @@ class AaCarPresentation(
             setBackgroundColor(Color.BLACK)
         }
 
+        val metrics = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
+        val video = CarDisplay.videoRect(metrics.widthPixels, metrics.heightPixels, aaWidth, aaHeight, fillMode)
         val surfaceView = SurfaceView(context).apply {
-            val lp = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER,
-            )
+            val lp = FrameLayout.LayoutParams(video.width(), video.height(), Gravity.CENTER)
             layoutParams = lp
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
@@ -73,6 +74,27 @@ class AaCarPresentation(
         }
 
         root.addView(surfaceView)
+
+        // Car touches arrive as coordinates, not view clicks: the service hit-tests the same rect.
+        val button = CarDisplay.switchButtonRect(metrics.widthPixels, metrics.heightPixels)
+        val switchLabel = TextView(context).apply {
+            text = context.getString(R.string.car_switch_to_dashboard)
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = button.height() / 4f
+                setColor(Color.parseColor("#B30B1220"))
+            }
+        }
+        root.addView(
+            switchLabel,
+            // Absolute LEFT so an Arabic (RTL) layout does not mirror it away from the hit-test rect.
+            FrameLayout.LayoutParams(button.width(), button.height(), Gravity.TOP or Gravity.LEFT).apply {
+                leftMargin = button.left
+                topMargin = button.top
+            },
+        )
         setContentView(root)
     }
 
@@ -102,7 +124,7 @@ class AaCarPresentation(
 
 /**
  * Custom Canvas automotive speedometer & cockpit dashboard Presentation,
- * optionally loading offline map tiles from assets/tiles/{z}/{x}/{y}.png.
+ * showing speed (phone GPS on Carbit screens) and a heading marker.
  */
 class DashboardPresentation(
     outerContext: Context,
@@ -181,10 +203,6 @@ class DashboardCanvasView(
         style = Paint.Style.FILL
     }
 
-    private val offlineTile: Bitmap? = runCatching {
-        context.assets.open("tiles/12/2398/1685.png").use { BitmapFactory.decodeStream(it) }
-    }.getOrNull()
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -209,19 +227,11 @@ class DashboardCanvasView(
         val lampsText = if (state.headlampsOn) "LIGHTS ON" else "LIGHTS AUTO"
         canvas.drawText("ODO ${state.odometerKm} km · $lampsText", cx, h - 32f, labelPaint)
 
-        // Right cockpit panel: Offline map tile or synthetic road grid
+        // Right cockpit panel: road grid with a heading marker (no map tiles are bundled).
         val mapRect = RectF(w * 0.52f, 28f, w - 28f, h - 28f)
         canvas.drawRoundRect(mapRect, 28f, 28f, panelPaint)
 
-        if (offlineTile != null) {
-            val dst = Rect(
-                mapRect.left.toInt() + 12,
-                mapRect.top.toInt() + 12,
-                mapRect.right.toInt() - 12,
-                mapRect.bottom.toInt() - 12,
-            )
-            canvas.drawBitmap(offlineTile, null, dst, null)
-        } else {
+        run {
             val step = 48f
             var gx = mapRect.left + step
             while (gx < mapRect.right) {
@@ -241,6 +251,21 @@ class DashboardCanvasView(
             canvas.drawCircle(tipX, tipY, 13f, markerPaint)
         }
         canvas.drawText("DriveBridge Cockpit", mapRect.centerX(), mapRect.top + 42f, labelPaint)
+
+        // Same rect the service hit-tests for car touches.
+        val button = RectF(CarDisplay.switchButtonRect(width, height))
+        canvas.drawRoundRect(button, button.height() / 4f, button.height() / 4f, switchBgPaint)
+        val textY = button.centerY() - (switchTextPaint.descent() + switchTextPaint.ascent()) / 2f
+        canvas.drawText(switchLabel, button.centerX(), textY, switchTextPaint)
+    }
+
+    private val switchLabel = context.getString(R.string.car_switch_to_aa)
+    private val switchBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#14E0C5") }
+    private val switchTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#031917")
+        textSize = 24f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
     }
 }
 
@@ -307,6 +332,8 @@ class CarDisplay(
     private var virtualDisplay: VirtualDisplay? = null
     private var activePresentation: Presentation? = null
     private var activeMode: DisplayMode = DisplayMode.ANDROID_AUTO
+    private var aaWidth: Int = 800
+    private var aaHeight: Int = 480
 
     fun start(
         encoderSurface: Surface,
@@ -315,10 +342,14 @@ class CarDisplay(
         densityDpi: Int,
         mode: DisplayMode,
         fillMode: FillMode,
+        aaWidth: Int,
+        aaHeight: Int,
         liveStateProvider: () -> LiveCarState,
         onAaSurfaceReady: (Surface?) -> Unit,
     ) {
         stop()
+        this.aaWidth = aaWidth
+        this.aaHeight = aaHeight
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
@@ -350,6 +381,8 @@ class CarDisplay(
                     outerContext = context,
                     display = display,
                     fillMode = fillMode,
+                    aaWidth = aaWidth,
+                    aaHeight = aaHeight,
                     onVideoSurfaceReady = onAaSurfaceReady,
                 )
                 DisplayMode.DASHBOARD -> {
@@ -378,5 +411,15 @@ class CarDisplay(
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         logger.i("CarDisplay", "VirtualDisplay released")
+    }
+
+    companion object {
+        fun switchButtonRect(displayWidth: Int, displayHeight: Int): Rect =
+            CarScreenGeometry.switchButton(displayWidth, displayHeight).toRect()
+
+        fun videoRect(displayWidth: Int, displayHeight: Int, videoWidth: Int, videoHeight: Int, fillMode: FillMode): Rect =
+            CarScreenGeometry.videoBox(displayWidth, displayHeight, videoWidth, videoHeight, fillMode).toRect()
+
+        private fun CarScreenGeometry.Box.toRect() = Rect(left, top, right, bottom)
     }
 }

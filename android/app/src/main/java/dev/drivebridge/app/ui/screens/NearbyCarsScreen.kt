@@ -269,14 +269,14 @@ fun NearbyCarsScreen(
                     OutlinedTextField(
                         value = manualHost,
                         onValueChange = { manualHost = it },
-                        label = { Text("IP / Host") },
+                        label = { Text(stringResource(R.string.label_host)) },
                         singleLine = true,
                         modifier = Modifier.weight(2f),
                     )
                     OutlinedTextField(
                         value = manualPort,
                         onValueChange = { manualPort = it.filter(Char::isDigit) },
-                        label = { Text("Port") },
+                        label = { Text(stringResource(R.string.label_port)) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )

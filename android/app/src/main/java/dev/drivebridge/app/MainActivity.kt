@@ -39,7 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.activity.compose.BackHandler
+import android.content.res.Configuration
+import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -198,7 +203,24 @@ private fun DriveBridgeRoot(
     val isArabic = settings.language == AppLanguage.AR
     val layoutDir = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+    // Back from a secondary screen returns Home instead of closing the app.
+    BackHandler(enabled = currentScreen != Screen.HOME && currentScreen != Screen.SETUP) {
+        currentScreen = Screen.HOME
+    }
+
+    // stringResource() must follow the in-app language, not the phone's system language.
+    val baseContext = LocalContext.current
+    val baseConfig = LocalConfiguration.current
+    val localizedConfig = remember(isArabic, baseConfig) {
+        Configuration(baseConfig).apply { setLocale(Locale(if (isArabic) "ar" else "en")) }
+    }
+    val localizedContext = remember(localizedConfig) { baseContext.createConfigurationContext(localizedConfig) }
+
+    CompositionLocalProvider(
+        LocalLayoutDirection provides layoutDir,
+        LocalContext provides localizedContext,
+        LocalConfiguration provides localizedConfig,
+    ) {
         val showBottomNav = currentScreen in setOf(Screen.HOME, Screen.NEARBY, Screen.CARE, Screen.SETTINGS)
 
         Scaffold(

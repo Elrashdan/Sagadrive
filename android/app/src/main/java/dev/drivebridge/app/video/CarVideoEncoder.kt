@@ -139,6 +139,13 @@ class CarVideoEncoder(private val logger: DiagnosticLogger) {
         }
     }
 
+    /** Ask for an IDR frame now, e.g. after the car link reconnects mid-stream. */
+    fun requestKeyFrame() {
+        runCatching {
+            codec?.setParameters(android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+        }
+    }
+
     fun stop() {
         drainJob?.cancel()
         drainJob = null
