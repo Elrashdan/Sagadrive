@@ -33,7 +33,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
-import androidx.core.app.ActivityCompat
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -70,7 +70,14 @@ class MainActivity : ComponentActivity() {
     private var notifCollectJob: Job? = null
     private var linkMonitorJob: Job? = null
     private var isCockpitMode: Boolean = false
-    private val diagnosticLogs = ArrayDeque<String>(60)
+    private val diagnosticLogs = mutableListOf<String>()
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        startNativeGpsUpdates()
+        pushLinkStatusOnce()
+    }
 
     private val usbAccessoryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -214,20 +221,21 @@ class MainActivity : ComponentActivity() {
             addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
             addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(usbAccessoryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(usbAccessoryReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            usbAccessoryReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     private fun appendLog(entry: String) {
         val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(diagnosticLogs) {
             if (diagnosticLogs.size >= 60) {
-                diagnosticLogs.removeFirst()
+                diagnosticLogs.removeAt(0)
             }
-            diagnosticLogs.addLast("[$ts] $entry")
+            diagnosticLogs.add("[$ts] $entry")
         }
     }
 
@@ -375,8 +383,9 @@ class MainActivity : ComponentActivity() {
                     put("coolantTempC", sample.coolantTempC)
                     put("batteryVoltage", sample.batteryVoltage.toDouble())
                     put("throttlePct", sample.throttlePct)
-                    if (sample.fuelConsumptionLPer100Km != null) {
-                        put("fuelConsumptionLPer100Km", sample.fuelConsumptionLPer100Km.toDouble())
+                    val fuelConsumption = sample.fuelConsumptionLPer100Km
+                    if (fuelConsumption != null) {
+                        put("fuelConsumptionLPer100Km", fuelConsumption.toDouble())
                     } else {
                         put("fuelConsumptionLPer100Km", JSONObject.NULL)
                     }
@@ -447,19 +456,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 2025)
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 2025) {
-            startNativeGpsUpdates()
-            pushLinkStatusOnce()
+            permissionLauncher.launch(missing.toTypedArray())
         }
     }
 
