@@ -27,6 +27,7 @@ import {
   calculateFuelEfficiency,
   computeSagaDrivetrain,
   formatElm327RawPids,
+  PAIRED_ELM327_DEVICES,
   playOverSpeedChime,
   sampleDemoGpsPosition,
   sampleMockObd2Telemetry,
@@ -45,6 +46,7 @@ import { CarPlayDock } from './components/CarPlayDock';
 import { IncomingCallBanner } from './components/IncomingCallBanner';
 import { RadarAlertBanner } from './components/RadarAlertBanner';
 import { NotificationBanner } from './components/NotificationBanner';
+import { NativeLinkStatus, PhoneCompanionView } from './components/PhoneCompanionView';
 import { LiveMapPanel } from './components/cockpit/LiveMapPanel';
 import { SagaStatusPanel } from './components/cockpit/SagaStatusPanel';
 import { SpeedometerMediaPanel } from './components/cockpit/SpeedometerMediaPanel';
@@ -61,6 +63,61 @@ import { VoiceCommandModal } from './components/modals/VoiceCommandModal';
 import { NotificationsModal } from './components/modals/NotificationsModal';
 import { FirstSetupTutorialModal } from './components/modals/FirstSetupTutorialModal';
 import { ConnectionDiagnosticsModal } from './components/modals/ConnectionDiagnosticsModal';
+
+interface NativeAndroidBridge {
+  isNativeAndroid?: () => boolean;
+  isPhoneFormFactor?: () => boolean;
+  setScreenMode?: (mode: 'companion' | 'cockpit') => void;
+  refreshLinkStatus?: () => void;
+  getHardwareStatus?: () => string;
+  listPairedBluetoothDevices?: () => string;
+  connectObd2?: (mac: string) => void;
+  disconnectObd2?: () => void;
+  replyToNotification?: (key: string, text: string) => boolean;
+  launchAndroidAuto?: () => boolean;
+  launchCarbitLink?: () => boolean;
+  launchPackage?: (pkg: string) => boolean;
+  openNotificationListenerSettings?: () => void;
+  openBluetoothSettings?: () => void;
+  dispatchMediaKeyCode?: (keyCode: number) => void;
+  adjustVolume?: (raise: boolean) => void;
+  getDiagnosticLogs?: () => string;
+  shareDiagnosticLogs?: (extraText: string) => void;
+}
+
+function getNativeBridge(): NativeAndroidBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { ProtonAndroidBridge?: NativeAndroidBridge }).ProtonAndroidBridge;
+}
+
+function isRunningNativeAndroid(): boolean {
+  try {
+    return Boolean(getNativeBridge()?.isNativeAndroid?.());
+  } catch {
+    return false;
+  }
+}
+
+function createParkedTelemetry(): Obd2Telemetry {
+  return {
+    speedKmh: 0,
+    rpm: 0,
+    coolantTempC: 0,
+    batteryVoltage: 0,
+    gear: 'P',
+    throttlePct: 0,
+    fuelConsumptionLPer100Km: null,
+    fuelRateLPerHour: 0,
+    source: 'gps',
+    rawPids: {
+      pid010D: '--',
+      pid010C: '--',
+      pid0105: '--',
+      pid0111: '--',
+      atrv: '--',
+    },
+  };
+}
 
 const MEDIA_PLAYLISTS: Record<MusicSource, MediaTrack[]> = {
   spotify: [
@@ -249,13 +306,14 @@ const SEED_TRIP_HISTORY: TripHistoryEntry[] = [
 ];
 
 function loadInitialTripHistory(): TripHistoryEntry[] {
+  const native = isRunningNativeAndroid();
   try {
     const raw = window.localStorage.getItem(TRIP_HISTORY_STORAGE_KEY);
-    if (!raw) return SEED_TRIP_HISTORY;
+    if (!raw) return native ? [] : SEED_TRIP_HISTORY;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : SEED_TRIP_HISTORY;
+    return Array.isArray(parsed) ? parsed : native ? [] : SEED_TRIP_HISTORY;
   } catch {
-    return SEED_TRIP_HISTORY;
+    return native ? [] : SEED_TRIP_HISTORY;
   }
 }
 
@@ -272,45 +330,99 @@ function createEmptyTrip(): TripStats {
 }
 
 export default function App() {
-  // Core Head Unit State (Defaults: Arabic RTL, OLED Dark, Demo Mode ON)
+  const isNativeAndroid = useMemo(() => isRunningNativeAndroid(), []);
+
+  // Phone Companion vs Car Cockpit view mode (Android Phone starts on SAGA DRIVE LINK Companion screen!)
+  const [viewMode, setViewMode] = useState<'companion' | 'cockpit'>(() => {
+    const bridge = getNativeBridge();
+    if (bridge?.isNativeAndroid?.()) {
+      return bridge.isPhoneFormFactor?.() === false ? 'cockpit' : 'companion';
+    }
+    return 'cockpit';
+  });
+
+  // Real Android Bridge Link Status (SERVER · CABLE · CAR)
+  const [linkStatus, setLinkStatus] = useState<NativeLinkStatus>(() => {
+    const bridge = getNativeBridge();
+    if (bridge?.getHardwareStatus) {
+      try {
+        const hw = JSON.parse(bridge.getHardwareStatus());
+        return {
+          serverRunning: Boolean(hw.serverRunning),
+          cableConnected: Boolean(hw.cableConnected || hw.usbAccessoryConnected),
+          carConnected: Boolean(hw.carConnected),
+          accessoryManufacturer: hw.accessoryManufacturer || '',
+          accessoryModel: hw.accessoryModel || '',
+          accessoryDescription: hw.accessoryDescription || '',
+          bluetoothEnabled: Boolean(hw.bluetoothEnabled),
+          gpsEnabled: Boolean(hw.gpsEnabled),
+          notificationAccessGranted: Boolean(hw.notificationAccessGranted),
+          isPhoneFormFactor: Boolean(hw.isPhoneFormFactor),
+        };
+      } catch {
+        // fallback below
+      }
+    }
+    return {
+      serverRunning: false,
+      cableConnected: false,
+      carConnected: false,
+      accessoryManufacturer: '',
+      accessoryModel: '',
+      accessoryDescription: '',
+      bluetoothEnabled: false,
+      gpsEnabled: false,
+      notificationAccessGranted: false,
+      isPhoneFormFactor: false,
+    };
+  });
+
+  // Core Head Unit State (Defaults: Arabic RTL, OLED Dark, REAL LIVE MODE — Demo Mode OFF!)
   const [activeTab, setActiveTab] = useState<NavTab>('cockpit');
   const [lang, setLang] = useState<AppLanguage>('ar');
   const [theme, setTheme] = useState<ThemeMode>('dark');
   const [uiScale, setUiScale] = useState<UiScale>(1);
 
-  // OBD2 & Demo Mode State
-  const [demoMode, setDemoMode] = useState<boolean>(true);
+  // OBD2 & Demo Mode State — Demo Mode OFF by default so real car data is never faked!
+  const [demoMode, setDemoMode] = useState<boolean>(false);
   const [scenario, setScenario] = useState<DrivingScenario>('auto_cycle');
   const [manualSpeedKmh, setManualSpeedKmh] = useState<number>(85);
   const [manualLimitKmh, setManualLimitKmh] = useState<number>(80);
   const [overspeedBeep, setOverspeedBeep] = useState<boolean>(true);
   const [radarAlertsEnabled, setRadarAlertsEnabled] = useState<boolean>(true);
-  const [obdState, setObdState] = useState<ObdConnectionState>('demo');
+  const [obdState, setObdState] = useState<ObdConnectionState>('disconnected');
   const [selectedObdDeviceId, setSelectedObdDeviceId] = useState<string | null>(null);
+  const [pairedObdDevices, setPairedObdDevices] = useState<ObdDevice[]>(() => {
+    const bridge = getNativeBridge();
+    if (bridge?.listPairedBluetoothDevices) {
+      try {
+        const parsed = JSON.parse(bridge.listPairedBluetoothDevices());
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  });
   const [autoReconnect, setAutoReconnect] = useState<boolean>(true);
 
-  const [telemetry, setTelemetry] = useState<Obd2Telemetry>(() =>
-    sampleMockObd2Telemetry(6, 'auto_cycle', 85)
-  );
+  const [telemetry, setTelemetry] = useState<Obd2Telemetry>(() => createParkedTelemetry());
 
-  // GPS, Road Speed Limit & Radarbot Speed Camera State
-  const [gps, setGps] = useState<GpsPosition>(() => {
-    const start = sampleDemoGpsPosition(0);
-    return {
-      lat: start.lat,
-      lng: start.lng,
-      heading: start.heading,
-      gpsSpeedKmh: 0,
-      accuracyMeters: 5,
-      locked: true,
-      roadNameAr: start.roadNameAr,
-      roadNameEn: start.roadNameEn,
-    };
-  });
+  // GPS, Road Speed Limit & Radarbot Speed Camera State — real waiting state until GPS locks
+  const [gps, setGps] = useState<GpsPosition>(() => ({
+    lat: 30.0444,
+    lng: 31.2357,
+    heading: 0,
+    gpsSpeedKmh: 0,
+    accuracyMeters: 0,
+    locked: false,
+    roadNameAr: 'في انتظار إشارة GPS...',
+    roadNameEn: 'Waiting for GPS signal...',
+  }));
 
   const [speedLimit, setSpeedLimit] = useState<RoadSpeedLimitState>({
-    limitKmh: 80,
-    source: 'demo',
+    limitKmh: null,
+    source: 'unknown',
     lastUpdated: Date.now(),
   });
 
@@ -340,8 +452,8 @@ export default function App() {
   // Music Apps State (Spotify, YouTube Music, BT Audio)
   const [musicSource, setMusicSource] = useState<MusicSource>('spotify');
   const [trackIndex, setTrackIndex] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
-  const [trackElapsedSec, setTrackElapsedSec] = useState(48);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [trackElapsedSec, setTrackElapsedSec] = useState(0);
   const [volume, setVolume] = useState(70);
   const [musicHubOpen, setMusicHubOpen] = useState(false);
 
@@ -352,13 +464,17 @@ export default function App() {
   const [mapFullscreen, setMapFullscreen] = useState(false);
   const [androidAutoOpen, setAndroidAutoOpen] = useState(false);
   const [kotlinModalOpen, setKotlinModalOpen] = useState(false);
-  const [notifications, setNotifications] = useState<CarNotification[]>(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<CarNotification[]>(() =>
+    isRunningNativeAndroid() ? [] : INITIAL_NOTIFICATIONS
+  );
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [bannerNotification, setBannerNotification] = useState<CarNotification | null>(null);
   const [setupTutorialOpen, setSetupTutorialOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const [carLinkState, setCarLinkState] = useState<CarLinkState>('connected_usb');
+  const [carLinkState, setCarLinkState] = useState<CarLinkState>(() =>
+    linkStatus.cableConnected ? 'connected_usb' : 'disconnected'
+  );
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -491,9 +607,179 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [demoMode, scenario, manualSpeedKmh, manualLimitKmh, lang]);
 
-  // Real Geolocation + Overpass Road Speed Limit + OSM Speed Cameras when Demo Mode is OFF
+  // Real Native Android Bridge Listeners (GPS, ELM327 OBD2, Notifications, USB/AA Server Link Status)
+  const refreshPairedObdDevices = useCallback(() => {
+    const bridge = getNativeBridge();
+    if (bridge?.listPairedBluetoothDevices) {
+      try {
+        const parsed = JSON.parse(bridge.listPairedBluetoothDevices());
+        setPairedObdDevices(Array.isArray(parsed) ? parsed : []);
+        return;
+      } catch {
+        setPairedObdDevices([]);
+        return;
+      }
+    }
+    setPairedObdDevices(demoMode ? PAIRED_ELM327_DEVICES : []);
+  }, [demoMode]);
+
   useEffect(() => {
-    if (demoMode) return;
+    refreshPairedObdDevices();
+  }, [refreshPairedObdDevices]);
+
+  useEffect(() => {
+    const w = window as unknown as {
+      onNativeGpsUpdate?: (data: {
+        lat: number;
+        lng: number;
+        speedKmh: number;
+        heading: number;
+        accuracy: number;
+      }) => void;
+      onNativeObd2Update?: (data: {
+        speedKmh: number;
+        rpm: number;
+        coolantTempC: number;
+        batteryVoltage: number;
+        throttlePct: number;
+        fuelConsumptionLPer100Km: number | null;
+        fuelRateLPerHour: number;
+        isConnected: boolean;
+      }) => void;
+      onNativeNotificationsUpdate?: (
+        items: Array<{
+          id: string;
+          app: 'whatsapp' | 'telegram' | 'messages';
+          sender: string;
+          message: string;
+          receivedAt: number;
+        }>
+      ) => void;
+      onNativeLinkStatusUpdate?: (status: NativeLinkStatus) => void;
+    };
+
+    w.onNativeGpsUpdate = async (data) => {
+      if (demoMode) return;
+      const speedKmh = Math.max(0, Math.round(data.speedKmh || 0));
+      setGps((prev) => ({
+        lat: data.lat,
+        lng: data.lng,
+        heading: Number.isFinite(data.heading) ? data.heading : prev.heading,
+        gpsSpeedKmh: speedKmh,
+        accuracyMeters: Math.round(data.accuracy || 10),
+        locked: true,
+        roadNameAr: prev.roadNameAr === 'في انتظار إشارة GPS...' ? 'موقعك الحالي (GPS)' : prev.roadNameAr,
+        roadNameEn: prev.roadNameEn === 'Waiting for GPS signal...' ? 'Current GPS Location' : prev.roadNameEn,
+      }));
+
+      if (obdState !== 'connected') {
+        setTelemetry((prev) => ({
+          ...createParkedTelemetry(),
+          speedKmh,
+          gear: speedKmh > 0 ? computeSagaDrivetrain(speedKmh, 'city_cruise').gear : 'P',
+          source: 'gps',
+          rawPids: prev.rawPids,
+        }));
+      }
+
+      try {
+        const [limitRes, osmRadars] = await Promise.all([
+          fetchRoadSpeedLimit(data.lat, data.lng),
+          fetchNearbyOsmRadars(data.lat, data.lng),
+        ]);
+        setSpeedLimit(limitRes);
+        if (limitRes.roadName) {
+          setGps((prev) => ({
+            ...prev,
+            roadNameAr: limitRes.roadName || prev.roadNameAr,
+            roadNameEn: limitRes.roadName || prev.roadNameEn,
+          }));
+        }
+        if (osmRadars.length > 0) {
+          setRadars((prev) => {
+            const existingIds = new Set(prev.map((r) => r.id));
+            const uniqueNew = osmRadars.filter((r) => !existingIds.has(r.id));
+            return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+          });
+        }
+      } catch {
+        // Ignore network lookup failure when offline
+      }
+    };
+
+    w.onNativeObd2Update = (data) => {
+      if (demoMode) return;
+      if (!data.isConnected) {
+        setObdState('disconnected');
+        return;
+      }
+      setObdState('connected');
+      const drivetrain = computeSagaDrivetrain(data.speedKmh, 'city_cruise');
+      setTelemetry({
+        speedKmh: data.speedKmh,
+        rpm: data.rpm,
+        coolantTempC: data.coolantTempC,
+        batteryVoltage: Number(data.batteryVoltage.toFixed(1)),
+        gear: data.speedKmh > 0 ? drivetrain.gear : 'P',
+        throttlePct: data.throttlePct,
+        fuelConsumptionLPer100Km: data.fuelConsumptionLPer100Km,
+        fuelRateLPerHour: data.fuelRateLPerHour,
+        source: 'obd2',
+        rawPids: formatElm327RawPids(
+          data.speedKmh,
+          data.rpm,
+          data.coolantTempC,
+          data.batteryVoltage,
+          data.throttlePct
+        ),
+      });
+    };
+
+    w.onNativeNotificationsUpdate = (items) => {
+      if (!Array.isArray(items)) return;
+      setNotifications((prev) => {
+        const existingMap = new Map(prev.map((n) => [n.id, n]));
+        return items.map((item) => {
+          const prevItem = existingMap.get(item.id);
+          return {
+            id: item.id,
+            app: item.app,
+            senderAr: item.sender,
+            senderEn: item.sender,
+            messageAr: item.message,
+            messageEn: item.message,
+            receivedAt: item.receivedAt || Date.now(),
+            unread: prevItem ? prevItem.unread : true,
+            replies: prevItem ? prevItem.replies : [],
+          };
+        });
+      });
+    };
+
+    w.onNativeLinkStatusUpdate = (status) => {
+      setLinkStatus(status);
+      setCarLinkState(status.cableConnected ? 'connected_usb' : 'disconnected');
+      setPermissions((prev) =>
+        prev.map((p) => {
+          if (p.id === 'notif') return { ...p, granted: status.notificationAccessGranted };
+          if (p.id === 'loc') return { ...p, granted: status.gpsEnabled || p.granted };
+          if (p.id === 'bt_connect') return { ...p, granted: status.bluetoothEnabled || p.granted };
+          return p;
+        })
+      );
+    };
+
+    return () => {
+      w.onNativeGpsUpdate = undefined;
+      w.onNativeObd2Update = undefined;
+      w.onNativeNotificationsUpdate = undefined;
+      w.onNativeLinkStatusUpdate = undefined;
+    };
+  }, [demoMode, obdState]);
+
+  // Real Browser Geolocation Fallback when Demo Mode is OFF and NOT on Native Android
+  useEffect(() => {
+    if (demoMode || isNativeAndroid) return;
     if (!('geolocation' in navigator)) {
       setGps((prev) => ({ ...prev, locked: false }));
       return;
@@ -509,21 +795,6 @@ export default function App() {
             ? Math.round(position.coords.speed * 3.6)
             : 0;
 
-        const [limitRes, osmRadars] = await Promise.all([
-          fetchRoadSpeedLimit(lat, lng),
-          fetchNearbyOsmRadars(lat, lng),
-        ]);
-
-        setSpeedLimit(limitRes);
-
-        if (osmRadars.length > 0) {
-          setRadars((prev) => {
-            const existingIds = new Set(prev.map((r) => r.id));
-            const uniqueNew = osmRadars.filter((r) => !existingIds.has(r.id));
-            return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
-          });
-        }
-
         setGps((prev) => ({
           lat,
           lng,
@@ -531,31 +802,42 @@ export default function App() {
           gpsSpeedKmh,
           accuracyMeters: Math.round(position.coords.accuracy || 10),
           locked: true,
-          roadNameAr: limitRes.roadName || prev.roadNameAr,
-          roadNameEn: limitRes.roadName || prev.roadNameEn,
+          roadNameAr: prev.roadNameAr === 'في انتظار إشارة GPS...' ? 'موقعك الحالي (GPS)' : prev.roadNameAr,
+          roadNameEn: prev.roadNameEn === 'Waiting for GPS signal...' ? 'Current GPS Location' : prev.roadNameEn,
         }));
 
+        // Honest GPS-only telemetry: never fabricate RPM, Coolant Temp, or Battery Voltage!
         if (obdState !== 'connected') {
-          const drivetrain = computeSagaDrivetrain(gpsSpeedKmh, 'city_cruise');
-          const fuel = calculateFuelEfficiency(gpsSpeedKmh, drivetrain.throttlePct);
           setTelemetry({
+            ...createParkedTelemetry(),
             speedKmh: gpsSpeedKmh,
-            rpm: gpsSpeedKmh > 0 ? drivetrain.rpm : 820,
-            coolantTempC: 89,
-            batteryVoltage: 14.1,
-            gear: drivetrain.gear,
-            throttlePct: drivetrain.throttlePct,
-            fuelConsumptionLPer100Km: fuel.fuelConsumptionLPer100Km,
-            fuelRateLPerHour: fuel.fuelRateLPerHour,
+            gear: gpsSpeedKmh > 0 ? computeSagaDrivetrain(gpsSpeedKmh, 'city_cruise').gear : 'P',
             source: 'gps',
-            rawPids: formatElm327RawPids(
-              gpsSpeedKmh,
-              drivetrain.rpm,
-              89,
-              14.1,
-              drivetrain.throttlePct
-            ),
           });
+        }
+
+        try {
+          const [limitRes, osmRadars] = await Promise.all([
+            fetchRoadSpeedLimit(lat, lng),
+            fetchNearbyOsmRadars(lat, lng),
+          ]);
+          setSpeedLimit(limitRes);
+          if (limitRes.roadName) {
+            setGps((prev) => ({
+              ...prev,
+              roadNameAr: limitRes.roadName || prev.roadNameAr,
+              roadNameEn: limitRes.roadName || prev.roadNameEn,
+            }));
+          }
+          if (osmRadars.length > 0) {
+            setRadars((prev) => {
+              const existingIds = new Set(prev.map((r) => r.id));
+              const uniqueNew = osmRadars.filter((r) => !existingIds.has(r.id));
+              return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+            });
+          }
+        } catch {
+          // ignore network errors
         }
       },
       () => {
@@ -565,21 +847,18 @@ export default function App() {
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [demoMode, obdState]);
+  }, [demoMode, isNativeAndroid, obdState]);
 
-  // Connected OBD2 (ELM327 live stream when paired outside Demo Mode)
+  // Web-preview-only simulated OBD2 stream if user explicitly connects a demo adapter outside Android
   useEffect(() => {
-    if (demoMode || obdState !== 'connected') return;
+    if (demoMode || isNativeAndroid || obdState !== 'connected') return;
 
     const interval = window.setInterval(() => {
       elapsedRef.current += 0.25;
-      const baseSpeed = Math.max(
-        gps.gpsSpeedKmh,
-        Math.round(42 + Math.sin(elapsedRef.current * 0.4) * 28)
-      );
+      const baseSpeed = Math.max(gps.gpsSpeedKmh, 0);
       const drivetrain = computeSagaDrivetrain(baseSpeed, 'city_cruise');
       const fuel = calculateFuelEfficiency(baseSpeed, drivetrain.throttlePct);
-      const coolant = Math.round(90 + Math.sin(elapsedRef.current * 0.2) * 1.8);
+      const coolant = Math.round(90 + Math.sin(elapsedRef.current * 0.2) * 1.5);
       const battery = Number((14.2 + Math.sin(elapsedRef.current * 0.3) * 0.1).toFixed(1));
       setTelemetry({
         speedKmh: baseSpeed,
@@ -599,10 +878,10 @@ export default function App() {
           drivetrain.throttlePct
         ),
       });
-    }, 250);
+    }, 300);
 
     return () => window.clearInterval(interval);
-  }, [demoMode, obdState, gps.gpsSpeedKmh]);
+  }, [demoMode, isNativeAndroid, obdState, gps.gpsSpeedKmh]);
 
   // Live Trip Summary Accumulator + 5-Minute Continuous Stationary Auto-Trigger
   useEffect(() => {
@@ -837,21 +1116,45 @@ export default function App() {
     );
   };
 
+  const handleSwitchViewMode = useCallback((nextMode: 'companion' | 'cockpit') => {
+    setViewMode(nextMode);
+    getNativeBridge()?.setScreenMode?.(nextMode);
+  }, []);
+
+  const handleSendLogs = useCallback(() => {
+    const bridge = getNativeBridge();
+    const webSummary = `Mode=${viewMode} | Demo=${demoMode} | GPS=${gps.locked ? `${gps.lat.toFixed(4)},${gps.lng.toFixed(4)}` : 'unlocked'} | OBD=${obdState} | USB=${linkStatus.cableConnected} (${linkStatus.accessoryManufacturer} ${linkStatus.accessoryModel}) | AA_Server_5277=${linkStatus.serverRunning}`;
+    if (bridge?.shareDiagnosticLogs) {
+      bridge.shareDiagnosticLogs(webSummary);
+      return;
+    }
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(webSummary).catch(() => undefined);
+    }
+    showToast(
+      lang === 'ar'
+        ? 'تم نسخ سجلات فحص الاتصال للحافظة'
+        : 'Diagnostic connection logs copied to clipboard'
+    );
+  }, [demoMode, gps.lat, gps.lng, gps.locked, lang, linkStatus, obdState, showToast, viewMode]);
+
   const handleToggleDemoMode = (enabled: boolean) => {
     setDemoMode(enabled);
     if (enabled) {
       setObdState('demo');
       showToast(
         lang === 'ar'
-          ? 'تم تفعيل وضع المحاكاة (OBD2 Mock Service)'
-          : 'Demo Mode (OBD2 Mock Service) enabled'
+          ? 'تم تفعيل وضع المحاكاة التجريبية (بيانات افتراضية للاختبار)'
+          : 'Demo Mode enabled (simulated test data)'
       );
     } else {
-      setObdState(selectedObdDeviceId ? 'connected' : 'disconnected');
+      setObdState('disconnected');
+      setTelemetry(createParkedTelemetry());
+      setSpeedLimit({ limitKmh: null, source: 'unknown', lastUpdated: Date.now() });
       showToast(
         lang === 'ar'
-          ? 'تم إيقاف المحاكاة — التحويل إلى GPS / OBD2 المباشر'
-          : 'Demo Mode paused — switching to live GPS / OBD2'
+          ? 'تم إيقاف المحاكاة — العرض الآن ببيانات GPS و OBD2 الحقيقية فقط'
+          : 'Demo Mode OFF — showing real GPS / OBD2 hardware data only'
       );
     }
   };
@@ -862,26 +1165,45 @@ export default function App() {
     setObdState('connecting');
     showToast(
       lang === 'ar'
-        ? `جاري تهيئة ${device.name} (ATZ · ATE0 · ATSP0)...`
-        : `Initializing ${device.name} (ATZ · ATE0 · ATSP0)...`
+        ? `جاري الاتصال بمحول ${device.name} (ATZ · ATE0 · ATSP0)...`
+        : `Connecting to ${device.name} (ATZ · ATE0 · ATSP0)...`
     );
+
+    const bridge = getNativeBridge();
+    if (bridge?.connectObd2) {
+      bridge.connectObd2(device.mac);
+      return;
+    }
+
+    // Browser preview fallback
     window.setTimeout(() => {
       setObdState('connected');
       showToast(
         lang === 'ar'
-          ? `تم الاتصال بمحول ${device.name} بنجاح`
+          ? `تم الاتصال بمحول ${device.name}`
           : `Connected to ${device.name} via SPP`
       );
     }, 900);
   };
 
   const handleDisconnectObd = () => {
+    getNativeBridge()?.disconnectObd2?.();
     setSelectedObdDeviceId(null);
     setObdState('disconnected');
+    setTelemetry((prev) => ({
+      ...createParkedTelemetry(),
+      speedKmh: gps.locked ? gps.gpsSpeedKmh : 0,
+      gear:
+        gps.locked && gps.gpsSpeedKmh > 0
+          ? computeSagaDrivetrain(gps.gpsSpeedKmh, 'city_cruise').gear
+          : 'P',
+      source: 'gps',
+      rawPids: prev.source === 'obd2' ? createParkedTelemetry().rawPids : prev.rawPids,
+    }));
     showToast(
       lang === 'ar'
-        ? 'تم قطع اتصال OBD2 — تم التبديل لسرعة GPS تلقائياً'
-        : 'OBD2 disconnected — fell back to GPS speed'
+        ? 'تم قطع اتصال OBD2 — العرض الآن عبر GPS الحقيقي فقط'
+        : 'OBD2 disconnected — fell back to real GPS speed'
     );
   };
 
@@ -959,6 +1281,10 @@ export default function App() {
 
   const handleSendNotificationReply = useCallback(
     (notificationId: string, reply: NotificationReply) => {
+      const bridge = getNativeBridge();
+      if (bridge?.replyToNotification && reply.text) {
+        bridge.replyToNotification(notificationId, reply.text);
+      }
       setNotifications((prev) =>
         prev.map((n) =>
           n.id === notificationId
@@ -1304,6 +1630,108 @@ export default function App() {
     Math.round((trackElapsedSec / currentTrack.durationSec) * 100)
   );
 
+  if (viewMode === 'companion') {
+    return (
+      <>
+        <PhoneCompanionView
+          lang={lang}
+          linkStatus={linkStatus}
+          obdState={obdState}
+          gpsLocked={gps.locked}
+          onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+          onOpenCarCockpit={() => handleSwitchViewMode('cockpit')}
+          onLaunchCarbitLink={() => {
+            const launched = getNativeBridge()?.launchCarbitLink?.();
+            showToast(
+              launched
+                ? lang === 'ar'
+                  ? 'جاري فتح CarbitLink لعرض الشاشة على السيارة...'
+                  : 'Opening CarbitLink for car screen mirroring...'
+                : lang === 'ar'
+                ? 'تأكد من تثبيت تطبيق CarbitLink EasyConnection على الهاتف'
+                : 'Install CarbitLink EasyConnection on your phone to mirror to the stock screen'
+            );
+          }}
+          onLaunchAndroidAuto={() => {
+            getNativeBridge()?.launchAndroidAuto?.();
+            showToast(
+              lang === 'ar'
+                ? 'افتح Android Auto ← وضع المطور ← تشغيل خادم الوحدة الرئيسية (5277)'
+                : 'Open Android Auto → Developer settings → Start Head Unit Server (5277)'
+            );
+          }}
+          onDisconnect={() => {
+            handleDisconnectObd();
+            setCarLinkState('disconnected');
+            showToast(
+              lang === 'ar' ? 'تم قطع الاتصال بنجاح' : 'Disconnected'
+            );
+          }}
+          onRefreshStatus={() => {
+            getNativeBridge()?.refreshLinkStatus?.();
+            refreshPairedObdDevices();
+            showToast(
+              lang === 'ar'
+                ? 'تم فحص حالة SERVER و CABLE و GPS'
+                : 'Refreshed SERVER, CABLE & GPS status'
+            );
+          }}
+          onSendLogs={handleSendLogs}
+          onOpenTutorial={() => setSetupTutorialOpen(true)}
+          onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+        />
+
+        <FirstSetupTutorialModal
+          open={setupTutorialOpen}
+          lang={lang}
+          onComplete={() => {
+            try {
+              window.localStorage.setItem(SETUP_COMPLETED_STORAGE_KEY, '1');
+            } catch {
+              // ignore
+            }
+            setSetupTutorialOpen(false);
+          }}
+          onOpenDiagnostics={() => {
+            setSetupTutorialOpen(false);
+            setDiagnosticsOpen(true);
+          }}
+          onClose={() => setSetupTutorialOpen(false)}
+        />
+
+        <ConnectionDiagnosticsModal
+          open={diagnosticsOpen}
+          lang={lang}
+          issues={connectionIssues}
+          carLinkState={carLinkState}
+          obdState={obdState}
+          demoMode={demoMode}
+          gps={gps}
+          online={isOnline}
+          permissions={permissions}
+          onFixIssue={handleFixConnectionIssue}
+          onSimulateFault={handleSimulateConnectionFault}
+          onOpenTutorial={() => {
+            setDiagnosticsOpen(false);
+            setSetupTutorialOpen(true);
+          }}
+          onClose={() => setDiagnosticsOpen(false)}
+        />
+
+        {toastMessage && (
+          <div
+            role="status"
+            className="fixed bottom-6 inset-x-4 z-50 flex justify-center pointer-events-none"
+          >
+            <div className="px-5 py-2.5 rounded-2xl bg-teal-400 text-[#051412] text-sm font-extrabold shadow-xl">
+              {toastMessage}
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div
       className="h-screen w-screen overflow-hidden flex flex-row liquid-backdrop text-slate-900 dark:text-slate-50 transition-colors duration-200"
@@ -1450,18 +1878,24 @@ export default function App() {
                     volume={volume}
                     onSelectMusicSource={handleSelectMusicSource}
                     onOpenMusicHub={() => setMusicHubOpen(true)}
-                    onPlayPause={() => setIsPlaying((p) => !p)}
+                    onPlayPause={() => {
+                      getNativeBridge()?.dispatchMediaKeyCode?.(85);
+                      setIsPlaying((p) => !p);
+                    }}
                     onPrevTrack={() => {
+                      getNativeBridge()?.dispatchMediaKeyCode?.(88);
                       setTrackIndex((i) => (i - 1 + activePlaylist.length) % activePlaylist.length);
                       setTrackElapsedSec(0);
                     }}
                     onNextTrack={() => {
+                      getNativeBridge()?.dispatchMediaKeyCode?.(87);
                       setTrackIndex((i) => (i + 1) % activePlaylist.length);
                       setTrackElapsedSec(0);
                     }}
-                    onVolumeChange={(delta) =>
-                      setVolume((v) => Math.max(0, Math.min(100, v + delta)))
-                    }
+                    onVolumeChange={(delta) => {
+                      getNativeBridge()?.adjustVolume?.(delta > 0);
+                      setVolume((v) => Math.max(0, Math.min(100, v + delta)));
+                    }}
                   />
                 </div>
               </>
@@ -1502,6 +1936,7 @@ export default function App() {
             radarAlertsEnabled={radarAlertsEnabled}
             obdState={obdState}
             selectedObdDeviceId={selectedObdDeviceId}
+            pairedObdDevices={pairedObdDevices}
             autoReconnect={autoReconnect}
             telemetry={telemetry}
             permissions={permissions}
@@ -1517,8 +1952,28 @@ export default function App() {
             onToggleRadarAlerts={() => setRadarAlertsEnabled((r) => !r)}
             onConnectObdDevice={handleConnectObdDevice}
             onDisconnectObd={handleDisconnectObd}
+            onRefreshObdDevices={() => {
+              refreshPairedObdDevices();
+              const bridge = getNativeBridge();
+              if (bridge && pairedObdDevices.length === 0) {
+                bridge.openBluetoothSettings?.();
+              }
+              showToast(
+                lang === 'ar'
+                  ? 'تم تحديث قائمة أجهزة البلوتوث المقترنة'
+                  : 'Refreshed paired Bluetooth devices'
+              );
+            }}
             onToggleAutoReconnect={() => setAutoReconnect((r) => !r)}
-            onRequestPermission={handleRequestPermission}
+            onRequestPermission={(id) => {
+              const bridge = getNativeBridge();
+              if (id === 'notif' && bridge?.openNotificationListenerSettings) {
+                bridge.openNotificationListenerSettings();
+              } else if ((id === 'bt_connect' || id === 'bt_scan') && bridge?.openBluetoothSettings) {
+                bridge.openBluetoothSettings();
+              }
+              handleRequestPermission(id);
+            }}
             onSetCallRoute={handleChangeCallRoute}
             onSimulateIncomingCall={handleSimulateIncomingCall}
             onSimulateNotification={handleSimulateIncomingNotification}
@@ -1692,6 +2147,10 @@ export default function App() {
         onOpenDiagnostics={() => {
           setAndroidAutoOpen(false);
           setDiagnosticsOpen(true);
+        }}
+        onOpenPhoneCompanion={() => {
+          setAndroidAutoOpen(false);
+          handleSwitchViewMode('companion');
         }}
       />
 

@@ -12,6 +12,7 @@ interface AndroidAutoModalProps {
   onLaunch: (label: string) => void;
   onOpenTutorial: () => void;
   onOpenDiagnostics: () => void;
+  onOpenPhoneCompanion: () => void;
 }
 
 export const AndroidAutoModal: React.FC<AndroidAutoModalProps> = ({
@@ -22,23 +23,24 @@ export const AndroidAutoModal: React.FC<AndroidAutoModalProps> = ({
   onLaunch,
   onOpenTutorial,
   onOpenDiagnostics,
+  onOpenPhoneCompanion,
 }) => {
   const [mode, setMode] = useState<'android_auto' | 'carbitlink'>('carbitlink');
 
   if (!open) return null;
 
   const carbitStepsAr = [
-    'عند توصيل هاتفك بشاشة Proton Saga بكابل USB، تم تسجيل التطبيق بفلتر USB_ACCESSORY_ATTACHED (accessory_filter.xml) ليظهر لك في نافذة الاختيار بدلاً من CarbitLink EasyConnection.',
-    'إذا كان CarbitLink يفتح تلقائياً، افتح إعدادات الهاتف ← التطبيقات ← CarbitLink ← «الفتح تلقائياً» ← اضغط «مسح الافتراضيات».',
-    'أعد توصيل كابل USB بالسيارة، ستظهر نافذة أندرويد لاختيار التطبيق — اختر «Proton Saga 2025 Cockpit» واضغط «دائماً».',
-    'أو يمكنك أيضاً إضافته داخل شاشة CarbitLink نفسها (يعمل بوضع أفقي كامل دون إغلاق عند تغيير أبعاد الشاشة).',
+    'شاشة Proton Saga 2025 الأصلية تعتمد على بروتوكول CarbitLink المغلق لعرض الصورة عبر USB، لذلك لا يستطيع أي تطبيق هاتف إرسال الفيديو للشاشة الأصلية بدون CarbitLink أو جهاز AI Box.',
+    'لعرض لوحة القيادة على شاشة السيارة الأصلية: وصّل الهاتف بكابل بيانات USB، شغّل CarbitLink على الشاشة والهاتف لبدء العرض، ثم افتح «Proton Saga 2025 Cockpit» بالوضع الأفقي.',
+    'على شاشة الهاتف يمكنك التبديل إلى «واجهة الموبايل (SAGA DRIVE LINK)» لمتابعة حالة SERVER (5277) و CABLE و CAR وإرسال سجلات الاتصال.',
+    'إذا كانت لديك شاشة أندرويد خارجية أو AI Box، ثبّت ملف APK مباشرة على شاشة السيارة لتعمل لوحة القيادة مباشرة بدون CarbitLink.',
   ];
 
   const carbitStepsEn = [
-    'This app declares USB_ACCESSORY_ATTACHED + res/xml/accessory_filter.xml so when you plug your phone into the Proton Saga USB port, Android shows Proton Saga 2025 Cockpit in the chooser instead of CarbitLink EasyConnection.',
-    'If CarbitLink still opens automatically, go to Phone Settings → Apps → CarbitLink / EasyConnection → Open by default → Clear defaults.',
-    'Replug the USB cable into the car: Android will pop up the USB Accessory chooser — select "Proton Saga 2025 Cockpit" and tap "Always".',
-    'You can also keep CarbitLink for display mirroring and launch this app inside it with full resizeableActivity & anti-force-close support.',
+    'The factory Proton Saga 2025 7" head unit uses CarbitLink’s proprietary USB mirroring protocol — a standard phone APK cannot project video directly over USB without CarbitLink mirroring or an Android AI Box.',
+    'To display the cockpit on the factory Saga screen: connect a data USB cable, start CarbitLink mirroring, then open Proton Saga 2025 Cockpit in landscape.',
+    'On your phone, switch to the "SAGA DRIVE LINK Phone View" to monitor live SERVER (port 5277), CABLE (USB AOA), and CAR status or share USB diagnostic logs.',
+    'On an aftermarket Android head unit or Carlinkit AI Box, install the APK directly on the car screen for native standalone launch.',
   ];
 
   return (
@@ -58,8 +60,8 @@ export const AndroidAutoModal: React.FC<AndroidAutoModalProps> = ({
             <div>
               <h2 id="aa-modal-title" className="text-lg font-extrabold text-slate-900 dark:text-white">
                 {lang === 'ar'
-                  ? 'ربط شاشة السيارة · Android Auto و CarbitLink'
-                  : 'Head Unit Projection · Android Auto & CarbitLink'}
+                  ? 'ربط شاشة السيارة · SAGA LINK و CarbitLink'
+                  : 'Head Unit Projection · SAGA LINK & CarbitLink'}
               </h2>
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
                 {t.androidAuto.subtitle}
@@ -77,27 +79,38 @@ export const AndroidAutoModal: React.FC<AndroidAutoModalProps> = ({
           </button>
         </div>
 
-        {/* Guided Setup Tutorial & Auto-Diagnostics Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {/* Guided Setup Tutorial, Phone Link View & Auto-Diagnostics Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={onOpenPhoneCompanion}
+            className="min-h-[46px] px-3 rounded-2xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/40 text-teal-800 dark:text-teal-300 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Smartphone className="w-4 h-4 shrink-0" />
+            <span>
+              {lang === 'ar' ? 'واجهة الموبايل (SAGA LINK)' : 'Phone Link View'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenTutorial}
-            className="min-h-[46px] px-4 rounded-2xl bg-sky-600/12 dark:bg-cyan-500/15 hover:bg-sky-600/20 dark:hover:bg-cyan-500/25 border border-sky-500/30 dark:border-cyan-400/35 text-sky-800 dark:text-cyan-200 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[46px] px-3 rounded-2xl bg-sky-600/12 dark:bg-cyan-500/15 hover:bg-sky-600/20 dark:hover:bg-cyan-500/25 border border-sky-500/30 dark:border-cyan-400/35 text-sky-800 dark:text-cyan-200 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <BookOpen className="w-4 h-4 shrink-0" />
             <span>
-              {lang === 'ar' ? 'شرح الإعداد الأول خطوة بخطوة' : 'First-Time Setup Tutorial'}
+              {lang === 'ar' ? 'شرح الإعداد خطوة بخطوة' : 'Setup Tutorial'}
             </span>
           </button>
 
           <button
             type="button"
             onClick={onOpenDiagnostics}
-            className="min-h-[46px] px-4 rounded-2xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/35 text-amber-800 dark:text-amber-300 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[46px] px-3 rounded-2xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/35 text-amber-800 dark:text-amber-300 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Wrench className="w-4 h-4 shrink-0" />
             <span>
-              {lang === 'ar' ? 'فحص وكشف مشاكل الاتصال تلقائياً' : 'Auto-Detect Connection Problems'}
+              {lang === 'ar' ? 'فحص الاتصال التلقائي' : 'Auto-Diagnostics'}
             </span>
           </button>
         </div>

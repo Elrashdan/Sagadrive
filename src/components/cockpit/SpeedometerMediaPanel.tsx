@@ -182,7 +182,9 @@ export const SpeedometerMediaPanel: React.FC<SpeedometerMediaPanelProps> = ({
             fontSize="14"
             fill={isRedline ? '#EF4444' : '#94A3B8'}
           >
-            {telemetry.rpm.toLocaleString('en-US')} {t.cockpit.rpm}
+            {telemetry.source === 'gps' && telemetry.rpm === 0
+              ? `OBD2 -- ${t.cockpit.rpm}`
+              : `${telemetry.rpm.toLocaleString('en-US')} ${t.cockpit.rpm}`}
           </text>
         </svg>
 

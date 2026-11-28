@@ -75,50 +75,50 @@ export const FirstSetupTutorialModal: React.FC<FirstSetupTutorialModalProps> = (
     },
     {
       id: 'step-carbitlink',
-      titleAr: '2. إيقاف الفتح التلقائي لتطبيق CarbitLink',
-      titleEn: '2. Clear CarbitLink EasyConnection Defaults',
+      titleAr: '2. كيفية العرض على شاشة Proton Saga 2025 الأصلية',
+      titleEn: '2. Projecting to the Factory Proton Saga 2025 Screen',
       subtitleAr:
-        'إذا كان CarbitLink يفتح تلقائياً عند توصيل الكابل، امسح إعداداته الافتراضية مرة واحدة ليظهر تطبيقنا في قائمة الاختيار.',
+        'شاشة بروتون ساجا الأصلية تستخدم بروتوكول CarbitLink المغلق — لذلك أبقِ CarbitLink لعرض الصورة على الشاشة ثم افتح تطبيقنا بداخله.',
       subtitleEn:
-        'If CarbitLink auto-opens when plugging in USB, clear its default launch once so Android lets you select Proton Saga Cockpit.',
+        'The factory Proton Saga screen uses CarbitLink’s proprietary USB mirroring protocol — keep CarbitLink for the video link and open our cockpit inside it.',
       checksAr: [
-        'افتح إعدادات الهاتف ← التطبيقات ← CarbitLink / EasyConnection',
-        'ادخل على «الفتح تلقائياً» (Open by default)',
-        'اضغط «مسح الإعدادات الافتراضية» (Clear defaults)',
+        'تأكد من تثبيت تطبيق CarbitLink / EasyConnection على الهاتف إذا كانت الشاشة أصلية',
+        'وصّل كابل USB بمنفذ البيانات الأمامي في السيارة وافتح CarbitLink على الشاشة',
+        'بعد ظهور شاشة الهاتف على شاشة السيارة، افتح «Proton Saga 2025 Cockpit» واضغط «فتح شاشة الداشبورد»',
       ],
       checksEn: [
-        'Open Phone Settings → Apps → CarbitLink / EasyConnection',
-        'Tap "Open by default" (or Set as default)',
-        'Tap "Clear defaults" so Android asks which app to open on USB connect',
+        'Keep CarbitLink / EasyConnection installed on your phone for the stock Saga head unit',
+        'Plug the data USB cable into the front Saga port and start CarbitLink mirroring',
+        'Once mirrored to the car display, open Proton Saga 2025 Cockpit and tap Open Car Cockpit',
       ],
       tipAr:
-        'لا يلزم حذف CarbitLink إذا كنت تحتاجه لاحقاً؛ يكفي مسح «الفتح تلقائياً» فقط.',
+        'ملاحظة تقنية: شاشة ساجا الأصلية لا تدعم Android Auto مباشرة بالـ USB إلا عبر جسر برمجي خاص ببروتوكول CarbitLink (مثل AA-Bridge) أو قطعة AI Box.',
       tipEn:
-        'You do not need to uninstall CarbitLink — simply clearing its default USB preference restores the Android app chooser.',
+        'Technical note: the stock Saga screen only accepts CarbitLink’s proprietary wire protocol over USB (unless using an AI Box or dedicated CarbitLink bridge).',
       icon: <Smartphone className="w-6 h-6 text-amber-500" />,
     },
     {
       id: 'step-usb-select',
-      titleAr: '3. توصيل الكابل واختيار تطبيق Proton Saga Cockpit',
-      titleEn: '3. Plug Into Car & Select Proton Saga Cockpit',
+      titleAr: '3. واجهة الموبايل (SAGA LINK) مقابل شاشة السيارة',
+      titleEn: '3. Phone Companion Mode vs. Car Cockpit Screen',
       subtitleAr:
-        'عند توصيل الهاتف بالسيارة، يستجيب ملف accessory_filter.xml تلقائياً لتختار تطبيقنا كواجهة القيادة الافتراضية.',
+        'عند فتح التطبيق على الهاتف يبدأ بواجهة الموبايل الرأسية (SERVER / CABLE / CAR)، وعند فتح الداشبورد يتحول للوضع الأفقي 7 بوصة.',
       subtitleEn:
-        'When plugged into the Proton Saga USB port, our USB_ACCESSORY_ATTACHED filter surfaces Proton Saga 2025 Cockpit.',
+        'On phones, the app starts in portrait SAGA DRIVE LINK mode (SERVER / CABLE / CAR), and switches to landscape 7" Cockpit when launching the car dashboard.',
       checksAr: [
-        'وصّل كابل USB بمنفذ البيانات الأمامي في Proton Saga 2025',
-        'اختر «Proton Saga 2025 Cockpit» من نافذة Android USB الظاهرة',
-        'اضغط «دائماً» (Always) ليفتح التطبيق تلقائياً في كل رحلة',
+        'مؤشر SERVER يتحقق فعلياً من خادم Android Auto على المنفذ 127.0.0.1:5277',
+        'مؤشر CABLE يتحقق فعلياً من اتصال كابل USB Accessory بالسيارة',
+        'إذا كنت تستخدم شاشة أندرويد خارجية أو AI Box، ثبّت الـ APK مباشرة عليها ليفتح الداشبورد تلقائياً',
       ],
       checksEn: [
-        'Plug the USB cable into the Proton Saga front data port',
-        'Choose "Proton Saga 2025 Cockpit" in the Android USB Accessory prompt',
-        'Tap "Always" so the cockpit launches automatically every drive',
+        'SERVER indicator probes the local Android Auto Head Unit Server on 127.0.0.1:5277',
+        'CABLE indicator checks Android UsbManager for a real attached car USB accessory',
+        'On aftermarket Android head units or AI Boxes, install the APK directly on the head unit',
       ],
       tipAr:
-        'يدعم التطبيق الوضع الأفقي الكامل ومانع إغلاق الشاشة (WAKE_LOCK) حتى لا يتوقف أثناء المكالمات أو تغيير الأبعاد.',
+        'يمكنك الضغط على «Send logs» من واجهة الموبايل لنسخ أو إرسال بيانات USB الدقيقة الخاصة بشاشة سيارتك.',
       tipEn:
-        'Forced landscape, resizeableActivity, and WAKE_LOCK keep the cockpit stable during calls and projection resizing.',
+        'Tap "Send logs" in Phone Companion mode to capture your car head unit’s exact USB Accessory manufacturer and model.',
       icon: <AndroidAutoIcon className="w-7 h-7" />,
     },
     {

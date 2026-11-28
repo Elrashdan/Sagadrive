@@ -31,7 +31,6 @@ import {
   UiScale,
 } from '../../types/automotive';
 import { Dictionary } from '../../i18n/translations';
-import { PAIRED_ELM327_DEVICES } from '../../services/obd2Service';
 
 interface SettingsScreenProps {
   lang: AppLanguage;
@@ -46,6 +45,7 @@ interface SettingsScreenProps {
   radarAlertsEnabled: boolean;
   obdState: ObdConnectionState;
   selectedObdDeviceId: string | null;
+  pairedObdDevices: ObdDevice[];
   autoReconnect: boolean;
   telemetry: Obd2Telemetry;
   permissions: PermissionItem[];
@@ -61,6 +61,7 @@ interface SettingsScreenProps {
   onToggleRadarAlerts: () => void;
   onConnectObdDevice: (device: ObdDevice) => void;
   onDisconnectObd: () => void;
+  onRefreshObdDevices: () => void;
   onToggleAutoReconnect: () => void;
   onRequestPermission: (id: string) => void;
   onSetCallRoute: (route: CallRoutingMode) => void;
@@ -86,6 +87,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   radarAlertsEnabled,
   obdState,
   selectedObdDeviceId,
+  pairedObdDevices,
   autoReconnect,
   telemetry,
   permissions,
@@ -101,6 +103,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onToggleRadarAlerts,
   onConnectObdDevice,
   onDisconnectObd,
+  onRefreshObdDevices,
   onToggleAutoReconnect,
   onRequestPermission,
   onSetCallRoute,
@@ -386,39 +389,56 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             )}
           </div>
 
-          <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-            {t.settings.obdPairedDevices}
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              {t.settings.obdPairedDevices}
+            </div>
+            <button
+              type="button"
+              onClick={onRefreshObdDevices}
+              className="text-xs font-extrabold text-sky-600 dark:text-cyan-400 hover:underline cursor-pointer"
+            >
+              {lang === 'ar' ? 'تحديث القائمة' : 'Refresh'}
+            </button>
           </div>
 
           <div className="flex flex-col gap-2">
-            {PAIRED_ELM327_DEVICES.map((dev) => {
-              const isSelected = selectedObdDeviceId === dev.id && obdState === 'connected';
-              return (
-                <button
-                  key={dev.id}
-                  type="button"
-                  onClick={() => onConnectObdDevice(dev)}
-                  className={`min-h-[54px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-3 border transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-cyan-50 dark:bg-cyan-500/15 border-cyan-500 text-cyan-900 dark:text-cyan-200'
-                      : 'bg-slate-50 dark:bg-[#101621] hover:bg-slate-100 dark:hover:bg-[#1B2435] border-slate-200 dark:border-[#243045] text-slate-900 dark:text-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 text-start">
-                    <BluetoothConnected className="w-5 h-5 text-sky-600 dark:text-cyan-400 shrink-0" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold truncate">{dev.name}</div>
-                      <div className="font-telemetry text-[11px] text-slate-500 dark:text-slate-400" dir="ltr">
-                        {dev.mac} · {dev.protocol}
+            {pairedObdDevices.length === 0 ? (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#101621] border border-slate-200 dark:border-[#243045] text-xs font-semibold text-slate-600 dark:text-slate-300 text-start">
+                {lang === 'ar'
+                  ? 'لا توجد أجهزة بلوتوث مقترنة — اقرن محول ELM327 من إعدادات بلوتوث الهاتف أولاً ثم اضغط «تحديث القائمة».'
+                  : 'No paired Bluetooth devices found — pair your ELM327 adapter in Android Bluetooth Settings, then tap Refresh.'}
+              </div>
+            ) : (
+              pairedObdDevices.map((dev) => {
+                const isSelected = selectedObdDeviceId === dev.id && obdState === 'connected';
+                return (
+                  <button
+                    key={dev.id}
+                    type="button"
+                    onClick={() => onConnectObdDevice(dev)}
+                    className={`min-h-[54px] px-3.5 py-2 rounded-xl flex items-center justify-between gap-3 border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-cyan-50 dark:bg-cyan-500/15 border-cyan-500 text-cyan-900 dark:text-cyan-200'
+                        : 'bg-slate-50 dark:bg-[#101621] hover:bg-slate-100 dark:hover:bg-[#1B2435] border-slate-200 dark:border-[#243045] text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 text-start">
+                      <BluetoothConnected className="w-5 h-5 text-sky-600 dark:text-cyan-400 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold truncate">{dev.name}</div>
+                        <div className="font-telemetry text-[11px] text-slate-500 dark:text-slate-400" dir="ltr">
+                          {dev.mac} · {dev.protocol}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span className="text-xs font-extrabold text-sky-600 dark:text-cyan-400 shrink-0">
-                    {isSelected ? t.status.obdConnected : t.settings.obdScan}
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="text-xs font-extrabold text-sky-600 dark:text-cyan-400 shrink-0">
+                      {isSelected ? t.status.obdConnected : t.settings.obdScan}
+                    </span>
+                  </button>
+                );
+              })
+            )}
           </div>
 
           {/* Auto-Reconnect + Live ELM327 PID Readout */}

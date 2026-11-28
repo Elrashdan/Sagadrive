@@ -49,14 +49,21 @@ export const SagaStatusPanel: React.FC<SagaStatusPanelProps> = ({
   onSelectTab,
   onOpenMusicApp,
 }) => {
-  const isCoolantHot = telemetry.coolantTempC > 102;
-  const isCoolantWarm = telemetry.coolantTempC >= 98 && telemetry.coolantTempC <= 102;
-  const isBatteryLow = telemetry.batteryVoltage < 12.2;
-  const isBatteryCritical = telemetry.batteryVoltage < 11.7;
+  const hasObdData = obdState === 'connected' || obdState === 'demo';
+  const isCoolantHot = hasObdData && telemetry.coolantTempC > 102;
+  const isCoolantWarm =
+    hasObdData && telemetry.coolantTempC >= 98 && telemetry.coolantTempC <= 102;
+  const isBatteryLow = hasObdData && telemetry.batteryVoltage > 0 && telemetry.batteryVoltage < 12.2;
+  const isBatteryCritical =
+    hasObdData && telemetry.batteryVoltage > 0 && telemetry.batteryVoltage < 11.7;
   const isHighFuel =
-    telemetry.fuelConsumptionLPer100Km !== null && telemetry.fuelConsumptionLPer100Km > 11;
+    hasObdData &&
+    telemetry.fuelConsumptionLPer100Km !== null &&
+    telemetry.fuelConsumptionLPer100Km > 11;
   const isEcoFuel =
-    telemetry.fuelConsumptionLPer100Km !== null && telemetry.fuelConsumptionLPer100Km <= 7.0;
+    hasObdData &&
+    telemetry.fuelConsumptionLPer100Km !== null &&
+    telemetry.fuelConsumptionLPer100Km <= 7.0;
 
   // Track GPS speed limit transitions so values smoothly fade & slide up/down on change
   const prevLimitRef = useRef<number | null>(speedLimit.limitKmh);
@@ -366,7 +373,7 @@ export const SagaStatusPanel: React.FC<SagaStatusPanelProps> = ({
                 : 'text-slate-900 dark:text-white'
             }`}
           >
-            {telemetry.coolantTempC}°C
+            {hasObdData ? `${telemetry.coolantTempC}°C` : '--'}
           </div>
         </div>
 
@@ -393,16 +400,22 @@ export const SagaStatusPanel: React.FC<SagaStatusPanelProps> = ({
                 : 'text-slate-900 dark:text-white'
             }`}
           >
-            <span>
-              {telemetry.fuelConsumptionLPer100Km !== null
-                ? telemetry.fuelConsumptionLPer100Km.toFixed(1)
-                : telemetry.fuelRateLPerHour.toFixed(1)}
-            </span>
-            <span className="text-[9.5px] font-bold text-slate-500 dark:text-slate-400">
-              {telemetry.fuelConsumptionLPer100Km !== null
-                ? t.cockpit.fuelUnitL100
-                : t.cockpit.fuelUnitLph}
-            </span>
+            {hasObdData ? (
+              <>
+                <span>
+                  {telemetry.fuelConsumptionLPer100Km !== null
+                    ? telemetry.fuelConsumptionLPer100Km.toFixed(1)
+                    : telemetry.fuelRateLPerHour.toFixed(1)}
+                </span>
+                <span className="text-[9.5px] font-bold text-slate-500 dark:text-slate-400">
+                  {telemetry.fuelConsumptionLPer100Km !== null
+                    ? t.cockpit.fuelUnitL100
+                    : t.cockpit.fuelUnitLph}
+                </span>
+              </>
+            ) : (
+              <span>--</span>
+            )}
           </div>
         </div>
 
@@ -437,7 +450,9 @@ export const SagaStatusPanel: React.FC<SagaStatusPanelProps> = ({
                 : 'text-slate-900 dark:text-white'
             }`}
           >
-            {telemetry.batteryVoltage.toFixed(1)}V
+            {hasObdData && telemetry.batteryVoltage > 0
+              ? `${telemetry.batteryVoltage.toFixed(1)}V`
+              : '--'}
           </div>
         </div>
       </div>
