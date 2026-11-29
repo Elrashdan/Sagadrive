@@ -212,6 +212,17 @@ class DriveNotificationListenerService : NotificationListenerService() {
         refreshActiveNotifications()
     }
 
+    companion object {
+        val notifications: StateFlow<List<CarNotification>>
+            get() = NotificationBridge.notifications
+
+        val latestHeadsUp: StateFlow<CarNotification?>
+            get() = NotificationBridge.latestHeadsUp
+
+        val isConnected: StateFlow<Boolean>
+            get() = NotificationBridge.isListenerConnected
+    }
+
     override fun onListenerDisconnected() {
         NotificationBridge.detachService(this)
         super.onListenerDisconnected()

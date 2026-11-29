@@ -25,10 +25,17 @@ enum class AppLanguage {
     EN,
 }
 
-enum class ResolutionPreset(val width: Int, val height: Int, val label: String) {
-    WVGA_800X480(800, 480, "800×480"),
-    HD_1280X720(1280, 720, "1280×720"),
-    CUSTOM(1024, 600, "Custom"),
+enum class ResolutionPreset(val width: Int, val height: Int, val defaultDpi: Int, val label: String) {
+    WVGA_800X480(800, 480, 160, "800×480"),
+    WSVGA_1024X600(1024, 600, 200, "1024×600"),
+    HD_1280X720(1280, 720, 240, "1280×720"),
+    CUSTOM(1024, 600, 200, "Custom"),
+}
+
+enum class RailSide {
+    RIGHT,
+    LEFT,
+    AUTO_LANGUAGE,
 }
 
 enum class FillMode {
@@ -111,6 +118,9 @@ data class AppSettings(
     val customWidth: Int = 1024,
     val customHeight: Int = 600,
     val densityDpi: Int = 160,
+    val autoDpiNormalization: Boolean = true,
+    val uiScaleMultiplier: Float = 1.0f,
+    val railSide: RailSide = RailSide.RIGHT,
     val fps: Int = 30,
     val orientation: CarOrientation = CarOrientation.LANDSCAPE,
     val fillMode: FillMode = FillMode.AUTO_CROP,
@@ -126,7 +136,7 @@ data class AppSettings(
     val updateAutoCheck: Boolean = true,
     val updateFeedUrl: String = "https://raw.githubusercontent.com/example/drivebridge-updates/main/latest.json",
     val carProfiles: List<CarProfile> = emptyList(),
-    // Live Infotainment & Driving Safety settings
+    // Live Infotainment, Radio & Driving Safety settings
     val useMph: Boolean = false,
     val hideSensitiveOtpNotifications: Boolean = true,
     val allowedNotificationPackages: Set<String> = InfotainmentDefaults.DEFAULT_NOTIFICATION_PACKAGES,
@@ -136,10 +146,18 @@ data class AppSettings(
     val customQuickRepliesAr: List<String> = InfotainmentDefaults.DEFAULT_QUICK_REPLIES_AR,
     val customQuickRepliesEn: List<String> = InfotainmentDefaults.DEFAULT_QUICK_REPLIES_EN,
     val cachedWeatherJson: String = "",
+    val favoriteRadioStationsJson: String = "",
+    val lastRadioStationId: String = "",
+    // Global Pop-Up Dashboard Keyboard settings
+    val keyboardArabicIndicDigits: Boolean = false,
+    val keyboardDrivingSafetyLock: Boolean = true,
+    val keyboardSafetySpeedKmh: Int = 5,
+    val keyboardPassengerOverride: Boolean = false,
 ) {
     val effectiveWidth: Int
         get() = when (resolutionPreset) {
             ResolutionPreset.WVGA_800X480 -> 800
+            ResolutionPreset.WSVGA_1024X600 -> 1024
             ResolutionPreset.HD_1280X720 -> 1280
             ResolutionPreset.CUSTOM -> customWidth.coerceIn(480, 1920)
         }
@@ -147,9 +165,24 @@ data class AppSettings(
     val effectiveHeight: Int
         get() = when (resolutionPreset) {
             ResolutionPreset.WVGA_800X480 -> 480
+            ResolutionPreset.WSVGA_1024X600 -> 600
             ResolutionPreset.HD_1280X720 -> 720
             ResolutionPreset.CUSTOM -> customHeight.coerceIn(320, 1080)
         }
+
+    fun effectiveDensityDpi(targetWidth: Int = effectiveWidth, targetHeight: Int = effectiveHeight): Int {
+        return if (autoDpiNormalization) {
+            dev.drivebridge.app.video.CarScreenGeometry.recommendedDensityDpi(targetWidth, targetHeight)
+        } else {
+            densityDpi.coerceIn(120, 320)
+        }
+    }
+
+    fun isRailOnRight(): Boolean = when (railSide) {
+        RailSide.RIGHT -> true
+        RailSide.LEFT -> false
+        RailSide.AUTO_LANGUAGE -> language == AppLanguage.AR
+    }
 }
 
 class SettingsRepository(private val context: Context) {
@@ -161,6 +194,9 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_WIDTH = intPreferencesKey("custom_width")
         val CUSTOM_HEIGHT = intPreferencesKey("custom_height")
         val DENSITY_DPI = intPreferencesKey("density_dpi")
+        val AUTO_DPI_NORMALIZATION = booleanPreferencesKey("auto_dpi_normalization")
+        val UI_SCALE_MULTIPLIER = stringPreferencesKey("ui_scale_multiplier")
+        val RAIL_SIDE = stringPreferencesKey("rail_side")
         val FPS = intPreferencesKey("fps")
         val ORIENTATION = stringPreferencesKey("orientation")
         val FILL_MODE = stringPreferencesKey("fill_mode")
@@ -185,6 +221,12 @@ class SettingsRepository(private val context: Context) {
         val QUICK_REPLIES_AR_JSON = stringPreferencesKey("quick_replies_ar_json")
         val QUICK_REPLIES_EN_JSON = stringPreferencesKey("quick_replies_en_json")
         val CACHED_WEATHER_JSON = stringPreferencesKey("cached_weather_json")
+        val FAVORITE_RADIO_JSON = stringPreferencesKey("favorite_radio_json")
+        val LAST_RADIO_STATION_ID = stringPreferencesKey("last_radio_station_id")
+        val KEYBOARD_ARABIC_INDIC_DIGITS = booleanPreferencesKey("keyboard_arabic_indic_digits")
+        val KEYBOARD_DRIVING_SAFETY_LOCK = booleanPreferencesKey("keyboard_driving_safety_lock")
+        val KEYBOARD_SAFETY_SPEED_KMH = intPreferencesKey("keyboard_safety_speed_kmh")
+        val KEYBOARD_PASSENGER_OVERRIDE = booleanPreferencesKey("keyboard_passenger_override")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -195,6 +237,9 @@ class SettingsRepository(private val context: Context) {
             customWidth = prefs[Keys.CUSTOM_WIDTH] ?: 1024,
             customHeight = prefs[Keys.CUSTOM_HEIGHT] ?: 600,
             densityDpi = prefs[Keys.DENSITY_DPI] ?: 160,
+            autoDpiNormalization = prefs[Keys.AUTO_DPI_NORMALIZATION] ?: true,
+            uiScaleMultiplier = prefs[Keys.UI_SCALE_MULTIPLIER]?.toFloatOrNull()?.coerceIn(0.85f, 1.15f) ?: 1.0f,
+            railSide = enumOrDefault(prefs[Keys.RAIL_SIDE], RailSide.RIGHT),
             fps = prefs[Keys.FPS] ?: 30,
             orientation = enumOrDefault(prefs[Keys.ORIENTATION], CarOrientation.LANDSCAPE),
             fillMode = enumOrDefault(prefs[Keys.FILL_MODE], FillMode.AUTO_CROP),
@@ -232,6 +277,12 @@ class SettingsRepository(private val context: Context) {
                 InfotainmentDefaults.DEFAULT_QUICK_REPLIES_EN,
             ),
             cachedWeatherJson = prefs[Keys.CACHED_WEATHER_JSON] ?: "",
+            favoriteRadioStationsJson = prefs[Keys.FAVORITE_RADIO_JSON] ?: "",
+            lastRadioStationId = prefs[Keys.LAST_RADIO_STATION_ID] ?: "",
+            keyboardArabicIndicDigits = prefs[Keys.KEYBOARD_ARABIC_INDIC_DIGITS] ?: false,
+            keyboardDrivingSafetyLock = prefs[Keys.KEYBOARD_DRIVING_SAFETY_LOCK] ?: true,
+            keyboardSafetySpeedKmh = (prefs[Keys.KEYBOARD_SAFETY_SPEED_KMH] ?: 5).coerceIn(5, 30),
+            keyboardPassengerOverride = prefs[Keys.KEYBOARD_PASSENGER_OVERRIDE] ?: false,
         )
     }
 
@@ -246,6 +297,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CUSTOM_WIDTH] = updated.customWidth
             prefs[Keys.CUSTOM_HEIGHT] = updated.customHeight
             prefs[Keys.DENSITY_DPI] = updated.densityDpi
+            prefs[Keys.AUTO_DPI_NORMALIZATION] = updated.autoDpiNormalization
+            prefs[Keys.UI_SCALE_MULTIPLIER] = updated.uiScaleMultiplier.toString()
+            prefs[Keys.RAIL_SIDE] = updated.railSide.name
             prefs[Keys.FPS] = updated.fps
             prefs[Keys.ORIENTATION] = updated.orientation.name
             prefs[Keys.FILL_MODE] = updated.fillMode.name
@@ -270,12 +324,30 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.QUICK_REPLIES_AR_JSON] = serializeStringList(updated.customQuickRepliesAr)
             prefs[Keys.QUICK_REPLIES_EN_JSON] = serializeStringList(updated.customQuickRepliesEn)
             prefs[Keys.CACHED_WEATHER_JSON] = updated.cachedWeatherJson
+            prefs[Keys.FAVORITE_RADIO_JSON] = updated.favoriteRadioStationsJson
+            prefs[Keys.LAST_RADIO_STATION_ID] = updated.lastRadioStationId
+            prefs[Keys.KEYBOARD_ARABIC_INDIC_DIGITS] = updated.keyboardArabicIndicDigits
+            prefs[Keys.KEYBOARD_DRIVING_SAFETY_LOCK] = updated.keyboardDrivingSafetyLock
+            prefs[Keys.KEYBOARD_SAFETY_SPEED_KMH] = updated.keyboardSafetySpeedKmh.coerceIn(5, 30)
+            prefs[Keys.KEYBOARD_PASSENGER_OVERRIDE] = updated.keyboardPassengerOverride
         }
     }
 
     suspend fun saveCachedWeatherJson(json: String) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.CACHED_WEATHER_JSON] = json
+        }
+    }
+
+    suspend fun saveFavoriteRadioStationsJson(json: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.FAVORITE_RADIO_JSON] = json
+        }
+    }
+
+    suspend fun saveLastRadioStationId(stationId: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.LAST_RADIO_STATION_ID] = stationId
         }
     }
 
@@ -300,6 +372,7 @@ class SettingsRepository(private val context: Context) {
         updateSettings { cur ->
             val preset = when {
                 profile.width == 800 && profile.height == 480 -> ResolutionPreset.WVGA_800X480
+                profile.width == 1024 && profile.height == 600 -> ResolutionPreset.WSVGA_1024X600
                 profile.width == 1280 && profile.height == 720 -> ResolutionPreset.HD_1280X720
                 else -> ResolutionPreset.CUSTOM
             }

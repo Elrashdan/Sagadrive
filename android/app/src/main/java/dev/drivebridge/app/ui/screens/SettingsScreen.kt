@@ -43,6 +43,7 @@ import dev.drivebridge.app.settings.AudioRoute
 import dev.drivebridge.app.settings.CarOrientation
 import dev.drivebridge.app.settings.CarProfile
 import dev.drivebridge.app.settings.FillMode
+import dev.drivebridge.app.settings.RailSide
 import dev.drivebridge.app.settings.ResolutionPreset
 import dev.drivebridge.app.settings.TlsRole
 import dev.drivebridge.app.ui.theme.DriveBridgeColors
@@ -220,6 +221,43 @@ fun SettingsScreen(
                 }
             }
 
+            // Global On-Screen Pop-Up Keyboard (Arabic & English)
+            Text(
+                text = if (isArabic) "لوحة مفاتيح شاشة السيارة (عربي / إنجليزي)" else "Car Pop-Up Keyboard (Arabic / English)",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            ToggleRow(
+                label = stringResource(R.string.settings_kb_arabic_digits),
+                checked = settings.keyboardArabicIndicDigits,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(keyboardArabicIndicDigits = v) } },
+            )
+            ToggleRow(
+                label = stringResource(R.string.settings_kb_safety_lock),
+                checked = settings.keyboardDrivingSafetyLock,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(keyboardDrivingSafetyLock = v) } },
+            )
+            if (settings.keyboardDrivingSafetyLock) {
+                Text(
+                    text = if (isArabic) "حد سرعة قفل لوحة المفاتيح: ${settings.keyboardSafetySpeedKmh} كم/س"
+                    else "Keyboard Safety Lock Speed: ${settings.keyboardSafetySpeedKmh} km/h",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5, 10, 15).forEach { kmh ->
+                        FilterChip(
+                            selected = settings.keyboardSafetySpeedKmh == kmh,
+                            onClick = { onUpdateSettings { it.copy(keyboardSafetySpeedKmh = kmh) } },
+                            label = { Text("$kmh km/h") },
+                        )
+                    }
+                }
+                ToggleRow(
+                    label = stringResource(R.string.settings_kb_passenger_override),
+                    checked = settings.keyboardPassengerOverride,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(keyboardPassengerOverride = v) } },
+                )
+            }
+
             // Quick-Pin Car Apps
             Text(
                 text = if (isArabic) "التطبيقات المثبّتة في درج السيارة" else "Pinned Car Launcher Apps",
@@ -372,16 +410,58 @@ fun SettingsScreen(
                 }
             }
 
-            Text(if (isArabic) "كثافة الشاشة (DPI)" else "Display Density (DPI)", style = MaterialTheme.typography.labelLarge)
+            ToggleRow(
+                label = if (isArabic) {
+                    "تطبيع كثافة شاشة 7 بوصة تلقائياً (${settings.effectiveDensityDpi()} DPI)"
+                } else {
+                    "Auto-normalize 7\" DPI (${settings.effectiveDensityDpi()} DPI)"
+                },
+                checked = settings.autoDpiNormalization,
+                onCheckedChange = { v ->
+                    onUpdateSettings { it.copy(autoDpiNormalization = v) }
+                    AaReconnectBus.requestReconnect("Auto DPI changed")
+                },
+            )
+
+            if (!settings.autoDpiNormalization) {
+                Text(if (isArabic) "كثافة الشاشة اليدوية (DPI)" else "Manual Display Density (DPI)", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(160, 200, 240).forEach { dpi ->
+                        FilterChip(
+                            selected = settings.densityDpi == dpi,
+                            onClick = {
+                                onUpdateSettings { it.copy(densityDpi = dpi) }
+                                AaReconnectBus.requestReconnect("DPI changed")
+                            },
+                            label = { Text("$dpi") },
+                        )
+                    }
+                }
+            }
+
+            Text(if (isArabic) "حجم واجهة السيارة (7 بوصة)" else "7-Inch UI Scale Multiplier", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(120, 160, 210, 240).forEach { dpi ->
+                listOf(0.85f to "0.85x", 1.0f to "1.0x", 1.15f to "1.15x").forEach { (scale, label) ->
                     FilterChip(
-                        selected = settings.densityDpi == dpi,
-                        onClick = {
-                            onUpdateSettings { it.copy(densityDpi = dpi) }
-                            AaReconnectBus.requestReconnect("DPI changed")
-                        },
-                        label = { Text("$dpi") },
+                        selected = kotlin.math.abs(settings.uiScaleMultiplier - scale) < 0.02f,
+                        onClick = { onUpdateSettings { it.copy(uiScaleMultiplier = scale) } },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            Text(if (isArabic) "موضع شريط التنقل الجانبي (68dp)" else "68dp Navigation Rail Side", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val railOptions = listOf(
+                    RailSide.RIGHT to if (isArabic) "يمين" else "Right",
+                    RailSide.LEFT to if (isArabic) "يسار" else "Left",
+                    RailSide.AUTO_LANGUAGE to if (isArabic) "تلقائي" else "Auto",
+                )
+                railOptions.forEach { (side, label) ->
+                    FilterChip(
+                        selected = settings.railSide == side,
+                        onClick = { onUpdateSettings { it.copy(railSide = side) } },
+                        label = { Text(label) },
                     )
                 }
             }

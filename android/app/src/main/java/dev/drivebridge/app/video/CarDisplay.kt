@@ -2,12 +2,8 @@ package dev.drivebridge.app.video
 
 import android.app.Presentation
 import android.content.Context
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -21,17 +17,19 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import dev.drivebridge.app.R
 import dev.drivebridge.app.care.LiveCarState
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.diagnostics.DiagnosticLogger
+import dev.drivebridge.app.notifications.VoiceDictationHelper
 import dev.drivebridge.app.settings.FillMode
-import kotlin.math.cos
-import kotlin.math.sin
+import dev.drivebridge.app.video.keyboard.DashboardKeyboardController
+import dev.drivebridge.app.video.keyboard.DashboardKeyboardPopupView
+import dev.drivebridge.app.video.keyboard.KeyboardActionKind
+import dev.drivebridge.app.video.keyboard.KeyboardInputMode
+import dev.drivebridge.app.video.keyboard.KeyboardLanguage
 
 /**
  * Presentation rendering decoded Android Auto H.264 video onto the VirtualDisplay.
@@ -80,7 +78,7 @@ class AaCarPresentation(
         val switchLabel = TextView(context).apply {
             text = context.getString(R.string.car_switch_to_dashboard)
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = 13f
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = button.height() / 4f
@@ -109,23 +107,23 @@ class AaCarPresentation(
                 keyboardOverlay,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM,
-                )
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                ),
             )
         }
-        keyboardOverlay?.visibility = View.VISIBLE
+        keyboardOverlay?.show()
     }
 
     fun hideTouchKeyboard() {
-        keyboardOverlay?.visibility = View.GONE
+        keyboardOverlay?.dismiss()
     }
 }
 
 /**
  * Live Android Infotainment Presentation rendered on the car's VirtualDisplay.
  * Powered by real phone sensors, live OSM map tiles, Open-Meteo weather, MediaSession controls,
- * real installed Android apps, and smartwatch-style two-way notifications.
+ * real installed Android apps, built-in browser, global Arabic/English pop-up keyboard, and
+ * smartwatch-style two-way notifications.
  */
 class DashboardPresentation(
     outerContext: Context,
@@ -166,53 +164,68 @@ class DashboardPresentation(
 }
 
 /**
- * Lightweight on-screen touch keyboard overlay for car screens lacking IME input.
+ * Upgraded full Arabic & English automotive pop-up keyboard view backed by
+ * [DashboardKeyboardController] and [DashboardKeyboardPopupView]. Preserves the
+ * `(context, onKey, onClose)` callback contract for standalone callers like [AaCarPresentation].
  */
 class TouchKeyboardView(
     context: Context,
     private val onKey: (String) -> Unit,
     private val onClose: () -> Unit,
-) : LinearLayout(context) {
+    defaultLanguage: KeyboardLanguage = KeyboardLanguage.AR,
+) : FrameLayout(context) {
+
+    private val controller = DashboardKeyboardController(defaultLanguage = defaultLanguage)
+    private val voiceHelper = VoiceDictationHelper(context)
+    private val popupView: DashboardKeyboardPopupView
+    private var lastText: String = ""
 
     init {
-        orientation = VERTICAL
-        setBackgroundColor(Color.parseColor("#E60B1220"))
-        setPadding(12, 12, 12, 12)
-
-        val rows = listOf(
-            listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
-            listOf("A", "S", "D", "F", "G", "H", "J", "K", "L"),
-            listOf("Z", "X", "C", "V", "B", "N", "M", "⌫"),
-            listOf("SPACE", "DONE"),
+        val dm = context.resources.displayMetrics
+        val scale = CarScreenGeometry.computeDashboardUiScale(
+            displayWidth = dm.widthPixels.coerceAtLeast(800),
+            displayHeight = dm.heightPixels.coerceAtLeast(480),
+            densityDpi = dm.densityDpi,
         )
+        popupView = DashboardKeyboardPopupView(context, controller, voiceHelper, scale)
+        addView(popupView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
 
-        rows.forEach { keys ->
-            val row = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER
-            }
-            keys.forEach { label ->
-                val btn = Button(context).apply {
-                    text = label
-                    setTextColor(Color.WHITE)
-                    setBackgroundColor(Color.parseColor("#1D2A3F"))
-                    textSize = 14f
-                    setOnClickListener {
-                        when (label) {
-                            "DONE" -> onClose()
-                            "SPACE" -> onKey(" ")
-                            "⌫" -> onKey("\b")
-                            else -> onKey(label)
-                        }
-                    }
+    fun show(
+        initialText: String = "",
+        inputMode: KeyboardInputMode = KeyboardInputMode.TEXT,
+        actionKind: KeyboardActionKind = KeyboardActionKind.DONE,
+    ) {
+        lastText = initialText
+        visibility = View.VISIBLE
+        controller.openCallbackSession(
+            initialText = initialText,
+            inputMode = inputMode,
+            actionKind = actionKind,
+            onTextChanged = { updated ->
+                if (updated.length > lastText.length && updated.startsWith(lastText)) {
+                    onKey(updated.substring(lastText.length))
+                } else if (updated.length < lastText.length) {
+                    repeat(lastText.length - updated.length) { onKey("\b") }
                 }
-                val lp = LayoutParams(0, LayoutParams.WRAP_CONTENT, if (label == "SPACE") 3f else 1f).apply {
-                    setMargins(4, 4, 4, 4)
-                }
-                row.addView(btn, lp)
-            }
-            addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        }
+                lastText = updated
+            },
+            onSubmit = { onClose() },
+            onDismiss = {
+                visibility = View.GONE
+                onClose()
+            },
+        )
+    }
+
+    fun dismiss() {
+        controller.hide()
+        visibility = View.GONE
+    }
+
+    override fun onDetachedFromWindow() {
+        voiceHelper.stop()
+        super.onDetachedFromWindow()
     }
 }
 
@@ -262,7 +275,8 @@ class CarDisplay(
         this.aaWidth = aaWidth
         this.aaHeight = aaHeight
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val clampedDpi = densityDpi.coerceIn(100, 320)
+        val resolvedDpi = settingsProvider().effectiveDensityDpi(width, height).coerceIn(120, 320)
+        val clampedDpi = if (densityDpi > 0) resolvedDpi else CarScreenGeometry.recommendedDensityDpi(width, height)
 
         // Prefer PUBLIC + PRESENTATION so third-party apps can target this VirtualDisplay when permitted;
         // gracefully fall back to OWN_CONTENT_ONLY if the OS rejects PUBLIC.
