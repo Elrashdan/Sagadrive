@@ -43,7 +43,12 @@ import dev.drivebridge.app.ui.theme.DriveBridgeColors
 fun SetupWizardScreen(
     isArabic: Boolean,
     identityStatus: IdentityLoadResult,
+    notificationAccessGranted: Boolean,
+    overlayPermissionGranted: Boolean,
+    shizukuInstalled: Boolean,
     onRequestPermissions: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
     onOpenAndroidAuto: () -> Unit,
     onScanWireless: () -> Unit,
     onFinishSetup: () -> Unit,
@@ -90,13 +95,72 @@ fun SetupWizardScreen(
                     PermissionBullet(stringResource(R.string.setup_perm_location))
                     PermissionBullet(stringResource(R.string.setup_perm_mic))
                     PermissionBullet(stringResource(R.string.setup_perm_nearby))
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Button(
                         onClick = onRequestPermissions,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                     ) {
                         Text(stringResource(R.string.setup_grant_btn), fontWeight = FontWeight.Bold)
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (notificationAccessGranted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = if (notificationAccessGranted) DriveBridgeColors.AccentGreen else DriveBridgeColors.AccentAmber,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                if (notificationAccessGranted) "صلاحية قراءة الإشعارات والتحكم بالميديا مفعّلة"
+                                else "مطلوبة لعرض إشعارات WhatsApp/Telegram والرد عليها والتحكم بـ Spotify وYouTube"
+                            } else {
+                                if (notificationAccessGranted) "Notification Access & Media Control enabled"
+                                else "Required for WhatsApp/Telegram replies and live Spotify/YouTube media control"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DriveBridgeColors.TextSecondary,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenNotificationAccessSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.setup_notif_access_btn), fontWeight = FontWeight.SemiBold)
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (overlayPermissionGranted || shizukuInstalled) Icons.Rounded.CheckCircle else Icons.Rounded.Settings,
+                            contentDescription = null,
+                            tint = if (overlayPermissionGranted || shizukuInstalled) DriveBridgeColors.AccentGreen else DriveBridgeColors.AccentSky,
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                val shizukuStatus = if (shizukuInstalled) "Shizuku مثبت" else "Shizuku غير مثبت"
+                                "الشاشة المتعددة (اختياري): $shizukuStatus · لفتح التطبيقات الحقيقية على شاشة السيارة."
+                            } else {
+                                val shizukuStatus = if (shizukuInstalled) "Shizuku detected" else "Shizuku not installed"
+                                "Multi-Display App Hosting (Optional): $shizukuStatus · enables third-party apps on car display."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DriveBridgeColors.TextSecondary,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenOverlaySettings,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.setup_overlay_access_btn))
                     }
                 }
             }

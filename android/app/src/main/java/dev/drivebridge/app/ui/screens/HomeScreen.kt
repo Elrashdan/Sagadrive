@@ -231,7 +231,7 @@ fun HomeScreen(
             }
         }
 
-        // Switch Car Screen Output Mode: Android Auto vs Dashboard
+        // Switch Car Screen Output Mode: Android Auto vs Infotainment Dashboard vs Apps Host
         Card(
             colors = CardDefaults.cardColors(containerColor = DriveBridgeColors.SurfaceCard),
             shape = RoundedCornerShape(20.dp),
@@ -249,9 +249,11 @@ fun HomeScreen(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val aaSelected = snapshot.displayMode == DisplayMode.ANDROID_AUTO
+                    val dashSelected = snapshot.displayMode == DisplayMode.DASHBOARD
+                    val appHostSelected = snapshot.displayMode == DisplayMode.APP_HOST
                     Button(
                         onClick = { onSwitchDisplayMode(DisplayMode.ANDROID_AUTO) },
                         colors = ButtonDefaults.buttonColors(
@@ -261,20 +263,31 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Text(stringResource(R.string.action_mode_aa), fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.action_mode_aa), fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     Button(
                         onClick = { onSwitchDisplayMode(DisplayMode.DASHBOARD) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (!aaSelected) DriveBridgeColors.AccentTeal else DriveBridgeColors.SurfaceElevated,
-                            contentColor = if (!aaSelected) Color(0xFF031917) else DriveBridgeColors.TextPrimary,
+                            containerColor = if (dashSelected) DriveBridgeColors.AccentTeal else DriveBridgeColors.SurfaceElevated,
+                            contentColor = if (dashSelected) Color(0xFF031917) else DriveBridgeColors.TextPrimary,
                         ),
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(stringResource(R.string.action_mode_dashboard), fontWeight = FontWeight.Bold)
+                        Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(stringResource(R.string.action_mode_dashboard), fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { onSwitchDisplayMode(DisplayMode.APP_HOST) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (appHostSelected) DriveBridgeColors.AccentTeal else DriveBridgeColors.SurfaceElevated,
+                            contentColor = if (appHostSelected) Color(0xFF031917) else DriveBridgeColors.TextPrimary,
+                        ),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.action_mode_app_host), fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }

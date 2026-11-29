@@ -33,6 +33,7 @@ enum class WirelessPhase {
 enum class DisplayMode {
     ANDROID_AUTO,
     DASHBOARD,
+    APP_HOST,
 }
 
 enum class TransportKind {
@@ -47,6 +48,7 @@ data class ConnectionSnapshot(
     val phase: ConnectionPhase = ConnectionPhase.IDLE,
     val wirelessPhase: WirelessPhase = WirelessPhase.IDLE,
     val displayMode: DisplayMode = DisplayMode.ANDROID_AUTO,
+    val activeHostedAppPackage: String? = null,
     val transportKind: TransportKind = TransportKind.NONE,
     val aaServerReachable: Boolean = false,
     val usbCableAttached: Boolean = false,

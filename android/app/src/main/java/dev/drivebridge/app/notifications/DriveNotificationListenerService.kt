@@ -1,0 +1,391 @@
+package dev.drivebridge.app.notifications
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Bundle
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
+import dev.drivebridge.app.DriveBridgeApp
+import dev.drivebridge.app.settings.InfotainmentDefaults
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+/**
+ * Live notification model captured from the phone via [DriveNotificationListenerService].
+ * All fields come strictly from real [StatusBarNotification] payloads.
+ */
+data class CarNotification(
+    val key: String,
+    val packageName: String,
+    val appName: String,
+    val sender: String,
+    val message: String,
+    val timestampMs: Long,
+    val appIcon: Bitmap?,
+    val canDirectReply: Boolean,
+    val canMarkAsRead: Boolean,
+    val isSensitiveRedacted: Boolean = false,
+)
+
+internal data class NotificationActionHandles(
+    val replyAction: PendingIntent?,
+    val remoteInput: RemoteInput?,
+    val markReadAction: PendingIntent?,
+)
+
+/**
+ * Process-wide reactive bridge between [DriveNotificationListenerService] and the
+ * DriveBridge Infotainment UI / Phone Dashboard.
+ */
+object NotificationBridge {
+    private val _notifications = MutableStateFlow<List<CarNotification>>(emptyList())
+    val notifications: StateFlow<List<CarNotification>> = _notifications.asStateFlow()
+
+    private val _latestHeadsUp = MutableStateFlow<CarNotification?>(null)
+    val latestHeadsUp: StateFlow<CarNotification?> = _latestHeadsUp.asStateFlow()
+
+    private val _isListenerConnected = MutableStateFlow(false)
+    val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
+
+    private val actionHandles = HashMap<String, NotificationActionHandles>()
+
+    @Volatile
+    private var serviceRef: DriveNotificationListenerService? = null
+
+    private val otpKeywordsRegex = Regex(
+        pattern = "(?i)(\\botp\\b|one[-\\s]?time|verification\\s+code|security\\s+code|passcode|auth\\s+code|2fa|cvv|pin\\s+code|رمز\\s*التحقق|كود\\s*التفعيل|رمز\\s*الأمان|كود\\s*التحقق|كلمة\\s*المرور\\s*المؤقتة|الرقم\\s*السري)",
+    )
+    private val standaloneCodeRegex = Regex("(?<!\\d)\\d{4,8}(?!\\d)")
+
+    /**
+     * Pure helper to detect OTP / sensitive banking verification alerts so they can be
+     * hidden or redacted while driving.
+     */
+    fun isSensitiveOtpContent(title: String, body: String): Boolean {
+        val combined = "$title $body"
+        if (otpKeywordsRegex.containsMatchIn(combined)) return true
+        val lower = combined.lowercase()
+        val hasCodeHint = lower.contains("code") || lower.contains("verify") ||
+            lower.contains("bank") || lower.contains("رمز") || lower.contains("كود") ||
+            lower.contains("تأكيد") || lower.contains("بنك")
+        return hasCodeHint && standaloneCodeRegex.containsMatchIn(combined)
+    }
+
+    fun isNotificationAccessEnabled(context: Context): Boolean {
+        return runCatching {
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        }.getOrDefault(false)
+    }
+
+    internal fun attachService(service: DriveNotificationListenerService) {
+        serviceRef = service
+        _isListenerConnected.value = true
+    }
+
+    internal fun detachService(service: DriveNotificationListenerService) {
+        if (serviceRef === service) {
+            serviceRef = null
+            _isListenerConnected.value = false
+        }
+    }
+
+    internal fun publishSnapshot(
+        items: List<CarNotification>,
+        handles: Map<String, NotificationActionHandles>,
+        headsUpCandidate: CarNotification? = null,
+    ) {
+        synchronized(actionHandles) {
+            actionHandles.clear()
+            actionHandles.putAll(handles)
+        }
+        _notifications.value = items
+        if (headsUpCandidate != null) {
+            _latestHeadsUp.value = headsUpCandidate
+        } else {
+            val activeHeadsUp = _latestHeadsUp.value
+            if (activeHeadsUp != null && items.none { it.key == activeHeadsUp.key }) {
+                _latestHeadsUp.value = null
+            }
+        }
+    }
+
+    fun clearHeadsUp() {
+        _latestHeadsUp.value = null
+    }
+
+    fun sendDirectReply(context: Context, key: String, replyText: String): Boolean {
+        val text = replyText.trim()
+        if (text.isEmpty()) return false
+        val handle = synchronized(actionHandles) { actionHandles[key] } ?: return false
+        val replyPi = handle.replyAction ?: return false
+        val remoteInput = handle.remoteInput ?: return false
+
+        return runCatching {
+            val fillInIntent = Intent()
+            val results = Bundle().apply {
+                putCharSequence(remoteInput.resultKey, text)
+            }
+            RemoteInput.addResultsToIntent(arrayOf(remoteInput), fillInIntent, results)
+            replyPi.send(context, 0, fillInIntent)
+            if (_latestHeadsUp.value?.key == key) {
+                _latestHeadsUp.value = null
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun markAsRead(context: Context, key: String): Boolean {
+        val handle = synchronized(actionHandles) { actionHandles[key] }
+        val sentRead = handle?.markReadAction?.let { pi ->
+            runCatching {
+                pi.send(context, 0, Intent())
+                true
+            }.getOrDefault(false)
+        } ?: false
+        dismiss(key)
+        return sentRead
+    }
+
+    fun dismiss(key: String) {
+        runCatching { serviceRef?.cancelNotification(key) }
+        synchronized(actionHandles) { actionHandles.remove(key) }
+        _notifications.value = _notifications.value.filterNot { it.key == key }
+        if (_latestHeadsUp.value?.key == key) {
+            _latestHeadsUp.value = null
+        }
+    }
+
+    fun refreshNow() {
+        serviceRef?.refreshActiveNotifications()
+    }
+}
+
+/**
+ * Android [NotificationListenerService] capturing real messaging & communication notifications
+ * from the phone and supporting smartwatch-style two-way Direct Reply, Mark-as-Read, and Dismiss.
+ */
+class DriveNotificationListenerService : NotificationListenerService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val iconCache = HashMap<String, Bitmap?>()
+
+    @Volatile
+    private var allowedPackages: Set<String> = InfotainmentDefaults.DEFAULT_NOTIFICATION_PACKAGES
+
+    @Volatile
+    private var hideSensitiveOtp: Boolean = true
+
+    override fun onCreate() {
+        super.onCreate()
+        val app = application as? DriveBridgeApp ?: return
+        serviceScope.launch {
+            app.settingsRepository.settingsFlow.collectLatest { settings ->
+                allowedPackages = settings.allowedNotificationPackages
+                hideSensitiveOtp = settings.hideSensitiveOtpNotifications
+                refreshActiveNotifications()
+            }
+        }
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        NotificationBridge.attachService(this)
+        (application as? DriveBridgeApp)?.let { app ->
+            app.logger.i("Notifications", "DriveNotificationListenerService connected")
+            app.mediaController.refreshSessions()
+        }
+        refreshActiveNotifications()
+    }
+
+    override fun onListenerDisconnected() {
+        NotificationBridge.detachService(this)
+        super.onListenerDisconnected()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn == null) return
+        val converted = convertNotification(sbn)
+        refreshActiveNotifications(headsUpKey = converted?.first?.key)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        refreshActiveNotifications()
+    }
+
+    override fun onDestroy() {
+        NotificationBridge.detachService(this)
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    internal fun refreshActiveNotifications(headsUpKey: String? = null) {
+        val raw = runCatching { activeNotifications }.getOrNull() ?: return
+        val list = ArrayList<CarNotification>()
+        val handles = HashMap<String, NotificationActionHandles>()
+        var headsUp: CarNotification? = null
+
+        raw.sortedByDescending { it.postTime }.forEach { sbn ->
+            val converted = convertNotification(sbn) ?: return@forEach
+            val (item, handle) = converted
+            list.add(item)
+            handles[item.key] = handle
+            if (headsUpKey != null && item.key == headsUpKey && !item.isSensitiveRedacted) {
+                headsUp = item
+            }
+        }
+
+        NotificationBridge.publishSnapshot(
+            items = list.take(25),
+            handles = handles,
+            headsUpCandidate = headsUp,
+        )
+    }
+
+    private fun convertNotification(
+        sbn: StatusBarNotification,
+    ): Pair<CarNotification, NotificationActionHandles>? {
+        val pkg = sbn.packageName ?: return null
+        if (pkg == packageName) return null
+
+        val notif = sbn.notification ?: return null
+        // Skip ongoing foreground service notices and group summaries without body.
+        if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
+        if (sbn.isOngoing && notif.category != Notification.CATEGORY_CALL) return null
+
+        val allowed = allowedPackages
+        val isMessagingOrCall = notif.category == Notification.CATEGORY_MESSAGE ||
+            notif.category == Notification.CATEGORY_CALL ||
+            notif.category == Notification.CATEGORY_SOCIAL
+        if (pkg !in allowed && !isMessagingOrCall) return null
+        if (allowed.isNotEmpty() && pkg !in allowed) return null
+
+        val extras = notif.extras ?: Bundle.EMPTY
+        val sender = extractSender(extras)
+        val body = extractBody(extras)
+        if (sender.isBlank() && body.isBlank()) return null
+
+        val isOtp = NotificationBridge.isSensitiveOtpContent(sender, body)
+        if (hideSensitiveOtp && isOtp) {
+            return null
+        }
+
+        val (replyPi, remoteInput, markReadPi) = extractActions(notif)
+        val appLabel = resolveAppLabel(pkg)
+        val icon = resolveAppIcon(pkg)
+
+        val item = CarNotification(
+            key = sbn.key,
+            packageName = pkg,
+            appName = appLabel,
+            sender = sender.ifBlank { appLabel },
+            message = body,
+            timestampMs = sbn.postTime,
+            appIcon = icon,
+            canDirectReply = replyPi != null && remoteInput != null,
+            canMarkAsRead = markReadPi != null,
+            isSensitiveRedacted = false,
+        )
+        val handle = NotificationActionHandles(
+            replyAction = replyPi,
+            remoteInput = remoteInput,
+            markReadAction = markReadPi,
+        )
+        return item to handle
+    }
+
+    private fun extractSender(extras: Bundle): String {
+        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+        return when {
+            !convTitle.isNullOrBlank() && !title.isNullOrBlank() && convTitle != title -> "$convTitle · $title"
+            !title.isNullOrBlank() -> title
+            !convTitle.isNullOrBlank() -> convTitle
+            else -> ""
+        }
+    }
+
+    private fun extractBody(extras: Bundle): String {
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+        if (!bigText.isNullOrBlank()) return bigText
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+        if (!text.isNullOrBlank()) return text
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        if (lines != null && lines.isNotEmpty()) {
+            return lines.last().toString().trim()
+        }
+        return ""
+    }
+
+    private fun extractActions(notif: Notification): Triple<PendingIntent?, RemoteInput?, PendingIntent?> {
+        var replyPi: PendingIntent? = null
+        var replyInput: RemoteInput? = null
+        var markReadPi: PendingIntent? = null
+
+        val actions = notif.actions ?: return Triple(null, null, null)
+        for (action in actions) {
+            val inputs = action.remoteInputs
+            if (inputs != null && inputs.isNotEmpty() && replyPi == null) {
+                replyPi = action.actionIntent
+                replyInput = inputs.first()
+                continue
+            }
+            val title = action.title?.toString()?.lowercase().orEmpty()
+            if (markReadPi == null && (
+                    title.contains("read") ||
+                    title.contains("مقروء") ||
+                    title.contains("قراءة")
+                )
+            ) {
+                markReadPi = action.actionIntent
+            }
+        }
+        return Triple(replyPi, replyInput, markReadPi)
+    }
+
+    private fun resolveAppLabel(pkg: String): String {
+        return runCatching {
+            val info = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(info).toString()
+        }.getOrDefault(pkg.substringAfterLast('.'))
+    }
+
+    private fun resolveAppIcon(pkg: String): Bitmap? {
+        synchronized(iconCache) {
+            if (iconCache.containsKey(pkg)) return iconCache[pkg]
+        }
+        val bmp = runCatching {
+            val drawable = packageManager.getApplicationIcon(pkg)
+            drawableToBitmap(drawable, 56)
+        }.getOrNull()
+        synchronized(iconCache) {
+            iconCache[pkg] = bmp
+        }
+        return bmp
+    }
+
+    private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+        if (drawable is BitmapDrawable && drawable.bitmap != null) {
+            return Bitmap.createScaledBitmap(drawable.bitmap, sizePx, sizePx, true)
+        }
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, sizePx, sizePx)
+        drawable.draw(canvas)
+        return bitmap
+    }
+}

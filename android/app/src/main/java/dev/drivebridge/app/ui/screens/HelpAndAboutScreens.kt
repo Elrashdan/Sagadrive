@@ -17,16 +17,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.drivebridge.app.BuildConfig
+import dev.drivebridge.app.DriveBridgeApp
 import dev.drivebridge.app.R
 import dev.drivebridge.app.care.LiveCarState
+import dev.drivebridge.app.connection.DisplayMode
+import dev.drivebridge.app.settings.AppSettings
 import dev.drivebridge.app.ui.theme.DriveBridgeColors
-import dev.drivebridge.app.video.DashboardCanvasView
+import dev.drivebridge.app.video.InfotainmentDashboardView
 
 @Composable
 fun HelpScreen(
@@ -146,23 +151,55 @@ fun AboutScreen(
 
 @Composable
 fun DashboardScreen(
+    app: DriveBridgeApp,
+    settings: AppSettings,
     liveCarState: LiveCarState,
+    onSwitchDisplayMode: (DisplayMode) -> Unit,
 ) {
+    DisposableEffect(app) {
+        app.telemetryRepository.acquire()
+        app.mediaController.start()
+        onDispose {
+            app.telemetryRepository.release()
+        }
+    }
+
+    LaunchedEffect(settings.pinnedAppPackages) {
+        app.installedAppsRepository.refreshInstalledApps(settings.pinnedAppPackages)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         AndroidView(
             factory = { ctx ->
-                DashboardCanvasView(ctx) { liveCarState }
+                InfotainmentDashboardView(
+                    context = ctx,
+                    telemetryRepository = app.telemetryRepository,
+                    mediaController = app.mediaController,
+                    appsRepository = app.installedAppsRepository,
+                    liveCarStateProvider = { liveCarState },
+                    settingsProvider = { settings },
+                    onSwitchDisplayMode = onSwitchDisplayMode,
+                    onLaunchApp = { pkg, allowFallback ->
+                        app.installedAppsRepository.launchApp(
+                            packageName = pkg,
+                            virtualDisplayId = null,
+                            virtualDisplayIsPublic = false,
+                            currentSpeedKmh = app.telemetryRepository.state.value.speedKmh,
+                            settings = settings,
+                            allowPhoneFallback = allowFallback || true,
+                        )
+                    },
+                )
             },
-            update = { view -> view.invalidate() },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
     }
 }

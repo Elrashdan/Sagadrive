@@ -53,6 +53,8 @@ fun SettingsScreen(
     settings: AppSettings,
     identityStatus: IdentityLoadResult,
     updateResult: UpdateCheckResult?,
+    notificationAccessGranted: Boolean,
+    onOpenNotificationAccessSettings: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSaveProfile: (String) -> Unit,
     onApplyProfile: (CarProfile) -> Unit,
@@ -69,6 +71,7 @@ fun SettingsScreen(
     var portInput by remember(settings.aaPort) { mutableStateOf(settings.aaPort.toString()) }
     var customW by remember(settings.customWidth) { mutableStateOf(settings.customWidth.toString()) }
     var customH by remember(settings.customHeight) { mutableStateOf(settings.customHeight.toString()) }
+    var newQuickReply by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -103,6 +106,210 @@ fun SettingsScreen(
                 checked = settings.autoReconnectWireless,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(autoReconnectWireless = v) } },
             )
+        }
+
+        // Infotainment, Notifications & Driving Safety
+        SettingsSectionCard(stringResource(R.string.settings_sec_infotainment)) {
+            // Speed units
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (isArabic) "وحدة السرعة" else "Speed Unit", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !settings.useMph,
+                        onClick = { onUpdateSettings { it.copy(useMph = false) } },
+                        label = { Text("km/h") },
+                    )
+                    FilterChip(
+                        selected = settings.useMph,
+                        onClick = { onUpdateSettings { it.copy(useMph = true) } },
+                        label = { Text("mph") },
+                    )
+                }
+            }
+
+            // Notification listener status & quick open
+            OutlinedButton(
+                onClick = onOpenNotificationAccessSettings,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    text = if (notificationAccessGranted) {
+                        if (isArabic) "صلاحية الإشعارات والميديا: مفعّلة ✓" else "Notification & Media Access: Enabled ✓"
+                    } else {
+                        stringResource(R.string.setup_notif_access_btn)
+                    },
+                )
+            }
+
+            ToggleRow(
+                label = if (isArabic) "إخفاء رموز التحقق (OTP) والرسائل الحساسة أثناء القيادة" else "Hide sensitive / OTP alerts while driving",
+                checked = settings.hideSensitiveOtpNotifications,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(hideSensitiveOtpNotifications = v) } },
+            )
+
+            // Per-app notification filter toggles
+            Text(
+                text = if (isArabic) "تطبيقات الإشعارات المسموح بعرضها على الشاشة" else "Allowed Car Notification Apps",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            val commApps = listOf(
+                "com.whatsapp" to "WhatsApp",
+                "org.telegram.messenger" to "Telegram",
+                "com.google.android.apps.messaging" to "SMS",
+                "com.facebook.orca" to "Messenger",
+                "com.google.android.dialer" to if (isArabic) "الهاتف" else "Phone",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                commApps.take(3).forEach { (pkg, label) ->
+                    val enabled = pkg in settings.allowedNotificationPackages
+                    FilterChip(
+                        selected = enabled,
+                        onClick = {
+                            onUpdateSettings { cur ->
+                                val next = cur.allowedNotificationPackages.toMutableSet()
+                                if (enabled) next.remove(pkg) else next.add(pkg)
+                                cur.copy(allowedNotificationPackages = next)
+                            }
+                        },
+                        label = { Text(label, maxLines = 1) },
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                commApps.drop(3).forEach { (pkg, label) ->
+                    val enabled = pkg in settings.allowedNotificationPackages
+                    FilterChip(
+                        selected = enabled,
+                        onClick = {
+                            onUpdateSettings { cur ->
+                                val next = cur.allowedNotificationPackages.toMutableSet()
+                                if (enabled) next.remove(pkg) else next.add(pkg)
+                                cur.copy(allowedNotificationPackages = next)
+                            }
+                        },
+                        label = { Text(label, maxLines = 1) },
+                    )
+                }
+            }
+
+            // Driving Safety Video Lock + Speed Threshold
+            ToggleRow(
+                label = if (isArabic) "سلامة القيادة: إيقاف تطبيقات الفيديو (YouTube) أثناء الحركة" else "Driving Safety: Pause/block video apps while moving",
+                checked = settings.drivingSafetyVideoLock,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(drivingSafetyVideoLock = v) } },
+            )
+            if (settings.drivingSafetyVideoLock) {
+                Text(
+                    text = if (isArabic) "حد السرعة لقفل الفيديو: ${settings.drivingSafetySpeedKmh} كم/س"
+                    else "Video Lock Speed Threshold: ${settings.drivingSafetySpeedKmh} km/h",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(10, 15, 20, 30).forEach { kmh ->
+                        FilterChip(
+                            selected = settings.drivingSafetySpeedKmh == kmh,
+                            onClick = { onUpdateSettings { it.copy(drivingSafetySpeedKmh = kmh) } },
+                            label = { Text("$kmh km/h") },
+                        )
+                    }
+                }
+            }
+
+            // Quick-Pin Car Apps
+            Text(
+                text = if (isArabic) "التطبيقات المثبّتة في درج السيارة" else "Pinned Car Launcher Apps",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            val pinCandidates = listOf(
+                "com.spotify.music" to "Spotify",
+                "com.google.android.youtube" to "YouTube",
+                "com.google.android.apps.maps" to "Maps",
+                "com.waze" to "Waze",
+                "com.anghami" to "Anghami",
+                "com.google.android.apps.youtube.music" to "YT Music",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pinCandidates.take(3).forEach { (pkg, label) ->
+                    val pinned = pkg in settings.pinnedAppPackages
+                    FilterChip(
+                        selected = pinned,
+                        onClick = {
+                            onUpdateSettings { cur ->
+                                val next = cur.pinnedAppPackages.toMutableList()
+                                if (pinned) next.remove(pkg) else next.add(pkg)
+                                cur.copy(pinnedAppPackages = next)
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pinCandidates.drop(3).forEach { (pkg, label) ->
+                    val pinned = pkg in settings.pinnedAppPackages
+                    FilterChip(
+                        selected = pinned,
+                        onClick = {
+                            onUpdateSettings { cur ->
+                                val next = cur.pinnedAppPackages.toMutableList()
+                                if (pinned) next.remove(pkg) else next.add(pkg)
+                                cur.copy(pinnedAppPackages = next)
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            // Custom Quick Replies
+            Text(
+                text = if (isArabic) "الردود السريعة على الرسائل" else "Customizable Quick Replies",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            val activeReplies = if (isArabic) settings.customQuickRepliesAr else settings.customQuickRepliesEn
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = newQuickReply,
+                    onValueChange = { newQuickReply = it },
+                    label = { Text(if (isArabic) "إضافة رد سريع" else "Add Quick Reply") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = {
+                    val trimmed = newQuickReply.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onUpdateSettings { cur ->
+                            if (isArabic) cur.copy(customQuickRepliesAr = (listOf(trimmed) + cur.customQuickRepliesAr).distinct().take(6))
+                            else cur.copy(customQuickRepliesEn = (listOf(trimmed) + cur.customQuickRepliesEn).distinct().take(6))
+                        }
+                        newQuickReply = ""
+                    }
+                }) {
+                    Text(if (isArabic) "إضافة" else "Add")
+                }
+            }
+            activeReplies.forEach { reply ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(reply, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    IconButton(onClick = {
+                        onUpdateSettings { cur ->
+                            if (isArabic) cur.copy(customQuickRepliesAr = cur.customQuickRepliesAr.filterNot { it == reply })
+                            else cur.copy(customQuickRepliesEn = cur.customQuickRepliesEn.filterNot { it == reply })
+                        }
+                    }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = null, tint = DriveBridgeColors.AccentRed)
+                    }
+                }
+            }
         }
 
         // Video & Display

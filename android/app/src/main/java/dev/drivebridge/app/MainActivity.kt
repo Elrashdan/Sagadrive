@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         app.logger.i("Permissions", "Runtime permissions result: $results")
+        app.telemetryRepository.refreshLocationPermissionAndStartIfNeeded()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +97,19 @@ class MainActivity : ComponentActivity() {
                 DriveBridgeRoot(
                     app = app,
                     onRequestPermissions = { requestAllNeededPermissions() },
+                    onOpenNotificationAccessSettings = {
+                        runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    },
+                    onOpenOverlaySettings = {
+                        runCatching {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName"),
+                                )
+                            )
+                        }
+                    },
                     onOpenAndroidAuto = { openAndroidAutoSettings() },
                     onOpenWifiSettings = {
                         runCatching { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
@@ -115,6 +129,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.mediaController.refreshSessions()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -173,6 +192,8 @@ class MainActivity : ComponentActivity() {
 private fun DriveBridgeRoot(
     app: DriveBridgeApp,
     onRequestPermissions: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
     onOpenAndroidAuto: () -> Unit,
     onOpenWifiSettings: () -> Unit,
     onDialPhone: (String) -> Unit,
@@ -192,6 +213,12 @@ private fun DriveBridgeRoot(
     var initializedRoute by remember { mutableStateOf(false) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     val identityStatus = remember(currentScreen) { app.aaIdentity.load() }
+    val notificationAccessGranted = remember(currentScreen) {
+        dev.drivebridge.app.notifications.NotificationBridge.isNotificationAccessEnabled(app)
+    }
+    val multiDisplayCap = remember(currentScreen) {
+        app.installedAppsRepository.checkMultiDisplayCapability(null, false)
+    }
 
     LaunchedEffect(settings.setupCompleted) {
         if (!initializedRoute) {
@@ -295,7 +322,12 @@ private fun DriveBridgeRoot(
                     Screen.SETUP -> SetupWizardScreen(
                         isArabic = isArabic,
                         identityStatus = identityStatus,
+                        notificationAccessGranted = notificationAccessGranted,
+                        overlayPermissionGranted = multiDisplayCap.overlayPermissionGranted,
+                        shizukuInstalled = multiDisplayCap.shizukuInstalled,
                         onRequestPermissions = onRequestPermissions,
+                        onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
+                        onOpenOverlaySettings = onOpenOverlaySettings,
                         onOpenAndroidAuto = onOpenAndroidAuto,
                         onScanWireless = {
                             app.wirelessManager.startDiscovery(rememberedCars.map { it.id }.toSet())
@@ -368,6 +400,8 @@ private fun DriveBridgeRoot(
                         settings = settings,
                         identityStatus = identityStatus,
                         updateResult = updateResult,
+                        notificationAccessGranted = notificationAccessGranted,
+                        onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
                         onUpdateSettings = { transform ->
                             scope.launch { app.settingsRepository.updateSettings(transform) }
                         },
@@ -401,7 +435,18 @@ private fun DriveBridgeRoot(
                         onOpenDevTools = onOpenDevTools,
                     )
 
-                    Screen.DASHBOARD -> DashboardScreen(liveCarState = liveCarState)
+                    Screen.DASHBOARD -> DashboardScreen(
+                        app = app,
+                        settings = settings,
+                        liveCarState = liveCarState,
+                        onSwitchDisplayMode = { mode ->
+                            app.connectionState.setDisplayMode(mode)
+                            UsbLinkForegroundService.switchDisplayMode(app, mode)
+                            if (mode == dev.drivebridge.app.connection.DisplayMode.ANDROID_AUTO) {
+                                currentScreen = Screen.HOME
+                            }
+                        },
+                    )
                 }
             }
         }

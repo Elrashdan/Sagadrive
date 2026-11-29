@@ -90,23 +90,9 @@ class UsbLinkForegroundService : Service() {
     @Volatile private var carLinkWanted = false
     @Volatile private var carLinkLostSinceMs: Long? = null
 
-    // Phone GPS, used on the dashboard when the car does not report speed.
-    @Volatile private var gpsSpeedKmh = 0
-    @Volatile private var gpsHeadingDeg = 0f
-    @Volatile private var lastLocation: Location? = null
-    // Full object, not a SAM lambda: on Android 8–10 the other callbacks are abstract (AbstractMethodError).
-    private val locationListener = object : LocationListener {
-        override fun onLocationChanged(loc: Location) {
-            lastLocation = loc
-            gpsSpeedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).roundToInt() else 0
-            if (loc.hasBearing()) gpsHeadingDeg = loc.bearing
-        }
-
-        @Deprecated("Required on API < 29")
-        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-        override fun onProviderEnabled(provider: String) = Unit
-        override fun onProviderDisabled(provider: String) = Unit
-    }
+    // Cached settings snapshot for synchronous car-display & driving-safety checks.
+    @Volatile private var cachedSettings: dev.drivebridge.app.settings.AppSettings = dev.drivebridge.app.settings.AppSettings()
+    @Volatile private var telemetryAcquired = false
 
     override fun onCreate() {
         super.onCreate()
@@ -120,6 +106,34 @@ class UsbLinkForegroundService : Service() {
         carVideoEncoder = CarVideoEncoder(app.logger)
         carDisplay = CarDisplay(this, app.logger)
         createNotificationChannel()
+
+        serviceScope.launch {
+            app.settingsRepository.settingsFlow.collect { s ->
+                cachedSettings = s
+                app.installedAppsRepository.refreshInstalledApps(s.pinnedAppPackages)
+            }
+        }
+
+        // Enforce driving-safety video pause using real fused GPS speed.
+        serviceScope.launch {
+            app.telemetryRepository.state.collect { tel ->
+                val settings = cachedSettings
+                val pausedApp = app.mediaController.enforceDrivingSafetyVideoPause(
+                    speedKmh = tel.speedKmh,
+                    lockEnabled = settings.drivingSafetyVideoLock,
+                    thresholdKmh = settings.drivingSafetySpeedKmh,
+                )
+                if (pausedApp != null) {
+                    val activeHosted = app.connectionState.snapshot.value.activeHostedAppPackage
+                    if (activeHosted != null &&
+                        dev.drivebridge.app.media.MediaSessionController.isVideoPackage(activeHosted) &&
+                        app.connectionState.snapshot.value.displayMode == DisplayMode.APP_HOST
+                    ) {
+                        applyDisplayMode(DisplayMode.DASHBOARD)
+                    }
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -137,6 +151,15 @@ class UsbLinkForegroundService : Service() {
                 val mode = runCatching { DisplayMode.valueOf(rawMode ?: "") }
                     .getOrDefault(DisplayMode.ANDROID_AUTO)
                 applyDisplayMode(mode)
+                return START_STICKY
+            }
+
+            ACTION_LAUNCH_CAR_APP -> {
+                val pkg = intent?.getStringExtra(EXTRA_APP_PACKAGE).orEmpty()
+                val allowFallback = intent?.getBooleanExtra(EXTRA_ALLOW_PHONE_FALLBACK, false) == true
+                if (pkg.isNotBlank()) {
+                    launchAppForCar(pkg, allowFallback)
+                }
                 return START_STICKY
             }
 
@@ -307,7 +330,7 @@ class UsbLinkForegroundService : Service() {
                 startVideoPipeline(displayWidth, displayHeight, settings.fps, DEFAULT_BITRATE_BPS)
             }
 
-            startGpsUpdates()
+            startTelemetryAndMedia()
             aaServer.start(
                 scope = serviceScope,
                 settingsProvider = { app.settingsRepository.currentSettings() },
@@ -345,7 +368,13 @@ class UsbLinkForegroundService : Service() {
                 fillMode = fillMode,
                 aaWidth = aaWidth,
                 aaHeight = aaHeight,
+                telemetryRepository = app.telemetryRepository,
+                mediaController = app.mediaController,
+                appsRepository = app.installedAppsRepository,
                 liveStateProvider = ::dashboardState,
+                settingsProvider = { cachedSettings },
+                onSwitchDisplayMode = ::applyDisplayMode,
+                onLaunchApp = ::launchAppForCar,
                 onAaSurfaceReady = { surface -> aaServer.attachVideoSurface(surface, aaWidth, aaHeight) },
             )
         }
@@ -394,8 +423,17 @@ class UsbLinkForegroundService : Service() {
             }
 
             override fun onKey(code: Int) {
-                // The car's Home/Back keys leave Android Auto for the dashboard.
-                if (code == CarbitWire.KEY_HOME || code == CarbitWire.KEY_BACK) applyDisplayMode(DisplayMode.DASHBOARD)
+                when (code) {
+                    CarbitWire.KEY_HOME -> applyDisplayMode(DisplayMode.DASHBOARD)
+                    CarbitWire.KEY_BACK -> {
+                        val mode = app.connectionState.snapshot.value.displayMode
+                        if (mode == DisplayMode.DASHBOARD) {
+                            carDisplay.handleBackKey()
+                        } else {
+                            applyDisplayMode(DisplayMode.DASHBOARD)
+                        }
+                    }
+                }
             }
 
             override fun onClientInfo(info: JSONObject) {
@@ -409,14 +447,15 @@ class UsbLinkForegroundService : Service() {
             override fun requestKeyFrame() = carVideoEncoder.requestKeyFrame()
 
             override fun gpsJson(): JSONObject {
-                val loc = lastLocation ?: return JSONObject().put("status", false)
+                val loc = app.telemetryRepository.latestLocation ?: return JSONObject().put("status", false)
+                val tel = app.telemetryRepository.state.value
                 return JSONObject()
                     .put("status", true)
                     .put("longitude", loc.longitude)
                     .put("latitude", loc.latitude)
-                    .put("speed", loc.speed.toDouble())
+                    .put("speed", (tel.preciseSpeedKmh / 3.6f).toDouble())
                     .put("altitude", loc.altitude)
-                    .put("course", loc.bearing.toDouble())
+                    .put("course", tel.bearingDeg.toDouble())
                     .put("time", loc.time)
                     .put("province", "").put("city", "").put("district", "")
                     .put("road", "").put("number", "").put("poiname", "")
@@ -504,69 +543,113 @@ class UsbLinkForegroundService : Service() {
 
     /** Touch from the car screen, in car-display pixels. Actions: 0 = DOWN, 1 = UP, 2 = MOVE. */
     private fun routeCarTouch(x: Int, y: Int, action: Int) {
+        val mode = app.connectionState.snapshot.value.displayMode
+
+        // In DASHBOARD mode, forward all touch events directly to InfotainmentDashboardView
+        // so every button, app icon, quick reply, voice button, and dock control responds natively.
+        if (mode == DisplayMode.DASHBOARD) {
+            carDisplay.dispatchCarTouch(x, y, action)
+            return
+        }
+
+        // In ANDROID_AUTO and APP_HOST modes, reserve the top-corner switch button to return to Infotainment.
         if (action == 0 && CarScreenGeometry.switchButton(displayWidth, displayHeight).contains(x, y)) {
             swallowingTouch = true
-            val current = app.connectionState.snapshot.value.displayMode
-            applyDisplayMode(
-                if (current == DisplayMode.ANDROID_AUTO) DisplayMode.DASHBOARD else DisplayMode.ANDROID_AUTO,
-            )
+            applyDisplayMode(DisplayMode.DASHBOARD)
             return
         }
         if (swallowingTouch) {
             if (action == 1) swallowingTouch = false
             return
         }
-        // On the dashboard there is nothing behind the touch; never send it to a hidden Android Auto.
-        if (app.connectionState.snapshot.value.displayMode != DisplayMode.ANDROID_AUTO) return
+
+        if (mode != DisplayMode.ANDROID_AUTO) return
         val point = CarScreenGeometry.displayToVideo(x, y, displayWidth, displayHeight, aaWidth, aaHeight, fillMode)
         aaServer.sendTouch(point.x, point.y, action)
     }
 
+    private fun launchAppForCar(
+        packageName: String,
+        allowPhoneFallback: Boolean,
+    ): dev.drivebridge.app.apps.AppLaunchResult {
+        val currentSpeed = app.telemetryRepository.state.value.speedKmh
+        val result = app.installedAppsRepository.launchApp(
+            packageName = packageName,
+            virtualDisplayId = carDisplay.virtualDisplayId,
+            virtualDisplayIsPublic = carDisplay.isPublicVirtualDisplay,
+            currentSpeedKmh = currentSpeed,
+            settings = cachedSettings,
+            allowPhoneFallback = allowPhoneFallback,
+        )
+        if (result is dev.drivebridge.app.apps.AppLaunchResult.LaunchedOnCarDisplay) {
+            app.connectionState.update { it.copy(activeHostedAppPackage = packageName) }
+            applyDisplayMode(DisplayMode.APP_HOST)
+        }
+        return result
+    }
+
     private fun applyDisplayMode(mode: DisplayMode) {
-        app.connectionState.setDisplayMode(mode)
+        app.connectionState.update {
+            it.copy(
+                displayMode = mode,
+                activeHostedAppPackage = if (mode == DisplayMode.APP_HOST) it.activeHostedAppPackage else null,
+            )
+        }
         aaServer.setVideoProjected(mode == DisplayMode.ANDROID_AUTO)
         serviceScope.launch {
-            fillMode = app.settingsRepository.currentSettings().fillMode
+            val s = app.settingsRepository.currentSettings()
+            cachedSettings = s
+            fillMode = s.fillMode
             carDisplay.switchMode(
                 mode = mode,
                 fillMode = fillMode,
+                telemetryRepository = app.telemetryRepository,
+                mediaController = app.mediaController,
+                appsRepository = app.installedAppsRepository,
                 liveStateProvider = ::dashboardState,
+                settingsProvider = { cachedSettings },
+                onSwitchDisplayMode = ::applyDisplayMode,
+                onLaunchApp = ::launchAppForCar,
                 onAaSurfaceReady = { surface -> aaServer.attachVideoSurface(surface, aaWidth, aaHeight) },
             )
         }
     }
 
     /**
-     * Carbit screens do not send vehicle speed (the original app also used phone GPS), so speed and
-     * heading come from GPS unless a car protocol reported a speed.
+     * Carbit screens do not send vehicle speed, so speed and heading come from our fused
+     * GNSS + IMU [PhoneTelemetryRepository] unless a car protocol reported an ECU speed.
      */
     private fun dashboardState(): LiveCarState {
         val car = app.carCareRepository.liveCarState.value
+        val tel = app.telemetryRepository.state.value
         return car.copy(
-            speedKmh = if (car.speedKmh > 0) car.speedKmh else gpsSpeedKmh,
-            headingDeg = gpsHeadingDeg,
+            speedKmh = if (car.speedKmh > 0) car.speedKmh else tel.speedKmh,
+            headingDeg = tel.bearingDeg,
         )
     }
 
-    @SuppressLint("MissingPermission")
-    private fun startGpsUpdates() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
-            PackageManager.PERMISSION_GRANTED
-        ) return
-        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-        runCatching {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, locationListener, Looper.getMainLooper())
-        }.onFailure { app.logger.w("UsbLinkService", "GPS updates unavailable: ${it.message}") }
+    private fun startTelemetryAndMedia() {
+        if (!telemetryAcquired) {
+            app.telemetryRepository.acquire()
+            telemetryAcquired = true
+        }
+        app.mediaController.start()
+        serviceScope.launch {
+            app.installedAppsRepository.refreshInstalledApps(cachedSettings.pinnedAppPackages)
+        }
     }
 
-    private fun stopGpsUpdates() {
-        runCatching { (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.removeUpdates(locationListener) }
-        gpsSpeedKmh = 0
+    private fun stopTelemetryAndMedia() {
+        if (telemetryAcquired) {
+            app.telemetryRepository.release()
+            telemetryAcquired = false
+        }
+        app.mediaController.stop()
     }
 
     private fun stopBridgeSession(resetState: Boolean = true) {
         carLinkWanted = false
-        stopGpsUpdates()
+        stopTelemetryAndMedia()
         aaServer.stop()
         carDisplay.stop()
         carVideoEncoder.stop()
@@ -580,6 +663,10 @@ class UsbLinkForegroundService : Service() {
     }
 
     private fun readLastKnownLatLng(): Pair<Double?, Double?> {
+        val tel = app.telemetryRepository.state.value
+        if (tel.latitude != null && tel.longitude != null) {
+            return tel.latitude to tel.longitude
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
             PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) !=
@@ -692,6 +779,7 @@ class UsbLinkForegroundService : Service() {
         const val ACTION_START_USB = "dev.drivebridge.app.ACTION_START_USB"
         const val ACTION_START_WIRELESS = "dev.drivebridge.app.ACTION_START_WIRELESS"
         const val ACTION_SWITCH_DISPLAY_MODE = "dev.drivebridge.app.ACTION_SWITCH_DISPLAY_MODE"
+        const val ACTION_LAUNCH_CAR_APP = "dev.drivebridge.app.ACTION_LAUNCH_CAR_APP"
         private const val CAR_RECONNECT_WINDOW_MS = 120_000L
         private const val QDLINK_MANUFACTURER = "Neusoft"
         private const val DEFAULT_BITRATE_BPS = 3_500_000
@@ -700,6 +788,8 @@ class UsbLinkForegroundService : Service() {
         const val EXTRA_PORT = "extra_port"
         const val EXTRA_CAR_NAME = "extra_car_name"
         const val EXTRA_DISPLAY_MODE = "extra_display_mode"
+        const val EXTRA_APP_PACKAGE = "extra_app_package"
+        const val EXTRA_ALLOW_PHONE_FALLBACK = "extra_allow_phone_fallback"
 
         fun startUsb(context: Context, accessory: UsbAccessory? = null) {
             val intent = Intent(context, UsbLinkForegroundService::class.java).apply {
@@ -723,6 +813,15 @@ class UsbLinkForegroundService : Service() {
             val intent = Intent(context, UsbLinkForegroundService::class.java).apply {
                 action = ACTION_SWITCH_DISPLAY_MODE
                 putExtra(EXTRA_DISPLAY_MODE, mode.name)
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun launchCarApp(context: Context, packageName: String, allowPhoneFallback: Boolean = false) {
+            val intent = Intent(context, UsbLinkForegroundService::class.java).apply {
+                action = ACTION_LAUNCH_CAR_APP
+                putExtra(EXTRA_APP_PACKAGE, packageName)
+                putExtra(EXTRA_ALLOW_PHONE_FALLBACK, allowPhoneFallback)
             }
             runCatching { context.startService(intent) }
         }

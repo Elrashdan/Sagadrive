@@ -123,150 +123,46 @@ class AaCarPresentation(
 }
 
 /**
- * Custom Canvas automotive speedometer & cockpit dashboard Presentation,
- * showing speed (phone GPS on Carbit screens) and a heading marker.
+ * Live Android Infotainment Presentation rendered on the car's VirtualDisplay.
+ * Powered by real phone sensors, live OSM map tiles, Open-Meteo weather, MediaSession controls,
+ * real installed Android apps, and smartwatch-style two-way notifications.
  */
 class DashboardPresentation(
     outerContext: Context,
     display: Display,
+    private val telemetryRepository: dev.drivebridge.app.telemetry.PhoneTelemetryRepository,
+    private val mediaController: dev.drivebridge.app.media.MediaSessionController,
+    private val appsRepository: dev.drivebridge.app.apps.InstalledAppsRepository,
     private val liveStateProvider: () -> LiveCarState,
+    private val settingsProvider: () -> dev.drivebridge.app.settings.AppSettings,
+    private val onSwitchDisplayMode: (DisplayMode) -> Unit,
+    private val onLaunchApp: (packageName: String, allowPhoneFallback: Boolean) -> dev.drivebridge.app.apps.AppLaunchResult,
 ) : Presentation(outerContext, display) {
 
-    private var canvasView: DashboardCanvasView? = null
-    private val handler = Handler(Looper.getMainLooper())
-    private val refreshTick = object : Runnable {
-        override fun run() {
-            canvasView?.invalidate()
-            handler.postDelayed(this, 120L)
-        }
-    }
+    var dashboardView: InfotainmentDashboardView? = null
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        canvasView = DashboardCanvasView(context, liveStateProvider)
-        setContentView(canvasView!!)
+        val view = InfotainmentDashboardView(
+            context = context,
+            telemetryRepository = telemetryRepository,
+            mediaController = mediaController,
+            appsRepository = appsRepository,
+            liveCarStateProvider = liveStateProvider,
+            settingsProvider = settingsProvider,
+            onSwitchDisplayMode = onSwitchDisplayMode,
+            onLaunchApp = onLaunchApp,
+        )
+        dashboardView = view
+        setContentView(view)
     }
 
-    override fun onStart() {
-        super.onStart()
-        handler.post(refreshTick)
+    fun showTransientBanner(message: String, fallbackPkg: String? = null) {
+        dashboardView?.showTransientBanner(message, fallbackPkg)
     }
 
-    override fun onStop() {
-        handler.removeCallbacks(refreshTick)
-        super.onStop()
-    }
-}
-
-class DashboardCanvasView(
-    context: Context,
-    private val liveStateProvider: () -> LiveCarState,
-) : View(context) {
-
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#070C14") }
-    private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#101927") }
-    private val ringBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1D2C42")
-        style = Paint.Style.STROKE
-        strokeWidth = 22f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val ringAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#14E0C5")
-        style = Paint.Style.STROKE
-        strokeWidth = 22f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val speedTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 112f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#8CA3BD")
-        textSize = 26f
-        textAlign = Paint.Align.CENTER
-    }
-    private val mapGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1B2A40")
-        strokeWidth = 2f
-    }
-    private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
-        strokeWidth = 7f
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#14E0C5")
-        style = Paint.Style.FILL
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val state = liveStateProvider()
-
-        canvas.drawRect(0f, 0f, w, h, bgPaint)
-
-        // Left cockpit panel: Speedometer Gauge
-        val gaugeRadius = (minOf(w * 0.45f, h * 0.82f)) * 0.45f
-        val cx = w * 0.27f
-        val cy = h * 0.52f
-        val arcRect = RectF(cx - gaugeRadius, cy - gaugeRadius, cx + gaugeRadius, cy + gaugeRadius)
-
-        canvas.drawArc(arcRect, 140f, 260f, false, ringBgPaint)
-        val sweep = (state.speedKmh.coerceIn(0, 220) / 220f) * 260f
-        canvas.drawArc(arcRect, 140f, sweep, false, ringAccentPaint)
-
-        canvas.drawText("${state.speedKmh}", cx, cy + 30f, speedTextPaint)
-        canvas.drawText("km/h", cx, cy + 72f, labelPaint)
-
-        val lampsText = if (state.headlampsOn) "LIGHTS ON" else "LIGHTS AUTO"
-        canvas.drawText("ODO ${state.odometerKm} km · $lampsText", cx, h - 32f, labelPaint)
-
-        // Right cockpit panel: road grid with a heading marker (no map tiles are bundled).
-        val mapRect = RectF(w * 0.52f, 28f, w - 28f, h - 28f)
-        canvas.drawRoundRect(mapRect, 28f, 28f, panelPaint)
-
-        run {
-            val step = 48f
-            var gx = mapRect.left + step
-            while (gx < mapRect.right) {
-                canvas.drawLine(gx, mapRect.top + 16f, gx, mapRect.bottom - 16f, mapGridPaint)
-                gx += step
-            }
-            var gy = mapRect.top + step
-            while (gy < mapRect.bottom) {
-                canvas.drawLine(mapRect.left + 16f, gy, mapRect.right - 16f, gy, mapGridPaint)
-                gy += step
-            }
-            val midX = mapRect.centerX()
-            canvas.drawLine(midX, mapRect.bottom - 36f, midX, mapRect.top + 48f, routePaint)
-            val rad = Math.toRadians(state.headingDeg.toDouble())
-            val tipX = midX + (sin(rad) * 16.0).toFloat()
-            val tipY = mapRect.centerY() - (cos(rad) * 16.0).toFloat()
-            canvas.drawCircle(tipX, tipY, 13f, markerPaint)
-        }
-        canvas.drawText("DriveBridge Cockpit", mapRect.centerX(), mapRect.top + 42f, labelPaint)
-
-        // Same rect the service hit-tests for car touches.
-        val button = RectF(CarDisplay.switchButtonRect(width, height))
-        canvas.drawRoundRect(button, button.height() / 4f, button.height() / 4f, switchBgPaint)
-        val textY = button.centerY() - (switchTextPaint.descent() + switchTextPaint.ascent()) / 2f
-        canvas.drawText(switchLabel, button.centerX(), textY, switchTextPaint)
-    }
-
-    private val switchLabel = context.getString(R.string.car_switch_to_aa)
-    private val switchBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#14E0C5") }
-    private val switchTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#031917")
-        textSize = 24f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
+    fun navigateBack(): Boolean = dashboardView?.navigateBack() == true
 }
 
 /**
@@ -322,7 +218,8 @@ class TouchKeyboardView(
 
 /**
  * Manages the VirtualDisplay feeding CarVideoEncoder and switches seamlessly between
- * AaCarPresentation and DashboardPresentation.
+ * [DisplayMode.ANDROID_AUTO], [DisplayMode.DASHBOARD] (Live Infotainment), and
+ * [DisplayMode.APP_HOST] (hosting real installed Android apps on the VirtualDisplay).
  */
 class CarDisplay(
     private val context: Context,
@@ -334,6 +231,14 @@ class CarDisplay(
     private var activeMode: DisplayMode = DisplayMode.ANDROID_AUTO
     private var aaWidth: Int = 800
     private var aaHeight: Int = 480
+    private var touchDownTimeMs: Long = 0L
+
+    @Volatile
+    var isPublicVirtualDisplay: Boolean = false
+        private set
+
+    val virtualDisplayId: Int?
+        get() = virtualDisplay?.display?.displayId
 
     fun start(
         encoderSurface: Surface,
@@ -344,32 +249,77 @@ class CarDisplay(
         fillMode: FillMode,
         aaWidth: Int,
         aaHeight: Int,
+        telemetryRepository: dev.drivebridge.app.telemetry.PhoneTelemetryRepository,
+        mediaController: dev.drivebridge.app.media.MediaSessionController,
+        appsRepository: dev.drivebridge.app.apps.InstalledAppsRepository,
         liveStateProvider: () -> LiveCarState,
+        settingsProvider: () -> dev.drivebridge.app.settings.AppSettings,
+        onSwitchDisplayMode: (DisplayMode) -> Unit,
+        onLaunchApp: (packageName: String, allowPhoneFallback: Boolean) -> dev.drivebridge.app.apps.AppLaunchResult,
         onAaSurfaceReady: (Surface?) -> Unit,
     ) {
         stop()
         this.aaWidth = aaWidth
         this.aaHeight = aaHeight
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+        val clampedDpi = densityDpi.coerceIn(100, 320)
+
+        // Prefer PUBLIC + PRESENTATION so third-party apps can target this VirtualDisplay when permitted;
+        // gracefully fall back to OWN_CONTENT_ONLY if the OS rejects PUBLIC.
+        val publicFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+        val privateFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
 
-        virtualDisplay = dm.createVirtualDisplay(
-            "DriveBridgeCarDisplay",
-            width,
-            height,
-            densityDpi.coerceIn(100, 320),
-            encoderSurface,
-            flags,
+        virtualDisplay = runCatching {
+            dm.createVirtualDisplay(
+                "DriveBridgeCarDisplay",
+                width,
+                height,
+                clampedDpi,
+                encoderSurface,
+                publicFlags,
+            ).also { isPublicVirtualDisplay = true }
+        }.getOrElse { err ->
+            logger.w("CarDisplay", "Public VirtualDisplay rejected (${err.message}); falling back to private display")
+            isPublicVirtualDisplay = false
+            dm.createVirtualDisplay(
+                "DriveBridgeCarDisplay",
+                width,
+                height,
+                clampedDpi,
+                encoderSurface,
+                privateFlags,
+            )
+        }
+        logger.i(
+            "CarDisplay",
+            "VirtualDisplay #${virtualDisplay?.display?.displayId} created ${width}x${height} @ ${clampedDpi}dpi (public=$isPublicVirtualDisplay)",
         )
-        logger.i("CarDisplay", "VirtualDisplay created ${width}x${height} @ ${densityDpi}dpi")
-        switchMode(mode, fillMode, liveStateProvider, onAaSurfaceReady)
+        switchMode(
+            mode = mode,
+            fillMode = fillMode,
+            telemetryRepository = telemetryRepository,
+            mediaController = mediaController,
+            appsRepository = appsRepository,
+            liveStateProvider = liveStateProvider,
+            settingsProvider = settingsProvider,
+            onSwitchDisplayMode = onSwitchDisplayMode,
+            onLaunchApp = onLaunchApp,
+            onAaSurfaceReady = onAaSurfaceReady,
+        )
     }
 
     fun switchMode(
         mode: DisplayMode,
         fillMode: FillMode,
+        telemetryRepository: dev.drivebridge.app.telemetry.PhoneTelemetryRepository,
+        mediaController: dev.drivebridge.app.media.MediaSessionController,
+        appsRepository: dev.drivebridge.app.apps.InstalledAppsRepository,
         liveStateProvider: () -> LiveCarState,
+        settingsProvider: () -> dev.drivebridge.app.settings.AppSettings,
+        onSwitchDisplayMode: (DisplayMode) -> Unit,
+        onLaunchApp: (packageName: String, allowPhoneFallback: Boolean) -> dev.drivebridge.app.apps.AppLaunchResult,
         onAaSurfaceReady: (Surface?) -> Unit,
     ) {
         activeMode = mode
@@ -390,17 +340,79 @@ class CarDisplay(
                     DashboardPresentation(
                         outerContext = context,
                         display = display,
+                        telemetryRepository = telemetryRepository,
+                        mediaController = mediaController,
+                        appsRepository = appsRepository,
                         liveStateProvider = liveStateProvider,
+                        settingsProvider = settingsProvider,
+                        onSwitchDisplayMode = onSwitchDisplayMode,
+                        onLaunchApp = onLaunchApp,
                     )
                 }
+                DisplayMode.APP_HOST -> {
+                    // Dismiss opaque presentation so the real Android app launched onto
+                    // virtualDisplay.display.displayId is unobstructed on the car screen.
+                    onAaSurfaceReady(null)
+                    null
+                }
             }
-            runCatching {
-                activePresentation?.show()
-                logger.i("CarDisplay", "Presentation active: $mode")
-            }.onFailure { err ->
-                logger.e("CarDisplay", "Failed to show presentation $mode", err)
+            if (activePresentation != null) {
+                runCatching {
+                    activePresentation?.show()
+                    logger.i("CarDisplay", "Presentation active: $mode")
+                }.onFailure { err ->
+                    logger.e("CarDisplay", "Failed to show presentation $mode", err)
+                }
+            } else {
+                logger.i("CarDisplay", "VirtualDisplay #${display.displayId} in APP_HOST mode")
             }
         }
+    }
+
+    /**
+     * Converts raw CarbitLink touch coordinates (0 = DOWN, 1 = UP, 2 = MOVE) into standard Android
+     * [android.view.MotionEvent]s dispatched to the active [DashboardPresentation] view hierarchy.
+     */
+    fun dispatchCarTouch(x: Int, y: Int, action: Int) {
+        val motionAction = when (action) {
+            0 -> android.view.MotionEvent.ACTION_DOWN
+            1 -> android.view.MotionEvent.ACTION_UP
+            2 -> android.view.MotionEvent.ACTION_MOVE
+            else -> return
+        }
+        mainHandler.post {
+            val decor = activePresentation?.window?.decorView ?: return@post
+            val now = android.os.SystemClock.uptimeMillis()
+            if (motionAction == android.view.MotionEvent.ACTION_DOWN) {
+                touchDownTimeMs = now
+            }
+            val event = android.view.MotionEvent.obtain(
+                if (touchDownTimeMs > 0L) touchDownTimeMs else now,
+                now,
+                motionAction,
+                x.toFloat(),
+                y.toFloat(),
+                0,
+            )
+            runCatching { decor.dispatchTouchEvent(event) }
+            event.recycle()
+        }
+    }
+
+    fun showDashboardBanner(message: String, fallbackPackage: String? = null) {
+        mainHandler.post {
+            (activePresentation as? DashboardPresentation)?.showTransientBanner(message, fallbackPackage)
+        }
+    }
+
+    fun handleBackKey(): Boolean {
+        var handled = false
+        val pres = activePresentation as? DashboardPresentation
+        if (pres != null) {
+            mainHandler.post { pres.navigateBack() }
+            handled = true
+        }
+        return handled
     }
 
     fun stop() {
@@ -410,6 +422,7 @@ class CarDisplay(
         }
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
+        isPublicVirtualDisplay = false
         logger.i("CarDisplay", "VirtualDisplay released")
     }
 

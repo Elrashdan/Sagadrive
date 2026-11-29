@@ -66,6 +66,44 @@ data class CarProfile(
     val audioRoute: AudioRoute,
 )
 
+object InfotainmentDefaults {
+    val DEFAULT_NOTIFICATION_PACKAGES: Set<String> = linkedSetOf(
+        "com.whatsapp",
+        "com.whatsapp.w4b",
+        "org.telegram.messenger",
+        "com.google.android.apps.messaging",
+        "com.samsung.android.messaging",
+        "com.facebook.orca",
+        "com.google.android.dialer",
+        "com.samsung.android.dialer",
+        "com.android.server.telecom",
+    )
+
+    val DEFAULT_PINNED_APPS: List<String> = listOf(
+        "com.spotify.music",
+        "com.google.android.youtube",
+        "com.google.android.apps.maps",
+        "com.waze",
+        "com.google.android.apps.youtube.music",
+        "com.anghami",
+        "com.whatsapp",
+    )
+
+    val DEFAULT_QUICK_REPLIES_AR: List<String> = listOf(
+        "أنا سايق، هكلمك لما أوصل",
+        "في الطريق دلوقتي",
+        "تمام، شوية وأرد عليك",
+        "وصلت تقريباً",
+    )
+
+    val DEFAULT_QUICK_REPLIES_EN: List<String> = listOf(
+        "Driving now, will call back",
+        "On my way",
+        "Got it, reply soon",
+        "Almost there",
+    )
+}
+
 data class AppSettings(
     val setupCompleted: Boolean = false,
     val language: AppLanguage = AppLanguage.AR,
@@ -88,6 +126,16 @@ data class AppSettings(
     val updateAutoCheck: Boolean = true,
     val updateFeedUrl: String = "https://raw.githubusercontent.com/example/drivebridge-updates/main/latest.json",
     val carProfiles: List<CarProfile> = emptyList(),
+    // Live Infotainment & Driving Safety settings
+    val useMph: Boolean = false,
+    val hideSensitiveOtpNotifications: Boolean = true,
+    val allowedNotificationPackages: Set<String> = InfotainmentDefaults.DEFAULT_NOTIFICATION_PACKAGES,
+    val pinnedAppPackages: List<String> = InfotainmentDefaults.DEFAULT_PINNED_APPS,
+    val drivingSafetyVideoLock: Boolean = true,
+    val drivingSafetySpeedKmh: Int = 10,
+    val customQuickRepliesAr: List<String> = InfotainmentDefaults.DEFAULT_QUICK_REPLIES_AR,
+    val customQuickRepliesEn: List<String> = InfotainmentDefaults.DEFAULT_QUICK_REPLIES_EN,
+    val cachedWeatherJson: String = "",
 ) {
     val effectiveWidth: Int
         get() = when (resolutionPreset) {
@@ -128,6 +176,15 @@ class SettingsRepository(private val context: Context) {
         val UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check")
         val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         val CAR_PROFILES_JSON = stringPreferencesKey("car_profiles_json")
+        val USE_MPH = booleanPreferencesKey("use_mph")
+        val HIDE_SENSITIVE_OTP = booleanPreferencesKey("hide_sensitive_otp")
+        val ALLOWED_NOTIF_PACKAGES_JSON = stringPreferencesKey("allowed_notif_packages_json")
+        val PINNED_APPS_JSON = stringPreferencesKey("pinned_apps_json")
+        val DRIVING_SAFETY_VIDEO_LOCK = booleanPreferencesKey("driving_safety_video_lock")
+        val DRIVING_SAFETY_SPEED_KMH = intPreferencesKey("driving_safety_speed_kmh")
+        val QUICK_REPLIES_AR_JSON = stringPreferencesKey("quick_replies_ar_json")
+        val QUICK_REPLIES_EN_JSON = stringPreferencesKey("quick_replies_en_json")
+        val CACHED_WEATHER_JSON = stringPreferencesKey("cached_weather_json")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -154,6 +211,27 @@ class SettingsRepository(private val context: Context) {
             updateFeedUrl = prefs[Keys.UPDATE_FEED_URL]
                 ?: "https://raw.githubusercontent.com/example/drivebridge-updates/main/latest.json",
             carProfiles = parseProfiles(prefs[Keys.CAR_PROFILES_JSON]),
+            useMph = prefs[Keys.USE_MPH] ?: false,
+            hideSensitiveOtpNotifications = prefs[Keys.HIDE_SENSITIVE_OTP] ?: true,
+            allowedNotificationPackages = parseStringList(
+                prefs[Keys.ALLOWED_NOTIF_PACKAGES_JSON],
+                InfotainmentDefaults.DEFAULT_NOTIFICATION_PACKAGES.toList(),
+            ).toSet(),
+            pinnedAppPackages = parseStringList(
+                prefs[Keys.PINNED_APPS_JSON],
+                InfotainmentDefaults.DEFAULT_PINNED_APPS,
+            ),
+            drivingSafetyVideoLock = prefs[Keys.DRIVING_SAFETY_VIDEO_LOCK] ?: true,
+            drivingSafetySpeedKmh = (prefs[Keys.DRIVING_SAFETY_SPEED_KMH] ?: 10).coerceIn(5, 60),
+            customQuickRepliesAr = parseStringList(
+                prefs[Keys.QUICK_REPLIES_AR_JSON],
+                InfotainmentDefaults.DEFAULT_QUICK_REPLIES_AR,
+            ),
+            customQuickRepliesEn = parseStringList(
+                prefs[Keys.QUICK_REPLIES_EN_JSON],
+                InfotainmentDefaults.DEFAULT_QUICK_REPLIES_EN,
+            ),
+            cachedWeatherJson = prefs[Keys.CACHED_WEATHER_JSON] ?: "",
         )
     }
 
@@ -183,6 +261,21 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.UPDATE_AUTO_CHECK] = updated.updateAutoCheck
             prefs[Keys.UPDATE_FEED_URL] = updated.updateFeedUrl
             prefs[Keys.CAR_PROFILES_JSON] = serializeProfiles(updated.carProfiles)
+            prefs[Keys.USE_MPH] = updated.useMph
+            prefs[Keys.HIDE_SENSITIVE_OTP] = updated.hideSensitiveOtpNotifications
+            prefs[Keys.ALLOWED_NOTIF_PACKAGES_JSON] = serializeStringList(updated.allowedNotificationPackages.toList())
+            prefs[Keys.PINNED_APPS_JSON] = serializeStringList(updated.pinnedAppPackages)
+            prefs[Keys.DRIVING_SAFETY_VIDEO_LOCK] = updated.drivingSafetyVideoLock
+            prefs[Keys.DRIVING_SAFETY_SPEED_KMH] = updated.drivingSafetySpeedKmh.coerceIn(5, 60)
+            prefs[Keys.QUICK_REPLIES_AR_JSON] = serializeStringList(updated.customQuickRepliesAr)
+            prefs[Keys.QUICK_REPLIES_EN_JSON] = serializeStringList(updated.customQuickRepliesEn)
+            prefs[Keys.CACHED_WEATHER_JSON] = updated.cachedWeatherJson
+        }
+    }
+
+    suspend fun saveCachedWeatherJson(json: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.CACHED_WEATHER_JSON] = json
         }
     }
 
@@ -227,6 +320,25 @@ class SettingsRepository(private val context: Context) {
         updateSettings { cur ->
             cur.copy(carProfiles = cur.carProfiles.filterNot { it.id == profileId })
         }
+    }
+
+    private fun parseStringList(json: String?, fallback: List<String>): List<String> {
+        if (json == null) return fallback
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i).trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+        }.getOrDefault(fallback)
+    }
+
+    private fun serializeStringList(items: List<String>): String {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        return arr.toString()
     }
 
     private fun parseProfiles(json: String?): List<CarProfile> {

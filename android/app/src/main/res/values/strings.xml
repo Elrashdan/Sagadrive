@@ -127,6 +127,19 @@
     <!-- Car screen + form labels -->
     <string name="car_switch_to_dashboard">Dashboard</string>
     <string name="car_switch_to_aa">Android Auto</string>
+    <string name="action_mode_app_host">Apps Host</string>
+    <string name="notification_listener_label">DriveBridge Car Notifications &amp; Media</string>
+    <string name="car_dock_home">Cockpit</string>
+    <string name="car_dock_apps">Apps</string>
+    <string name="car_dock_notifications">Messages</string>
+    <string name="car_dock_aa">Android Auto</string>
+    <string name="car_open_on_phone">Open on Phone</string>
+    <string name="car_send_reply">Send</string>
+    <string name="car_reply_sent">Reply sent</string>
+    <string name="car_reply_failed">Reply could not be sent</string>
+    <string name="settings_sec_infotainment">Infotainment, Notifications &amp; Driving Safety</string>
+    <string name="setup_notif_access_btn">Open Notification Access Settings</string>
+    <string name="setup_overlay_access_btn">Optional: Multi-Display / Overlay Access</string>
     <string name="label_host">IP / Host</string>
     <string name="label_port">Port</string>
     <string name="label_width">Width</string>
