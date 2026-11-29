@@ -170,6 +170,10 @@ object AaProtobuf {
         writeInt32Field(1, status)
     }.toByteArray()
 
+    fun buildPingRequest(timestamp: Long = System.currentTimeMillis()): ByteArray = ProtobufWriter().apply {
+        writeVarintField(1, timestamp)
+    }.toByteArray()
+
     fun buildPingResponse(timestamp: Long): ByteArray = ProtobufWriter().apply {
         writeVarintField(1, timestamp)
     }.toByteArray()

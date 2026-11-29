@@ -19,12 +19,15 @@ class AaTlsChannel(
 ) {
     private var engine: SSLEngine? = null
     private var activeClientMode: Boolean = true
+    private var pendingCipher: ByteArray = ByteArray(0)
 
     fun beginHandshake(
         role: TlsRole,
         sendTlsRecord: (ByteArray) -> Unit,
         readTlsRecord: () -> ByteArray,
     ) {
+        // Per opencardev/aasdk SSLWrapper.cpp (TLS_client_method + SSL_set_connect_state),
+        // the head unit acts as TLS CLIENT presenting headunit.crt during mutual TLS.
         val order = when (role) {
             TlsRole.CLIENT -> listOf(true)
             TlsRole.SERVER -> listOf(false)
@@ -33,9 +36,17 @@ class AaTlsChannel(
 
         var lastError: Throwable? = null
         for (useClientMode in order) {
+            var sentAnyBytes = false
             try {
                 logger.i("AaTls", "Starting TLS handshake as ${if (useClientMode) "CLIENT" else "SERVER"}")
-                performHandshake(useClientMode, sendTlsRecord, readTlsRecord)
+                performHandshake(
+                    useClientMode = useClientMode,
+                    sendTlsRecord = { bytes ->
+                        sentAnyBytes = true
+                        sendTlsRecord(bytes)
+                    },
+                    readTlsRecord = readTlsRecord,
+                )
                 activeClientMode = useClientMode
                 logger.i("AaTls", "TLS handshake completed (${if (useClientMode) "CLIENT" else "SERVER"})")
                 return
@@ -43,6 +54,8 @@ class AaTlsChannel(
                 lastError = err
                 logger.w("AaTls", "TLS handshake (${if (useClientMode) "CLIENT" else "SERVER"}) failed: ${err.message}")
                 close()
+                // Cannot cleanly flip TLS role on the same TCP socket after bytes were already sent.
+                if (sentAnyBytes) break
             }
         }
         throw IOException("AA TLS handshake failed: ${lastError?.message}", lastError)
@@ -55,6 +68,10 @@ class AaTlsChannel(
     ) {
         val sslEngine = sslContext.createSSLEngine().apply {
             this.useClientMode = useClientMode
+            // Pin TLSv1.2 so Android 15/16 Conscrypt does not offer TLSv1.3 to AA Head Unit Server.
+            if (supportedProtocols.contains("TLSv1.2")) {
+                enabledProtocols = arrayOf("TLSv1.2")
+            }
             if (!useClientMode) {
                 needClientAuth = false
                 wantClientAuth = false
@@ -62,6 +79,7 @@ class AaTlsChannel(
             beginHandshake()
         }
         engine = sslEngine
+        pendingCipher = ByteArray(0)
 
         val appBufSize = sslEngine.session.applicationBufferSize.coerceAtLeast(16384)
         val pktBufSize = sslEngine.session.packetBufferSize.coerceAtLeast(16384)
@@ -81,16 +99,37 @@ class AaTlsChannel(
             }
             when (hsStatus) {
                 SSLEngineResult.HandshakeStatus.NEED_WRAP -> {
-                    myNet.clear()
-                    val res = sslEngine.wrap(emptyApp, myNet)
-                    hsStatus = res.handshakeStatus
-                    if (res.status == SSLEngineResult.Status.BUFFER_OVERFLOW) {
-                        myNet = ByteBuffer.allocate(sslEngine.session.packetBufferSize.coerceAtLeast(myNet.capacity() * 2))
-                    } else if (res.bytesProduced() > 0) {
-                        myNet.flip()
-                        val bytes = ByteArray(myNet.remaining())
-                        myNet.get(bytes)
-                        sendTlsRecord(bytes)
+                    // Coalesce consecutive NEED_WRAP records into one SSL_HANDSHAKE frame (matching aasdk Cryptor).
+                    val flight = ByteArrayOutputStream()
+                    while (hsStatus == SSLEngineResult.HandshakeStatus.NEED_WRAP) {
+                        myNet.clear()
+                        val res = sslEngine.wrap(emptyApp, myNet)
+                        hsStatus = res.handshakeStatus
+                        when (res.status) {
+                            SSLEngineResult.Status.BUFFER_OVERFLOW -> {
+                                myNet = ByteBuffer.allocate(
+                                    sslEngine.session.packetBufferSize.coerceAtLeast(myNet.capacity() * 2),
+                                )
+                            }
+                            SSLEngineResult.Status.CLOSED -> {
+                                throw IOException("TLS engine closed while wrapping handshake")
+                            }
+                            else -> {
+                                if (res.bytesProduced() > 0) {
+                                    myNet.flip()
+                                    val bytes = ByteArray(myNet.remaining())
+                                    myNet.get(bytes)
+                                    flight.write(bytes)
+                                }
+                                if (hsStatus == SSLEngineResult.HandshakeStatus.NEED_TASK) {
+                                    hsStatus = runDelegatedTasks(sslEngine)
+                                }
+                            }
+                        }
+                    }
+                    val outBytes = flight.toByteArray()
+                    if (outBytes.isNotEmpty()) {
+                        sendTlsRecord(outBytes)
                     }
                 }
 
@@ -105,14 +144,16 @@ class AaTlsChannel(
                     when (res.status) {
                         SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
                             val more = readTlsRecord()
-                            val combined = ByteArray(peerNet.remaining() + more.size)
                             val rem = peerNet.remaining()
+                            val combined = ByteArray(rem + more.size)
                             peerNet.get(combined, 0, rem)
                             System.arraycopy(more, 0, combined, rem, more.size)
                             peerNet = ByteBuffer.wrap(combined)
                         }
                         SSLEngineResult.Status.BUFFER_OVERFLOW -> {
-                            peerApp = ByteBuffer.allocate(sslEngine.session.applicationBufferSize.coerceAtLeast(peerApp.capacity() * 2))
+                            peerApp = ByteBuffer.allocate(
+                                sslEngine.session.applicationBufferSize.coerceAtLeast(peerApp.capacity() * 2),
+                            )
                         }
                         SSLEngineResult.Status.CLOSED -> throw IOException("TLS peer closed during handshake")
                         SSLEngineResult.Status.OK -> Unit
@@ -120,17 +161,21 @@ class AaTlsChannel(
                 }
 
                 SSLEngineResult.HandshakeStatus.NEED_TASK -> {
-                    var task = sslEngine.delegatedTask
-                    while (task != null) {
-                        task.run()
-                        task = sslEngine.delegatedTask
-                    }
-                    hsStatus = sslEngine.handshakeStatus
+                    hsStatus = runDelegatedTasks(sslEngine)
                 }
 
                 else -> break
             }
         }
+    }
+
+    private fun runDelegatedTasks(sslEngine: SSLEngine): SSLEngineResult.HandshakeStatus {
+        var task = sslEngine.delegatedTask
+        while (task != null) {
+            task.run()
+            task = sslEngine.delegatedTask
+        }
+        return sslEngine.handshakeStatus
     }
 
     @Synchronized
@@ -161,9 +206,19 @@ class AaTlsChannel(
     @Synchronized
     fun decrypt(cipher: ByteArray): ByteArray {
         val sslEngine = engine ?: return cipher
-        val src = ByteBuffer.wrap(cipher)
-        val outStream = ByteArrayOutputStream(cipher.size)
-        var dst = ByteBuffer.allocate(sslEngine.session.applicationBufferSize.coerceAtLeast(cipher.size + 512))
+        val input = if (pendingCipher.isEmpty()) {
+            cipher
+        } else {
+            ByteArray(pendingCipher.size + cipher.size).also {
+                System.arraycopy(pendingCipher, 0, it, 0, pendingCipher.size)
+                System.arraycopy(cipher, 0, it, pendingCipher.size, cipher.size)
+            }
+        }
+        pendingCipher = ByteArray(0)
+
+        val src = ByteBuffer.wrap(input)
+        val outStream = ByteArrayOutputStream(input.size)
+        var dst = ByteBuffer.allocate(sslEngine.session.applicationBufferSize.coerceAtLeast(input.size + 512))
         while (src.hasRemaining()) {
             dst.clear()
             val res = sslEngine.unwrap(src, dst)
@@ -173,19 +228,35 @@ class AaTlsChannel(
                     val chunk = ByteArray(dst.remaining())
                     dst.get(chunk)
                     outStream.write(chunk)
+                    if (res.handshakeStatus == SSLEngineResult.HandshakeStatus.NEED_TASK) {
+                        runDelegatedTasks(sslEngine)
+                    }
                 }
                 SSLEngineResult.Status.BUFFER_OVERFLOW -> {
                     dst = ByteBuffer.allocate(dst.capacity() * 2)
                 }
-                SSLEngineResult.Status.BUFFER_UNDERFLOW -> break
+                SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
+                    val rem = src.remaining()
+                    if (rem > 0) {
+                        pendingCipher = ByteArray(rem).also { src.get(it) }
+                    }
+                    break
+                }
                 SSLEngineResult.Status.CLOSED -> throw IOException("TLS closed by peer")
             }
         }
         return outStream.toByteArray()
     }
 
+    @Synchronized
     fun close() {
-        runCatching { engine?.closeOutbound() }
+        val sslEngine = engine
         engine = null
+        pendingCipher = ByteArray(0)
+        if (sslEngine != null) {
+            runCatching { sslEngine.session?.invalidate() }
+            runCatching { sslEngine.closeOutbound() }
+            runCatching { sslEngine.closeInbound() }
+        }
     }
 }

@@ -33,7 +33,7 @@ class CarbitWireTest {
         val out = ArrayList<Pair<Int, ByteArray>>()
         CarbitWire.decodeMirror(CarbitWire.mirrorMessage(CarbitWire.REQ_CONFIG_CAPTURE, body), out)
         assertEquals(CarbitWire.REQ_CONFIG_CAPTURE, out.single().first)
-        val cfg = CarbitWire.parseCaptureConfig(out.single().second)
+        val cfg = CarbitWire.parseCaptureConfig(out.single().second)!!
         assertEquals(1024, cfg.encodeWidth)
         assertEquals(592, cfg.encodeHeight) // aligned down to 16
         assertTrue(cfg.pullMode)
@@ -41,6 +41,36 @@ class CarbitWireTest {
         assertEquals(4_000_000, cfg.bitRate)
         assertEquals(1, cfg.supportExtendProtocol)
         assertEquals(8 + 9, CarbitWire.captureConfigReply(cfg).size)
+        assertNull(CarbitWire.parseCaptureConfig(ByteArray(12)))
+    }
+
+    @Test
+    fun cnxnNegotiationAndTwoTransferHeaderMatchProtonSaga() {
+        // Proton Saga CarbitDriverOversea sends v=0x01000000, maxdata=16384.
+        assertEquals(CarbitWire.ADB_VERSION, CarbitWire.negotiateAdbVersion(CarbitWire.ADB_VERSION))
+        assertEquals(CarbitWire.ADB_VERSION_SKIP_CHECKSUM, CarbitWire.negotiateAdbVersion(CarbitWire.ADB_VERSION_SKIP_CHECKSUM))
+        assertEquals(16384, CarbitWire.negotiateMaxData(16384))
+        assertEquals(0.toByte(), CarbitWire.DEVICE_BANNER.last())
+
+        val header = CarbitWire.encodeAdbHeader(CarbitWire.CNXN, CarbitWire.ADB_VERSION, 16384, CarbitWire.DEVICE_BANNER)
+        assertEquals(CarbitWire.ADB_HEADER_SIZE, header.size)
+        assertArrayEquals(
+            header + CarbitWire.DEVICE_BANNER,
+            CarbitWire.encodeAdb(CarbitWire.CNXN, CarbitWire.ADB_VERSION, 16384, CarbitWire.DEVICE_BANNER),
+        )
+    }
+
+    @Test
+    fun decodeAdbSkipsCorruptHugeLengthHeader() {
+        val corrupt = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(CarbitWire.WRTE).putInt(1).putInt(2).putInt(999_999_999)
+            .putInt(0).putInt(CarbitWire.WRTE.inv()).array()
+        val valid = CarbitWire.encodeAdb(CarbitWire.OKAY, 1, 2)
+        val out = ArrayList<CarbitWire.AdbPacket>()
+        val rest = CarbitWire.decodeAdb(corrupt + valid, out)
+        assertEquals(1, out.size)
+        assertEquals(CarbitWire.OKAY, out[0].command)
+        assertEquals(0, rest.size)
     }
 
     @Test

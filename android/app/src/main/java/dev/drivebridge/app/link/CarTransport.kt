@@ -141,6 +141,7 @@ class SocketTransport(
     override fun open() {
         val s = Socket()
         s.tcpNoDelay = true
+        s.keepAlive = true
         s.soTimeout = 10_000
         s.connect(InetSocketAddress(host, port), 5_000)
         socket = s

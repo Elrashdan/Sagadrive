@@ -30,9 +30,12 @@ object CarbitWire {
     const val ADB_VERSION = 0x01000000
     const val ADB_VERSION_SKIP_CHECKSUM = 0x01000001
     const val ADB_DEFAULT_MAX_DATA = 4096
+    const val ADB_MAX_DATA_LIMIT = 256 * 1024
+    const val MAX_ADB_PAYLOAD_SIZE = 1024 * 1024
+    const val MIN_CAPTURE_CONFIG_BYTES = 24
 
-    /** Device banner sent in our CNXN reply (the same generic one the head units are known to accept). */
-    val DEVICE_BANNER: ByteArray = "device::ro.product.name=jadbd".toByteArray(Charsets.US_ASCII)
+    /** Null-terminated device banner sent in our CNXN reply (matching host::4XV4\0 framing). */
+    val DEVICE_BANNER: ByteArray = "device::ro.product.name=jadbd\u0000".toByteArray(Charsets.US_ASCII)
 
     const val SERVICE_MIRROR_DATA = "tcp:10920"
     const val SERVICE_MIRROR_CONTROL = "tcp:10921"
@@ -40,12 +43,27 @@ object CarbitWire {
 
     class AdbPacket(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
-    fun encodeAdb(command: Int, arg0: Int, arg1: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+    /** Never advertise a higher ADB protocol version than the head unit offered. */
+    fun negotiateAdbVersion(hostVersion: Int): Int =
+        if (hostVersion == ADB_VERSION_SKIP_CHECKSUM) ADB_VERSION_SKIP_CHECKSUM else ADB_VERSION
+
+    /** Respect the head unit's maxdata within safe bounds. */
+    fun negotiateMaxData(hostMaxData: Int): Int =
+        if (hostMaxData > 0) hostMaxData.coerceIn(ADB_DEFAULT_MAX_DATA, ADB_MAX_DATA_LIMIT) else ADB_DEFAULT_MAX_DATA
+
+    /** Encodes only the 24-byte ADB packet header (sent as its own USB-AOA transfer before payload). */
+    fun encodeAdbHeader(command: Int, arg0: Int, arg1: Int, payload: ByteArray = ByteArray(0)): ByteArray {
         var checksum = 0
         for (b in payload) checksum += b.toInt() and 0xFF
-        return ByteBuffer.allocate(ADB_HEADER_SIZE + payload.size).order(ByteOrder.LITTLE_ENDIAN)
+        return ByteBuffer.allocate(ADB_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(command).putInt(arg0).putInt(arg1).putInt(payload.size)
-            .putInt(checksum).putInt(command.inv()).put(payload).array()
+            .putInt(checksum).putInt(command.inv()).array()
+    }
+
+    fun encodeAdb(command: Int, arg0: Int, arg1: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+        val header = encodeAdbHeader(command, arg0, arg1, payload)
+        if (payload.isEmpty()) return header
+        return header + payload
     }
 
     /**
@@ -62,7 +80,7 @@ object CarbitWire {
                 continue
             }
             val length = bb.getInt(offset + 12)
-            if (length < 0) {
+            if (length < 0 || length > MAX_ADB_PAYLOAD_SIZE) {
                 offset++
                 continue
             }
@@ -141,8 +159,8 @@ object CarbitWire {
         val supportExtendProtocol: Int,
         val align: Int = 16,
     ) {
-        val encodeWidth: Int get() = width and (align - 1).inv()
-        val encodeHeight: Int get() = height and (align - 1).inv()
+        val encodeWidth: Int get() = (width and (align - 1).inv()).coerceAtLeast(align)
+        val encodeHeight: Int get() = (height and (align - 1).inv()).coerceAtLeast(align)
 
         /** wantFps == 0 means the car pulls frames one by one with REQ_DATA_NEXT. */
         val pullMode: Boolean get() = wantFps == 0
@@ -150,10 +168,12 @@ object CarbitWire {
 
     // [u16 w][u16 h][i32 fps][i32 encoder][i32 -][u16 -][u16 -][i32 bitrate] then optionally
     // [u8 -][u8 -][u8 orientation][u8 displayId][u8 -][u8 extendProtocol]
-    fun parseCaptureConfig(body: ByteArray): CaptureConfig {
+    fun parseCaptureConfig(body: ByteArray): CaptureConfig? {
+        if (body.size < MIN_CAPTURE_CONFIG_BYTES) return null
         val bb = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN)
         val width = bb.short.toInt() and 0xFFFF
         val height = bb.short.toInt() and 0xFFFF
+        if (width <= 0 || height <= 0) return null
         val fps = bb.int
         val encoder = bb.int.let { if (it == 0) 1 else it }
         bb.int

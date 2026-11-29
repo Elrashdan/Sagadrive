@@ -20,8 +20,12 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Broadcast bus that restarts the active Android Auto session whenever video/audio/TLS
@@ -48,6 +52,8 @@ class AndroidAutoServer(
     private val reassembler = AaFragmentReassembler()
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "aa-writer").apply { isDaemon = true } }
     private val audioSessionIds = ConcurrentHashMap<Int, Int>()
+    private val sessionLock = Any()
+    private val sessionGeneration = AtomicLong(0L)
 
     private var sessionJob: Job? = null
     private var watchdogJob: Job? = null
@@ -63,6 +69,10 @@ class AndroidAutoServer(
     private var activeSurface: Surface? = null
     @Volatile
     private var lastVideoFrameMs: Long = 0L
+    @Volatile
+    private var lastRxMs: Long = 0L
+    @Volatile
+    private var lastKeepAlivePingMs: Long = 0L
     @Volatile
     private var videoSessionId: Int = 0
     @Volatile
@@ -202,8 +212,7 @@ class AndroidAutoServer(
                     linkLostSinceMs = null
                     attempt = 0
                 } catch (err: Throwable) {
-                    sessionConnected = false
-                    closeCurrentTransport()
+                    resetSessionState(drainWriter = true)
                     if (!isActive) break
 
                     val now = System.currentTimeMillis()
@@ -251,93 +260,154 @@ class AndroidAutoServer(
         idResult: IdentityLoadResult.Ready,
         locationProvider: () -> Pair<Double?, Double?>,
     ) {
-        val socket = Socket()
-        socket.tcpNoDelay = true
-        socket.soTimeout = 10_000
-        socket.connect(InetSocketAddress(settings.aaHost, settings.aaPort), 4_000)
-        activeSocket = socket
+        // Guarantee any previous socket, TLS engine, and queued writer work are completely reset first.
+        resetSessionState(drainWriter = true)
+        val generation = sessionGeneration.incrementAndGet()
 
-        val input = DataInputStream(socket.getInputStream())
-        val output = DataOutputStream(socket.getOutputStream())
-        activeOutput = output
-        reassembler.clear()
-        audioSessionIds.clear()
-        lastCodecConfig = null
-
-        connectionState.update { it.copy(aaServerReachable = true) }
-        logger.i("AndroidAutoServer", "TCP connected to ${settings.aaHost}:${settings.aaPort}")
-
-        // 1. Version probe
-        val verPayload = AaFraming.packTypedPayload(
-            AaMessageType.VERSION_REQUEST,
-            AaProtobuf.buildVersionRequest(1, 6),
-        )
-        AaFraming.writeMessage(output, AaChannels.CONTROL, AaFrameFlags.CONTROL, verPayload)
-
-        val verFrame = AaFraming.readFrame(input)
-        val verMsg = AaFraming.unpackTypedPayload(verFrame.channelId, verFrame.flags, verFrame.payload)
-        if (verMsg.messageType != AaMessageType.VERSION_RESPONSE) {
-            throw IOException("Expected VERSION_RESPONSE, got 0x${verMsg.messageType.toString(16)}")
+        val socket = Socket().apply {
+            tcpNoDelay = true
+            keepAlive = true
+            setSoLinger(true, 0)
+            runCatching { receiveBufferSize = 256 * 1024 }
+            runCatching { sendBufferSize = 128 * 1024 }
+            soTimeout = HANDSHAKE_READ_TIMEOUT_MS
         }
-        val (maj, min, status) = AaProtobuf.parseVersionResponse(verMsg.body)
-        logger.i("AndroidAutoServer", "AA Version negotiated: $maj.$min (status=$status)")
 
-        // 2. TLS Handshake
-        val tls = AaTlsChannel(idResult.sslContext, logger)
-        activeTls = tls
-        tls.beginHandshake(
-            role = settings.tlsRole,
-            sendTlsRecord = { record ->
-                val packed = AaFraming.packTypedPayload(AaMessageType.SSL_HANDSHAKE, record)
-                AaFraming.writeMessage(output, AaChannels.CONTROL, AaFrameFlags.CONTROL, packed)
-            },
-            readTlsRecord = {
-                val f = AaFraming.readFrame(input)
-                val msg = AaFraming.unpackTypedPayload(f.channelId, f.flags, f.payload)
-                if (msg.messageType != AaMessageType.SSL_HANDSHAKE) {
-                    throw IOException("Unexpected msg 0x${msg.messageType.toString(16)} during TLS")
+        try {
+            socket.connect(InetSocketAddress(settings.aaHost, settings.aaPort), CONNECT_TIMEOUT_MS)
+            val input = DataInputStream(socket.getInputStream())
+            val output = DataOutputStream(socket.getOutputStream())
+            synchronized(sessionLock) {
+                if (sessionGeneration.get() != generation) {
+                    runCatching { socket.close() }
+                    return
                 }
-                msg.body
-            },
-        )
+                activeSocket = socket
+                activeOutput = output
+                reassembler.clear()
+                audioSessionIds.clear()
+                lastCodecConfig = null
+                videoSessionId = 0
+                videoFrameCount = 0L
+            }
 
-        // 3. Auth Complete — sent PLAIN (aasdk ControlServiceChannel::sendAuthComplete); everything after is encrypted
-        AaFraming.writeMessage(
-            output,
-            AaChannels.CONTROL,
-            AaFrameFlags.CONTROL,
-            AaFraming.packTypedPayload(AaMessageType.AUTH_COMPLETE, AaProtobuf.buildAuthComplete(0)),
-        )
+            connectionState.update { it.copy(aaServerReachable = true) }
+            logger.i("AndroidAutoServer", "TCP connected to ${settings.aaHost}:${settings.aaPort} (keepAlive=true)")
 
-        socket.soTimeout = 15_000
-        sessionConnected = true
-        lastVideoFrameMs = System.currentTimeMillis()
+            // 1. Version probe — aasdk ControlServiceChannel::sendVersionRequest uses MessageType::SPECIFIC (0x00), flags = 0x03
+            val verPayload = AaFraming.packTypedPayload(
+                AaMessageType.VERSION_REQUEST,
+                AaProtobuf.buildVersionRequest(1, 6),
+            )
+            AaFraming.writeMessage(output, AaChannels.CONTROL, AaFrameFlags.SPECIFIC, verPayload)
 
-        activeSurface?.let { surf ->
-            videoDecoder.start(surf, settings.effectiveWidth, settings.effectiveHeight)
-        }
+            val verFrame = AaFraming.readFrame(input)
+            val verMsg = AaFraming.unpackTypedPayload(verFrame.channelId, verFrame.flags, verFrame.payload)
+            if (verMsg.messageType != AaMessageType.VERSION_RESPONSE) {
+                throw IOException("Expected VERSION_RESPONSE, got 0x${verMsg.messageType.toString(16)}")
+            }
+            val (maj, min, status) = AaProtobuf.parseVersionResponse(verMsg.body)
+            logger.i("AndroidAutoServer", "AA Version negotiated: $maj.$min (status=$status)")
+            connectionState.update {
+                it.copy(
+                    detailAr = "تم الاتفاق على إصدار Android Auto ($maj.$min) — جارٍ تأمين TLS…",
+                    detailEn = "AA version $maj.$min negotiated — establishing TLS…",
+                )
+            }
 
-        // Start watchdog: if no video frame arrives for 15s while connected, bounce session
-        watchdogJob?.cancel()
-        watchdogJob = scope.launch(Dispatchers.IO) {
-            while (isActive && sessionConnected) {
-                delay(5_000L)
-                val idleMs = System.currentTimeMillis() - lastVideoFrameMs
-                if (videoProjected && idleMs > 18_000L) { // no video is expected while the dashboard owns the screen
-                    logger.w("AndroidAutoServer", "Watchdog: no video frame for ${idleMs}ms — reconnecting")
-                    closeCurrentTransport()
-                    break
+            // 2. TLS Handshake — fresh AaTlsChannel per session; aasdk ControlServiceChannel::sendHandshake uses MessageType::SPECIFIC (0x00)
+            val tls = AaTlsChannel(idResult.sslContext, logger)
+            synchronized(sessionLock) {
+                activeTls = tls
+            }
+            tls.beginHandshake(
+                role = settings.tlsRole,
+                sendTlsRecord = { record ->
+                    val packed = AaFraming.packTypedPayload(AaMessageType.SSL_HANDSHAKE, record)
+                    AaFraming.writeMessage(output, AaChannels.CONTROL, AaFrameFlags.SPECIFIC, packed)
+                },
+                readTlsRecord = {
+                    val f = AaFraming.readFrame(input)
+                    val msg = AaFraming.unpackTypedPayload(f.channelId, f.flags, f.payload)
+                    if (msg.messageType != AaMessageType.SSL_HANDSHAKE) {
+                        throw IOException("Unexpected msg 0x${msg.messageType.toString(16)} during TLS")
+                    }
+                    msg.body
+                },
+            )
+
+            // 3. Auth Complete — sent PLAIN with MessageType::SPECIFIC (aasdk ControlServiceChannel::sendAuthComplete); everything after is encrypted
+            AaFraming.writeMessage(
+                output,
+                AaChannels.CONTROL,
+                AaFrameFlags.SPECIFIC,
+                AaFraming.packTypedPayload(AaMessageType.AUTH_COMPLETE, AaProtobuf.buildAuthComplete(0)),
+            )
+
+            // Switch to polling read timeout so idle periods (e.g., Dashboard mode with video paused)
+            // trigger active keep-alive checks instead of tearing down a healthy TCP connection.
+            socket.soTimeout = ACTIVE_READ_POLL_MS
+            val now = System.currentTimeMillis()
+            lastRxMs = now
+            lastVideoFrameMs = now
+            lastKeepAlivePingMs = now
+            sessionConnected = true
+
+            activeSurface?.let { surf ->
+                videoDecoder.start(surf, settings.effectiveWidth, settings.effectiveHeight)
+            }
+
+            // Watchdog: bounce session if Android Auto stops sending video while projected.
+            watchdogJob?.cancel()
+            watchdogJob = scope.launch(Dispatchers.IO) {
+                while (isActive && sessionConnected && sessionGeneration.get() == generation) {
+                    delay(5_000L)
+                    val idleVideoMs = System.currentTimeMillis() - lastVideoFrameMs
+                    if (videoProjected && idleVideoMs > VIDEO_WATCHDOG_TIMEOUT_MS) {
+                        logger.w("AndroidAutoServer", "Watchdog: no video frame for ${idleVideoMs}ms — reconnecting")
+                        closeCurrentTransport()
+                        break
+                    }
                 }
             }
-        }
 
-        // 4. Main receive loop
-        while (sessionConnected && !socket.isClosed) {
-            val rawFrame = AaFraming.readFrame(input)
-            val plainChunk = if (rawFrame.isEncrypted) tls.decrypt(rawFrame.payload) else rawFrame.payload
-            val fullPayload = reassembler.accept(rawFrame, plainChunk) ?: continue
-            val msg = AaFraming.unpackTypedPayload(rawFrame.channelId, rawFrame.flags, fullPayload)
-            handleIncomingMessage(scope, msg, settings, locationProvider)
+            // 4. Main receive loop with graceful SocketTimeoutException keep-alive probing
+            while (sessionConnected && !socket.isClosed && sessionGeneration.get() == generation) {
+                val rawFrame = try {
+                    AaFraming.readFrame(input)
+                } catch (timeout: SocketTimeoutException) {
+                    if (!sessionConnected || socket.isClosed || sessionGeneration.get() != generation) {
+                        break
+                    }
+                    val currentMs = System.currentTimeMillis()
+                    val idleRxMs = currentMs - lastRxMs
+                    if (idleRxMs >= HARD_IDLE_TIMEOUT_MS) {
+                        throw SocketTimeoutException("No AA frames received for ${idleRxMs}ms")
+                    }
+                    if (idleRxMs >= KEEPALIVE_PING_INTERVAL_MS &&
+                        (currentMs - lastKeepAlivePingMs) >= KEEPALIVE_PING_INTERVAL_MS
+                    ) {
+                        lastKeepAlivePingMs = currentMs
+                        logger.d("AndroidAutoServer", "Idle ${idleRxMs}ms — sending keep-alive PING_REQUEST")
+                        sendEncrypted(
+                            AaChannels.CONTROL,
+                            false,
+                            AaMessageType.PING_REQUEST,
+                            AaProtobuf.buildPingRequest(currentMs),
+                        )
+                    }
+                    continue
+                }
+
+                lastRxMs = System.currentTimeMillis()
+                val plainChunk = if (rawFrame.isEncrypted) tls.decrypt(rawFrame.payload) else rawFrame.payload
+                val fullPayload = reassembler.accept(rawFrame, plainChunk) ?: continue
+                val msg = AaFraming.unpackTypedPayload(rawFrame.channelId, rawFrame.flags, fullPayload)
+                handleIncomingMessage(scope, msg, settings, locationProvider)
+            }
+        } finally {
+            runCatching { socket.close() }
+            resetSessionState(expectedGeneration = generation, drainWriter = true)
         }
     }
 
@@ -360,12 +430,13 @@ class AndroidAutoServer(
     }
 
     private fun handleControlMessage(msg: AaMessage, settings: AppSettings) {
+        // Every Channel-0 message in aasdk ControlServiceChannel uses MessageType::SPECIFIC (isControl = false).
         when (msg.messageType) {
             AaMessageType.SERVICE_DISCOVERY_REQUEST -> {
                 logger.i("AndroidAutoServer", "Responding to ServiceDiscoveryRequest")
                 sendEncrypted(
                     AaChannels.CONTROL,
-                    true,
+                    false,
                     AaMessageType.SERVICE_DISCOVERY_RESPONSE,
                     AaServiceDiscovery.buildResponse(settings),
                 )
@@ -379,7 +450,7 @@ class AndroidAutoServer(
                 val ts = AaProtobuf.parsePingTimestamp(msg.body)
                 sendEncrypted(
                     AaChannels.CONTROL,
-                    true,
+                    false,
                     AaMessageType.PING_RESPONSE,
                     AaProtobuf.buildPingResponse(ts),
                 )
@@ -387,7 +458,7 @@ class AndroidAutoServer(
             AaMessageType.AUDIO_FOCUS_REQUEST -> {
                 sendEncrypted(
                     AaChannels.CONTROL,
-                    true,
+                    false,
                     AaMessageType.AUDIO_FOCUS_NOTIFICATION,
                     AaProtobuf.buildAudioFocusNotification(1, false),
                 )
@@ -395,7 +466,7 @@ class AndroidAutoServer(
             AaMessageType.NAV_FOCUS_REQUEST -> {
                 sendEncrypted(
                     AaChannels.CONTROL,
-                    true,
+                    false,
                     AaMessageType.NAV_FOCUS_NOTIFICATION,
                     AaProtobuf.buildNavFocusNotification(2),
                 )
@@ -404,7 +475,7 @@ class AndroidAutoServer(
                 logger.i("AndroidAutoServer", "Received ShutdownRequest from phone")
                 sendEncrypted(
                     AaChannels.CONTROL,
-                    true,
+                    false,
                     AaMessageType.SHUTDOWN_RESPONSE,
                     AaProtobuf.buildShutdownResponse(),
                 )
@@ -643,29 +714,90 @@ class AndroidAutoServer(
         messageType: Int,
         body: ByteArray,
     ) {
-        val output = activeOutput ?: return
-        val tls = activeTls ?: return
+        val gen: Long
+        val output: DataOutputStream
+        val tls: AaTlsChannel
+        synchronized(sessionLock) {
+            gen = sessionGeneration.get()
+            output = activeOutput ?: return
+            tls = activeTls ?: return
+        }
         val packed = AaFraming.packTypedPayload(messageType, body)
-        val flags = if (isControl) AaFrameFlags.CONTROL else 0
+        val flags = if (isControl) AaFrameFlags.CONTROL else AaFrameFlags.SPECIFIC
         writer.execute {
+            if (sessionGeneration.get() != gen || activeOutput !== output || activeTls !== tls) {
+                return@execute
+            }
             runCatching {
                 AaFraming.writeMessage(output, channelId, flags, packed, tls::encrypt)
             }.onFailure { err ->
-                logger.w("AndroidAutoServer", "Send encrypted failed ch=$channelId: ${err.message}")
+                logger.w("AndroidAutoServer", "Send encrypted failed ch=$channelId: ${err.message} — closing session to reconnect")
+                closeCurrentTransport()
             }
         }
     }
 
     private fun closeCurrentTransport() {
-        sessionConnected = false
-        watchdogJob?.cancel()
-        watchdogJob = null
-        micCapture.stop()
-        activeTls?.close()
-        activeTls = null
-        runCatching { activeSocket?.close() }
-        activeSocket = null
-        activeOutput = null
+        resetSessionState(drainWriter = false)
+    }
+
+    /**
+     * Deterministically tears down the active socket, invalidates/closes the TLS engine, clears
+     * frame/audio session state, and optionally drains any in-flight aa-writer task before a new
+     * session starts so stale TLS state can never leak across reconnects.
+     */
+    private fun resetSessionState(
+        expectedGeneration: Long? = null,
+        drainWriter: Boolean = false,
+    ) {
+        val tlsToClose: AaTlsChannel?
+        val socketToClose: Socket?
+        synchronized(sessionLock) {
+            if (expectedGeneration != null && sessionGeneration.get() != expectedGeneration) {
+                tlsToClose = null
+                socketToClose = null
+            } else {
+                sessionGeneration.incrementAndGet()
+                sessionConnected = false
+                watchdogJob?.cancel()
+                watchdogJob = null
+                resumeCheckJob?.cancel()
+                resumeCheckJob = null
+                tlsToClose = activeTls
+                activeTls = null
+                socketToClose = activeSocket
+                activeSocket = null
+                activeOutput = null
+                reassembler.clear()
+                audioSessionIds.clear()
+                lastCodecConfig = null
+                videoSessionId = 0
+                videoFrameCount = 0L
+            }
+        }
+
+        if (socketToClose != null || tlsToClose != null) {
+            micCapture.stop()
+        }
+
+        // Close socket first to unblock any pending readFrame() or write() immediately.
+        if (socketToClose != null) {
+            runCatching { socketToClose.shutdownInput() }
+            runCatching { socketToClose.shutdownOutput() }
+            runCatching { socketToClose.close() }
+        }
+
+        // Wait for any in-flight writer lambda (which now sees the bumped generation) to exit
+        // before returning to the reconnect loop, unless we are on the writer thread itself.
+        if (drainWriter && Thread.currentThread().name != "aa-writer") {
+            val barrier = CountDownLatch(1)
+            runCatching {
+                writer.execute { barrier.countDown() }
+                barrier.await(WRITER_DRAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }
+        }
+
+        tlsToClose?.close()
     }
 
     fun stop() {
@@ -673,7 +805,7 @@ class AndroidAutoServer(
         reconnectBusJob = null
         sessionJob?.cancel()
         sessionJob = null
-        closeCurrentTransport()
+        resetSessionState(drainWriter = true)
         videoDecoder.stop()
         audioPlayer.stopAll()
         connectionState.update { it.copy(aaServerReachable = false) }
@@ -685,5 +817,15 @@ class AndroidAutoServer(
             value = (value shl 8) or (bytes[offset + i].toLong() and 0xFFL)
         }
         return value
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MS = 4_000
+        const val HANDSHAKE_READ_TIMEOUT_MS = 10_000
+        const val ACTIVE_READ_POLL_MS = 5_000
+        const val KEEPALIVE_PING_INTERVAL_MS = 10_000L
+        const val HARD_IDLE_TIMEOUT_MS = 30_000L
+        const val VIDEO_WATCHDOG_TIMEOUT_MS = 18_000L
+        const val WRITER_DRAIN_TIMEOUT_MS = 1_000L
     }
 }

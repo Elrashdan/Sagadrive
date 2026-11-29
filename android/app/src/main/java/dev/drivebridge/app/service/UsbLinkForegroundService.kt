@@ -77,6 +77,7 @@ class UsbLinkForegroundService : Service() {
     @Volatile private var settingsFps = 30
 
     // Carbit screens: the link object and the car's own touch coordinate space (CONFIG_CAPTURE size).
+    private val pipelineLock = Any()
     @Volatile private var carbitMode = false
     @Volatile private var activeCarbit: CarbitLink? = null
     @Volatile private var carTouchWidth = 0
@@ -317,35 +318,37 @@ class UsbLinkForegroundService : Service() {
 
     /** (Re)builds encoder + virtual display at the car's encode size; the car screen shows this display. */
     private fun startVideoPipeline(width: Int, height: Int, fps: Int, bitrateBps: Int) {
-        carDisplay.stop()
-        carVideoEncoder.stop()
-        val encoderSurface = carVideoEncoder.start(
-            scope = serviceScope,
-            width = width,
-            height = height,
-            fps = fps,
-            bitrateBps = bitrateBps,
-            onEncodedFrame = { packet ->
-                activeCarbit?.submitFrame(packet.data, packet.isConfig, packet.isKeyFrame)
-                activeCarSession?.sendEncodedVideo(
-                    h264Data = packet.data,
-                    isKeyFrame = packet.isKeyFrame || packet.isConfig,
-                    ptsUs = packet.presentationTimeUs,
-                )
-            },
-        ) ?: return
-        carDisplay.start(
-            encoderSurface = encoderSurface,
-            width = width,
-            height = height,
-            densityDpi = densityDpi,
-            mode = app.connectionState.snapshot.value.displayMode,
-            fillMode = fillMode,
-            aaWidth = aaWidth,
-            aaHeight = aaHeight,
-            liveStateProvider = ::dashboardState,
-            onAaSurfaceReady = { surface -> aaServer.attachVideoSurface(surface, aaWidth, aaHeight) },
-        )
+        synchronized(pipelineLock) {
+            carDisplay.stop()
+            carVideoEncoder.stop()
+            val encoderSurface = carVideoEncoder.start(
+                scope = serviceScope,
+                width = width,
+                height = height,
+                fps = fps,
+                bitrateBps = bitrateBps,
+                onEncodedFrame = { packet ->
+                    activeCarbit?.submitFrame(packet.data, packet.isConfig, packet.isKeyFrame)
+                    activeCarSession?.sendEncodedVideo(
+                        h264Data = packet.data,
+                        isKeyFrame = packet.isKeyFrame || packet.isConfig,
+                        ptsUs = packet.presentationTimeUs,
+                    )
+                },
+            ) ?: return
+            carDisplay.start(
+                encoderSurface = encoderSurface,
+                width = width,
+                height = height,
+                densityDpi = densityDpi,
+                mode = app.connectionState.snapshot.value.displayMode,
+                fillMode = fillMode,
+                aaWidth = aaWidth,
+                aaHeight = aaHeight,
+                liveStateProvider = ::dashboardState,
+                onAaSurfaceReady = { surface -> aaServer.attachVideoSurface(surface, aaWidth, aaHeight) },
+            )
+        }
     }
 
     private fun startCarLink(transport: CarTransport) {
@@ -373,8 +376,14 @@ class UsbLinkForegroundService : Service() {
             }
 
             override fun onStartVideo(): Boolean {
-                carVideoEncoder.requestKeyFrame()
-                return carVideoEncoder.inputSurface != null
+                synchronized(pipelineLock) {
+                    if (carVideoEncoder.inputSurface == null) {
+                        app.logger.i("UsbLinkService", "REQ_DATA_START before encoder ready; initializing ${displayWidth}x${displayHeight}")
+                        startVideoPipeline(displayWidth, displayHeight, settingsFps, DEFAULT_BITRATE_BPS)
+                    }
+                    carVideoEncoder.requestKeyFrame()
+                    return carVideoEncoder.inputSurface != null
+                }
             }
 
             override fun onTouch(action: Int, x: Int, y: Int) {

@@ -11,9 +11,11 @@ import java.io.IOException
  * Header = [channelId: 1B] [flags: 1B] [payloadLen: 2B BE] (+ [totalLen: 4B BE] if first of multi-fragment)
  */
 object AaFrameFlags {
+    const val SPECIFIC: Int = 0x00
     const val FIRST: Int = 0x01
     const val LAST: Int = 0x02
     const val BULK: Int = FIRST or LAST
+    /** Only used for CHANNEL_OPEN_REQUEST / CHANNEL_OPEN_RESPONSE on non-zero service channels (aasdk MessageType::CONTROL). */
     const val CONTROL: Int = 0x04
     const val ENCRYPTED: Int = 0x08
 }
@@ -117,6 +119,7 @@ object AaFraming {
 class AaFragmentReassembler {
     private val pendingByChannel = mutableMapOf<Int, ByteArrayOutputStream>()
 
+    @Throws(IOException::class)
     fun accept(frame: AaRawFrame, decryptedPayload: ByteArray): ByteArray? {
         if (frame.isFirst && frame.isLast) {
             pendingByChannel.remove(frame.channelId)
@@ -124,11 +127,23 @@ class AaFragmentReassembler {
         }
 
         val buffer = if (frame.isFirst) {
-            ByteArrayOutputStream(frame.totalLength ?: decryptedPayload.size).also {
+            val declaredTotal = frame.totalLength
+            if (declaredTotal != null && (declaredTotal < 0 || declaredTotal > MAX_REASSEMBLED_BYTES)) {
+                pendingByChannel.remove(frame.channelId)
+                throw IOException("AA frame totalLength out of bounds: $declaredTotal")
+            }
+            val initialCapacity = (declaredTotal ?: decryptedPayload.size)
+                .coerceIn(0, INITIAL_BUFFER_CAP)
+            ByteArrayOutputStream(initialCapacity).also {
                 pendingByChannel[frame.channelId] = it
             }
         } else {
             pendingByChannel[frame.channelId] ?: return null
+        }
+
+        if (buffer.size() + decryptedPayload.size > MAX_REASSEMBLED_BYTES) {
+            pendingByChannel.remove(frame.channelId)
+            throw IOException("AA reassembled message exceeded limit ($MAX_REASSEMBLED_BYTES bytes)")
         }
 
         buffer.write(decryptedPayload)
@@ -141,5 +156,10 @@ class AaFragmentReassembler {
 
     fun clear() {
         pendingByChannel.clear()
+    }
+
+    companion object {
+        const val MAX_REASSEMBLED_BYTES = 4 * 1024 * 1024
+        private const val INITIAL_BUFFER_CAP = 256 * 1024
     }
 }

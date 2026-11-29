@@ -52,6 +52,7 @@ class CarbitLink(
     private val streams = ConcurrentHashMap<Int, Stream>()
     private val nextLocalId = AtomicInteger(1)
     private val timers = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "carbit-timers").apply { isDaemon = true } }
+    private val writerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "carbit-writer").apply { isDaemon = true } }
     private var readThread: Thread? = null
     private var heartbeat: ScheduledFuture<*>? = null
 
@@ -78,6 +79,7 @@ class CarbitLink(
         streams.values.toList().forEach { it.closedByRemote() }
         heartbeat?.cancel(false)
         timers.shutdownNow()
+        writerExecutor.shutdownNow()
         transport.close()
         readThread?.interrupt()
         logger.i(TAG, "Carbit link stopped: $reason")
@@ -168,12 +170,13 @@ class CarbitLink(
     private fun handlePacket(p: CarbitWire.AdbPacket) {
         when (p.command) {
             CarbitWire.CNXN -> {
-                val modern = (p.arg0 == CarbitWire.ADB_VERSION || p.arg0 == CarbitWire.ADB_VERSION_SKIP_CHECKSUM) &&
-                    p.arg1 != CarbitWire.ADB_DEFAULT_MAX_DATA
-                maxData = if (modern) p.arg1 else CarbitWire.ADB_DEFAULT_MAX_DATA
-                logger.i(TAG, "CNXN from head unit v=0x${p.arg0.toString(16)} maxdata=${p.arg1} '${ascii(p.payload)}'")
+                val version = CarbitWire.negotiateAdbVersion(p.arg0)
+                maxData = CarbitWire.negotiateMaxData(p.arg1)
+                logger.i(
+                    TAG,
+                    "CNXN from head unit v=0x${p.arg0.toString(16)} maxdata=${p.arg1} '${ascii(p.payload)}' -> replying v=0x${version.toString(16)} maxdata=$maxData",
+                )
                 streams.values.toList().forEach { it.closedByRemote() }
-                val version = if (modern) CarbitWire.ADB_VERSION_SKIP_CHECKSUM else CarbitWire.ADB_VERSION
                 sendPacket(CarbitWire.CNXN, version, maxData, CarbitWire.DEVICE_BANNER)
             }
             CarbitWire.OPEN -> {
@@ -211,14 +214,30 @@ class CarbitLink(
         }
     }
 
+    /**
+     * Queues an ADB packet onto the dedicated single writer thread and writes the 24-byte header
+     * and non-empty payload as TWO separate USB-AOA transfers (matching CarbitDriverOversea's
+     * bulk reader, which reads the 24-byte header first and expects the payload in a second transfer).
+     */
     private fun sendPacket(command: Int, arg0: Int, arg1: Int, payload: ByteArray = ByteArray(0)) {
-        val bytes = CarbitWire.encodeAdb(command, arg0, arg1, payload)
-        try {
-            synchronized(writeLock) { transport.write(bytes) }
-            logger.recordSniff(SniffDirection.TX, transport.name, bytes)
-        } catch (err: Throwable) {
-            // Never stop from inside a caller that may hold a stream lock.
-            Thread { stop("write failed: ${err.message}") }.start()
+        if (!running.get()) return
+        val header = CarbitWire.encodeAdbHeader(command, arg0, arg1, payload)
+        runCatching {
+            writerExecutor.execute {
+                if (!running.get()) return@execute
+                try {
+                    synchronized(writeLock) {
+                        transport.write(header)
+                        logger.recordSniff(SniffDirection.TX, transport.name, header)
+                        if (payload.isNotEmpty()) {
+                            transport.write(payload)
+                            logger.recordSniff(SniffDirection.TX, transport.name, payload)
+                        }
+                    }
+                } catch (err: Throwable) {
+                    Thread { stop("write failed: ${err.message}") }.start()
+                }
+            }
         }
     }
 
@@ -321,6 +340,11 @@ class CarbitLink(
         when (type) {
             CarbitWire.REQ_CONFIG_CAPTURE -> {
                 val cfg = CarbitWire.parseCaptureConfig(body)
+                if (cfg == null) {
+                    logger.w(TAG, "Malformed CONFIG_CAPTURE body (${body.size} bytes)")
+                    stream.write(CarbitWire.mirrorMessage(CarbitWire.RLY_UNSUPPORTED))
+                    return
+                }
                 logger.i(TAG, "CONFIG_CAPTURE $cfg")
                 val changed = cfg != config
                 config = cfg
@@ -388,7 +412,7 @@ class CarbitLink(
             stream.write(CarbitWire.videoFrame(frame))
         }
         framesSent++
-        logger.recordEncodedCarFrame()
+        logger.recordCarTxFrame()
     }
 
     private fun onPxc(stream: Stream, msg: CarbitWire.PxcMessage) {

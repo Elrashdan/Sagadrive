@@ -206,10 +206,11 @@ class DiagnosticLogger(private val context: Context) {
 
     fun recordEncodedCarFrame() {
         val fps = encodeFpsCounter.onFrame()
-        _perf.value = _perf.value.copy(
-            carEncodeFps = fps,
-            txFrames = _perf.value.txFrames + 1,
-        )
+        _perf.value = _perf.value.copy(carEncodeFps = fps)
+    }
+
+    fun recordCarTxFrame() {
+        _perf.value = _perf.value.copy(txFrames = _perf.value.txFrames + 1)
     }
 
     private fun recordTxBytes(byteCount: Int) {

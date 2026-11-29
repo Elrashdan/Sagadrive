@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Proton : Direct Drive</title>
+    <script>
+      window.addEventListener(
+        'error',
+        function (e) {
+          var src = (e && e.filename) || '';
+          var stack = (e && e.error && e.error.stack) || '';
+          if (
+            src.indexOf('chrome-extension://') === 0 ||
+            src.indexOf('moz-extension://') === 0 ||
+            (!src && stack.indexOf('chrome-extension://') !== -1)
+          ) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+        },
+        true
+      );
+    </script>
     <link
       rel="icon"
       type="image/svg+xml"

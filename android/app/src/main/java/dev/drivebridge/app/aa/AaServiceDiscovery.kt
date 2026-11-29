@@ -127,17 +127,27 @@ object AaServiceDiscovery {
                 }
             }
 
-            // Head-unit metadata (original DriveBridge identity)
-            writeStringField(2, "DriveBridge")
-            writeStringField(3, "HeadUnit Bridge")
+            // Head-unit metadata (legacy fields 2-10 + modern HeadUnitInfo field 17 for AA 12+/13+)
+            writeStringField(2, "Proton")
+            writeStringField(3, "Saga Direct Drive")
             writeStringField(4, "2025")
             writeStringField(5, "DB-1000")
-            writeBoolField(6, true) // drive on left/right compatible
+            writeInt32Field(6, 0) // DRIVER_POSITION_LEFT (0 = LHD, 1 = RHD)
             writeStringField(7, "DriveBridge")
             writeStringField(8, "Virtual Projection")
             writeStringField(9, "1.0.0")
             writeStringField(10, "1.0.0")
-            writeStringField(14, "DriveBridge") // display_name
+            writeStringField(14, "Proton Direct Drive") // display_name
+            writeMessageField(17) {
+                writeStringField(1, "Proton")
+                writeStringField(2, "Saga Direct Drive")
+                writeStringField(3, "2025")
+                writeStringField(4, "DB-1000")
+                writeStringField(5, "DriveBridge")
+                writeStringField(6, "Virtual Projection")
+                writeStringField(7, "1.0.0")
+                writeStringField(8, "1.0.0")
+            }
         }.toByteArray()
     }
 }

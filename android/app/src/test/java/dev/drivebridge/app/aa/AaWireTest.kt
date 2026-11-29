@@ -56,12 +56,40 @@ class AaWireTest {
     }
 
     @Test
-    fun smallMessageIsSingleBulkFrame() {
+    fun channelZeroVersionRequestUsesSpecificFlag0x03() {
         val out = ByteArrayOutputStream()
-        AaFraming.writeMessage(DataOutputStream(out), 0, AaFrameFlags.CONTROL, byteArrayOf(0, 4, 8, 0))
-        val frames = readAll(out.toByteArray())
+        val payload = AaFraming.packTypedPayload(AaMessageType.VERSION_REQUEST, AaProtobuf.buildVersionRequest(1, 6))
+        AaFraming.writeMessage(DataOutputStream(out), AaChannels.CONTROL, AaFrameFlags.SPECIFIC, payload)
+
+        val raw = out.toByteArray()
+        assertEquals(0x00, raw[0].toInt() and 0xFF) // Channel 0
+        assertEquals(0x03, raw[1].toInt() and 0xFF) // FIRST | LAST | SPECIFIC (NOT 0x07 CONTROL!)
+        val frames = readAll(raw)
         assertEquals(1, frames.size)
-        assertTrue(frames[0].isFirst && frames[0].isLast && !frames[0].isEncrypted)
+        assertTrue(frames[0].isFirst && frames[0].isLast && !frames[0].isControl && !frames[0].isEncrypted)
+    }
+
+    @Test
+    fun encryptedChannelZeroControlUses0x0BWhileNonZeroChannelOpenUses0x0F() {
+        val outCh0 = ByteArrayOutputStream()
+        AaFraming.writeMessage(DataOutputStream(outCh0), AaChannels.CONTROL, AaFrameFlags.SPECIFIC, byteArrayOf(0, 6)) { it }
+        assertEquals(0x0B, outCh0.toByteArray()[1].toInt() and 0xFF) // FIRST | LAST | ENCRYPTED
+
+        val outOpen = ByteArrayOutputStream()
+        AaFraming.writeMessage(DataOutputStream(outOpen), AaChannels.VIDEO, AaFrameFlags.CONTROL, byteArrayOf(0, 8)) { it }
+        assertEquals(0x0F, outOpen.toByteArray()[1].toInt() and 0xFF) // FIRST | LAST | CONTROL | ENCRYPTED
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun reassemblerRejectsCorruptOversizedTotalLength() {
+        val reassembler = AaFragmentReassembler()
+        val corruptFirst = AaRawFrame(
+            channelId = AaChannels.VIDEO,
+            flags = AaFrameFlags.FIRST,
+            payload = ByteArray(16),
+            totalLength = 500_000_000,
+        )
+        reassembler.accept(corruptFirst, corruptFirst.payload)
     }
 
     @Test

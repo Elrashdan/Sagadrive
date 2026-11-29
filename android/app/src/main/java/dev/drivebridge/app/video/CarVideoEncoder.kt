@@ -75,7 +75,27 @@ class CarVideoEncoder(private val logger: DiagnosticLogger) {
                         if (isActive) logger.w("CarVideoEncoder", "Encoder dequeue ended: ${err.message}")
                         break
                     }
-                    if (outIndex >= 0) {
+                    if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val format = encoder.outputFormat
+                        val csd0 = format.getByteBuffer("csd-0")
+                        val csd1 = format.getByteBuffer("csd-1")
+                        if (csd0 != null) {
+                            val sps = ByteArray(csd0.remaining()).also { csd0.duplicate().get(it) }
+                            val pps = csd1?.let { buf -> ByteArray(buf.remaining()).also { buf.duplicate().get(it) } }
+                            val combined = if (pps != null) sps + pps else sps
+                            if (combined.isNotEmpty()) {
+                                logger.i("CarVideoEncoder", "Output format changed; emitting SPS/PPS (${combined.size}B)")
+                                onEncodedFrame(
+                                    EncodedVideoPacket(
+                                        data = combined,
+                                        presentationTimeUs = 0L,
+                                        isConfig = true,
+                                        isKeyFrame = false,
+                                    ),
+                                )
+                            }
+                        }
+                    } else if (outIndex >= 0) {
                         val outBuf = encoder.getOutputBuffer(outIndex)
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
