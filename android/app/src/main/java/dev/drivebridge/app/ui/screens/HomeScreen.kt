@@ -85,6 +85,7 @@ fun HomeScreen(
     onOpenCarPreview: () -> Unit,
     onOpenDevTools: () -> Unit,
     onShareLogs: () -> Unit,
+    onToggleLanguage: () -> Unit = {},
 ) {
     fun t(ar: String, en: String) = if (isArabic) ar else en
 
@@ -125,7 +126,33 @@ fun HomeScreen(
                     color = Px.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
-            if (state == HomeState.CONNECTED) Pill(t("مباشر", "Live"), Px.BlueBg, Color(0xFF9CC6FF))
+            if (state == HomeState.CONNECTED) {
+                Pill(t("مباشر", "Live"), Px.BlueBg, Color(0xFF9CC6FF))
+                Spacer(Modifier.width(8.dp))
+            }
+            // Arabic / English switch
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Px.Card)
+                    .border(1.dp, Px.Line, RoundedCornerShape(50))
+                    .clickable { onToggleLanguage() }
+                    .padding(3.dp),
+            ) {
+                listOf("ع" to true, "EN" to false).forEach { (label, ar) ->
+                    val on = isArabic == ar
+                    Text(
+                        label,
+                        color = if (on) Px.Ink else Px.Chrome,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (on) Px.Text else Color.Transparent)
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(18.dp))

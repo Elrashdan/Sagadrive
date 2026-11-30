@@ -120,7 +120,7 @@ data class AppSettings(
     val densityDpi: Int = 160,
     val autoDpiNormalization: Boolean = true,
     val uiScaleMultiplier: Float = 1.0f,
-    val railSide: RailSide = RailSide.RIGHT,
+    val railSide: RailSide = RailSide.LEFT, // CarPlay-style bar on the driver side (left-hand drive)
     val fps: Int = 30,
     val orientation: CarOrientation = CarOrientation.LANDSCAPE,
     val fillMode: FillMode = FillMode.AUTO_CROP,
@@ -239,7 +239,7 @@ class SettingsRepository(private val context: Context) {
             densityDpi = prefs[Keys.DENSITY_DPI] ?: 160,
             autoDpiNormalization = prefs[Keys.AUTO_DPI_NORMALIZATION] ?: true,
             uiScaleMultiplier = prefs[Keys.UI_SCALE_MULTIPLIER]?.toFloatOrNull()?.coerceIn(0.85f, 1.15f) ?: 1.0f,
-            railSide = enumOrDefault(prefs[Keys.RAIL_SIDE], RailSide.RIGHT),
+            railSide = enumOrDefault(prefs[Keys.RAIL_SIDE], RailSide.LEFT),
             fps = prefs[Keys.FPS] ?: 30,
             orientation = enumOrDefault(prefs[Keys.ORIENTATION], CarOrientation.LANDSCAPE),
             fillMode = enumOrDefault(prefs[Keys.FILL_MODE], FillMode.AUTO_CROP),

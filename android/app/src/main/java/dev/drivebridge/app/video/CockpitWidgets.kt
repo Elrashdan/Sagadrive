@@ -149,3 +149,16 @@ class SpeedLimitBadgeView(context: Context) : View(context) {
         canvas.drawText(label, cx, cy + text.textSize * 0.36f, text)
     }
 }
+
+/** Apple CarPlay-like dark palette (system dark colours). */
+object Cp {
+    const val BAR = "#1C1C1E"
+    const val CARD = "#1C1C1E"
+    const val CARD_2 = "#2C2C2E"
+    const val TEXT_2 = "#8E8E93"
+    const val BLUE = "#0A84FF"
+    const val GREEN = "#30D158"
+    const val RED = "#FF453A"
+    const val ORANGE = "#FF9F0A"
+    const val MAPS = "#34A853"
+}

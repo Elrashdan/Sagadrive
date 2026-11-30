@@ -342,6 +342,13 @@ private fun DriveBridgeRoot(
                         onOpenCarPreview = onOpenCarPreview,
                         onOpenDevTools = onOpenDevTools,
                         onShareLogs = onShareLogs,
+                        onToggleLanguage = {
+                            scope.launch {
+                                app.settingsRepository.updateSettings {
+                                    it.copy(language = if (it.language == AppLanguage.AR) AppLanguage.EN else AppLanguage.AR)
+                                }
+                            }
+                        },
                     )
 
                     Screen.NEARBY -> NearbyCarsScreen(

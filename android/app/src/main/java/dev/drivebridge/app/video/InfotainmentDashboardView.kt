@@ -165,7 +165,7 @@ class InfotainmentDashboardView(
 
     // Cockpit widgets
     private lateinit var speedGaugeView: LiveSpeedGaugeView
-    private lateinit var liveMapView: LiveOsmMapView
+    private lateinit var liveMapView: CockpitMap
     private lateinit var etMapSearch: EditText
     private lateinit var ivAlbumArt: ImageView
     private lateinit var tvMediaApp: TextView
@@ -185,7 +185,7 @@ class InfotainmentDashboardView(
     private lateinit var keyboardPopupView: DashboardKeyboardPopupView
 
     // Bottom dock items that represent an in-dashboard tab (others launch apps)
-    private val dockTabItems = HashMap<InfotainmentTab, LinearLayout>()
+    private val dockTabItems = HashMap<InfotainmentTab, android.view.ViewGroup>()
 
     private val refreshTick = object : Runnable {
         override fun run() {
@@ -195,7 +195,7 @@ class InfotainmentDashboardView(
     }
 
     init {
-        setBackgroundColor(Color.parseColor("#060B13"))
+        setBackgroundColor(Color.BLACK)
         buildLayout()
     }
 
@@ -263,29 +263,23 @@ class InfotainmentDashboardView(
         val inset = uiScale.bezelInsetPx
         setPadding(inset, inset, inset, inset)
         val isAr = settingsProvider().language == AppLanguage.AR
+        // Text and cards follow the language; the CarPlay side bar stays on the driver's side.
         layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
 
         rootRow = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
 
-        // 1. Top bar: brand · clock · alerts  ……  weather · notifications · voice
-        rootRow.addView(buildTopBar(isAr))
-
-        // 2. Center pane (cockpit, browser, apps, notifications) + overlays + pop-up keyboard
         contentPaneRoot = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = dp(6f)
-                bottomMargin = dp(6f)
-            }
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
         buildCockpitPanel()
-        // Browser panel (WebView) is created on first use: faster dashboard start, less memory.
         buildAppsPanel()
         buildNotificationsPanel()
         contentPaneRoot.addView(cockpitContainer)
-
         contentPaneRoot.addView(appsContainer)
         contentPaneRoot.addView(notificationsContainer)
         buildHeadsUpOverlay()
@@ -299,132 +293,130 @@ class InfotainmentDashboardView(
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
         contentPaneRoot.addView(keyboardPopupView)
-        rootRow.addView(contentPaneRoot)
 
-        // 3. Bottom dock
-        dockRow = buildBottomDock(isAr)
-        rootRow.addView(dockRow)
+        dockRow = buildSideBar(isAr)
+        attachSideBar(settingsProvider().isRailOnRight())
 
         addView(rootRow)
         selectTab(InfotainmentTab.COCKPIT)
     }
 
-    @Suppress("UNUSED_PARAMETER")
+    private fun attachSideBar(onRight: Boolean) {
+        rootRow.removeAllViews()
+        val barLp = LinearLayout.LayoutParams(dp(86f), LinearLayout.LayoutParams.MATCH_PARENT)
+        if (onRight) {
+            rootRow.addView(contentPaneRoot)
+            rootRow.addView(dockRow, barLp.apply { leftMargin = uiScale.spacingPx })
+        } else {
+            rootRow.addView(dockRow, barLp.apply { rightMargin = uiScale.spacingPx })
+            rootRow.addView(contentPaneRoot)
+        }
+        lastRailOnRight = onRight
+    }
+
     private fun applyBezelAndRailGeometry(railOnRight: Boolean) {
         val inset = uiScale.bezelInsetPx
         if (paddingLeft != inset) setPadding(inset, inset, inset, inset)
+        if (::dockRow.isInitialized && railOnRight != lastRailOnRight) attachSideBar(railOnRight)
     }
 
-    // ------------------------------------------------------------------ top bar
+    // ------------------------------------------------------------------ CarPlay side bar
 
-    private fun buildTopBar(isAr: Boolean): LinearLayout {
+    /** Time and status, three app shortcuts, voice, and the dashboard / app-grid switch. */
+    private fun buildSideBar(isAr: Boolean): LinearLayout {
         val bar = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(Pd.CARD, dpF(14f), strokeColor = Pd.CARD_STROKE)
-            setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46f))
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = roundedBg(Cp.BAR, dpF(22f))
+            setPadding(dp(6f), dp(10f), dp(6f), dp(10f))
         }
-        bar.addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_pd_emblem)
-            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { marginEnd = dp(8f) }
-        })
-        bar.addView(TextView(context).apply {
-            text = android.text.SpannableStringBuilder().apply {
-                append("PROTON ")
-                val start = length
-                append(": Direct Drive")
-                setSpan(android.text.style.ForegroundColorSpan(Color.parseColor(Pd.CYAN_LIGHT)), start, length, 0)
-            }
-            textDirection = View.TEXT_DIRECTION_LTR
-            setTextColor(Color.parseColor(Pd.TEXT))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            letterSpacing = 0.06f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            maxLines = 1
-        })
         tvClock = TextView(context).apply {
-            setTextColor(Color.parseColor(Pd.TEXT))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(14f), 0, dp(10f), 0)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER
             maxLines = 1
         }
         bar.addView(tvClock)
-
-        // Alerts pill (only visible when something needs attention; tap explains it)
-        tvStatusPills = TextView(context).apply {
-            setTextColor(Color.parseColor("#FCD34D"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        tvWeather = TextView(context).apply {
+            setTextColor(Color.parseColor(Cp.TEXT_2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
             maxLines = 1
         }
+        bar.addView(tvWeather)
+        tvStatusPills = TextView(context).apply {
+            setTextColor(Color.parseColor("#1C1C1E"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
         alertsPill = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(Pd.AMBER_BG, dpF(10f), strokeColor = "#7C5A12")
-            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            gravity = Gravity.CENTER
+            background = roundedBg(Cp.ORANGE, dpF(9f))
+            setPadding(dp(8f), dp(1f), dp(8f), dp(1f))
             visibility = View.GONE
-            addView(icon(R.drawable.ic_pd_warning, Pd.AMBER, 16f).apply {
-                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6f)
-            })
             addView(tvStatusPills)
             setOnClickListener { showTransientBanner(currentIssues(settingsProvider().language == AppLanguage.AR).joinToString(" · ")) }
         }
-        bar.addView(alertsPill)
-        bar.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        bar.addView(alertsPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(18f)).apply { topMargin = dp(4f) })
 
-        tvWeather = TextView(context).apply {
-            setTextColor(Color.parseColor(Pd.CYAN_LIGHT))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = roundedBg("#0E2533", dpF(10f), strokeColor = "#14506A")
-            setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
-            maxLines = 1
-        }
-        bar.addView(tvWeather, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34f)).apply { marginEnd = dp(8f) })
+        bar.addView(View(context), LinearLayout.LayoutParams(1, 0, 0.6f))
 
-        val bell = FrameLayout(context).apply {
-            background = roundedBg(Pd.CHIP, dpF(10f))
-            setOnClickListener { selectTab(if (activeTab == InfotainmentTab.NOTIFICATIONS) InfotainmentTab.COCKPIT else InfotainmentTab.NOTIFICATIONS) }
+        // Shortcuts: map/dashboard · music · messages · Android Auto
+        bar.addView(sideShortcut(appIcon(GOOGLE_MAPS_PKG, null) ?: glyphTile(Cp.MAPS, R.drawable.ic_pd_navigation)) {
+            selectTab(InfotainmentTab.COCKPIT)
+            liveMapView.recenter()
+        }.also { dockTabItems[InfotainmentTab.COCKPIT] = it })
+        bar.addView(sideShortcut(musicIcon()) { openMusic(isAr) })
+        val messages = sideShortcut(glyphTile(Cp.GREEN, R.drawable.ic_pd_message)) {
+            selectTab(if (activeTab == InfotainmentTab.NOTIFICATIONS) InfotainmentTab.COCKPIT else InfotainmentTab.NOTIFICATIONS)
         }
-        bell.addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_pd_bell)
-            setColorFilter(Color.parseColor(Pd.TEXT))
-            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
-        }, FrameLayout.LayoutParams(dp(40f), dp(34f)))
         tvBellBadge = TextView(context).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = roundedBg(Pd.RED, dpF(8f))
+            background = roundedBg(Cp.RED, dpF(9f))
             visibility = View.GONE
         }
-        bell.addView(tvBellBadge, FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.TOP or Gravity.END))
-        bar.addView(bell, LinearLayout.LayoutParams(dp(40f), dp(34f)).apply { marginEnd = dp(8f) })
+        messages.addView(tvBellBadge, FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.TOP or Gravity.END))
+        dockTabItems[InfotainmentTab.NOTIFICATIONS] = messages
+        bar.addView(messages)
+        bar.addView(sideShortcut(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile(Cp.BLUE, R.drawable.ic_pd_navigation)) {
+            keyboardController.hide()
+            onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
+        })
 
-        val voice = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = roundedBg(Pd.CYAN, dpF(10f))
-            setPadding(dp(12f), 0, dp(12f), 0)
-            addView(icon(R.drawable.ic_pd_mic, Pd.INK_ON_CYAN, 18f).apply {
-                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4f)
-            })
-            addView(TextView(context).apply {
-                text = if (isAr) "صوتي" else "Voice"
-                setTextColor(Color.parseColor(Pd.INK_ON_CYAN))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            })
-            setOnClickListener { startVoiceSearch() }
+        bar.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+
+        // Voice + dashboard/grid switch (CarPlay's bottom button)
+        bar.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.CARD_2, Color.WHITE, 42f) { startVoiceSearch() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
+        })
+        val gridSwitch = roundIconButton(R.drawable.ic_pd_apps, Cp.CARD_2, Color.WHITE, 42f) {
+            selectTab(if (activeTab == InfotainmentTab.APPS) InfotainmentTab.COCKPIT else InfotainmentTab.APPS)
         }
-        bar.addView(voice, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34f)))
+        bar.addView(gridSwitch)
         return bar
     }
 
-    /** Things the driver should know about, shown as the amber pill count. */
+    private fun sideShortcut(icon: android.graphics.drawable.Drawable?, onClick: () -> Unit): FrameLayout =
+        FrameLayout(context).apply {
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+            addView(ImageView(context).apply {
+                setImageDrawable(icon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.CENTER))
+            layoutParams = LinearLayout.LayoutParams(dp(60f), dp(58f)).apply { bottomMargin = dp(2f) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun styleDockActive(item: android.view.ViewGroup, active: Boolean) {
+        item.background = if (active) roundedBg("#33FFFFFF", dpF(18f)) else null
+    }
+
+    /** Things the driver should know about (orange badge under the clock). */
     private fun currentIssues(isAr: Boolean): List<String> {
         val t = telemetryRepository.state.value
         val list = ArrayList<String>()
@@ -437,13 +429,8 @@ class InfotainmentDashboardView(
         return list
     }
 
-    // ------------------------------------------------------------------ cockpit
+    // ------------------------------------------------------------------ dashboard (CarPlay layout)
 
-    /**
-     * Cockpit split (RTL in Arabic, so the map sits on the right like the AI Studio design):
-     * - live dark map with destination search, nearby-place chips and Google Maps shortcut
-     * - status card (speed-limit sign, brand, speed gauge, three info tiles) over the media card
-     */
     private fun buildCockpitPanel() {
         val isAr = settingsProvider().language == AppLanguage.AR
         cockpitContainer = LinearLayout(context).apply {
@@ -451,35 +438,42 @@ class InfotainmentDashboardView(
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
 
-        // ---- Map card
+        // ---- Map (Google Maps when a key is set, free dark OSM map otherwise)
         val mapCard = FrameLayout(context).apply {
-            background = roundedBg(Pd.CARD, dpF(16f), strokeColor = Pd.CARD_STROKE)
+            background = roundedBg(Cp.CARD, dpF(22f))
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.08f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.55f).apply {
                 marginEnd = uiScale.spacingPx
             }
         }
-        liveMapView = LiveOsmMapView(context, tileCache).apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        val mapView: View = if (dev.drivebridge.app.BuildConfig.MAPS_API_KEY.isNotBlank()) {
+            runCatching { GoogleCockpitMap(context) }.getOrNull() ?: LiveOsmMapView(context, tileCache)
+        } else {
+            LiveOsmMapView(context, tileCache)
         }
-        mapCard.addView(liveMapView)
+        liveMapView = mapView as CockpitMap
+        mapCard.addView(mapView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        // Search bar: [ search field ] [mic] [search]
+        // Search pill
         val searchRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg("#E60B1220", dpF(14f), strokeColor = "#26384D")
-            setPadding(dp(10f), dp(4f), dp(4f), dp(4f))
+            background = roundedBg("#E62C2C2E", dpF(23f))
+            setPadding(dp(14f), 0, dp(5f), 0)
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(46f), Gravity.TOP).apply {
-                setMargins(dp(10f), dp(10f), dp(10f), 0)
+                setMargins(dp(12f), dp(12f), dp(12f), 0)
             }
         }
+        searchRow.addView(ImageView(context).apply {
+            setImageResource(R.drawable.ic_pd_search)
+            setColorFilter(Color.parseColor(Cp.TEXT_2))
+        }, LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { marginEnd = dp(8f) })
         etMapSearch = EditText(context).apply {
-            hint = if (isAr) "ابحث عن وجهة أو مكان…" else "Search a destination or place…"
+            hint = if (isAr) "إلى فين؟" else "Where to?"
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor(Pd.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setHintTextColor(Color.parseColor(Cp.TEXT_2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = InputType.TYPE_CLASS_TEXT
@@ -487,6 +481,7 @@ class InfotainmentDashboardView(
             background = null
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
+        // Tapping the field opens the Arabic/English pop-up keyboard (not the phone's IME).
         keyboardController.attachEditText(
             editText = etMapSearch,
             inputMode = KeyboardInputMode.SEARCH,
@@ -495,251 +490,224 @@ class InfotainmentDashboardView(
             onSubmit = { query -> searchDestination(query) },
         )
         searchRow.addView(etMapSearch)
-        searchRow.addView(squareIconButton(R.drawable.ic_pd_mic, "#123247", Pd.CYAN_LIGHT, 36f) { startVoiceSearch() }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6f)
-        })
-        searchRow.addView(squareIconButton(R.drawable.ic_pd_search, Pd.CYAN, Pd.INK_ON_CYAN, 36f) {
-            searchDestination(etMapSearch.text?.toString().orEmpty())
-        })
+        searchRow.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.BLUE, Color.WHITE, 36f) { startVoiceSearch() })
         mapCard.addView(searchRow)
 
-        // Map controls column: recenter, zoom in, zoom out
+        // Map buttons (end side)
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                marginStart = dp(10f)
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(12f)
             }
         }
-        controls.addView(squareIconButton(R.drawable.ic_pd_my_location, "#E6121C29", Pd.CYAN_LIGHT, 44f) { liveMapView.recenter() }.apply {
+        controls.addView(roundIconButton(R.drawable.ic_pd_my_location, "#E62C2C2E", Color.parseColor(Cp.BLUE), 44f) { liveMapView.recenter() }.apply {
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
         })
-        controls.addView(squareIconButton(R.drawable.ic_pd_add, "#E6121C29", Pd.TEXT, 44f) { liveMapView.adjustZoom(1) }.apply {
+        controls.addView(roundIconButton(R.drawable.ic_pd_add, "#E62C2C2E", Color.WHITE, 44f) { liveMapView.adjustZoom(1) }.apply {
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
         })
-        controls.addView(squareIconButton(R.drawable.ic_pd_remove, "#E6121C29", Pd.TEXT, 44f) { liveMapView.adjustZoom(-1) })
+        controls.addView(roundIconButton(R.drawable.ic_pd_remove, "#E62C2C2E", Color.WHITE, 44f) { liveMapView.adjustZoom(-1) })
         mapCard.addView(controls)
 
-        // Bottom chips: nearby places + Google Maps shortcut
+        // Nearby chips
         val chips = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-                setMargins(dp(10f), 0, dp(10f), dp(18f))
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+                setMargins(dp(12f), 0, dp(12f), dp(16f))
             }
         }
         PoiKind.values().forEach { kind ->
             chips.addView(chip(if (isAr) kind.labelAr else kind.labelEn, kind.color) { showNearby(kind) })
         }
-        chips.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        chips.addView(chip(if (isAr) "Google Maps" else "Google Maps", Pd.CYAN, filled = true) {
-            handleAppTap(packageLabel(GOOGLE_MAPS_PKG, "Google Maps"), isAr)
-        })
         mapCard.addView(chips)
         mapCard.addView(TextView(context).apply {
-            text = "© OpenStreetMap © CARTO"
+            text = if (mapView is GoogleCockpitMap) "" else "© OpenStreetMap © CARTO"
             setTextColor(Color.parseColor("#7F8EA3"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-                setMargins(0, 0, dp(10f), dp(3f))
+                setMargins(0, 0, dp(12f), dp(3f))
             }
         })
         cockpitContainer.addView(mapCard)
 
-        // ---- Right/left column: status card + media card
+        // ---- Widgets column: Now Playing over Drive
         val sideCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
-        sideCol.addView(buildStatusCard(isAr))
         sideCol.addView(buildMediaCard(isAr))
+        sideCol.addView(buildStatusCard(isAr))
         cockpitContainer.addView(sideCol)
     }
 
-    private fun buildStatusCard(isAr: Boolean): LinearLayout {
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(Pd.CARD, dpF(16f), strokeColor = Pd.CARD_STROKE)
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.25f).apply {
-                bottomMargin = uiScale.spacingPx
-            }
-        }
-        // Header: brand (start) … speed-limit sign (end)
-        val header = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_pd_emblem)
-            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { marginEnd = dp(8f) }
-        })
-        val brandCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        brandCol.addView(TextView(context).apply {
-            text = "PROTON SAGA"
-            setTextColor(Color.parseColor(Pd.TEXT))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            letterSpacing = 0.12f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        })
-        tvBrandSub = TextView(context).apply {
-            setTextColor(Color.parseColor(Pd.CYAN_LIGHT))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            maxLines = 1
-        }
-        brandCol.addView(tvBrandSub)
-        header.addView(brandCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        speedLimitBadge = SpeedLimitBadgeView(context)
-        header.addView(speedLimitBadge, LinearLayout.LayoutParams(dp(42f), dp(42f)))
-        card.addView(header)
-
-        // Body: drive status (start) + speed gauge (end)
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        tvDriveStatus = TextView(context).apply {
-            setTextColor(Color.parseColor(Pd.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.7f)
-        }
-        body.addView(tvDriveStatus)
-        speedGaugeView = LiveSpeedGaugeView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.5f)
-        }
-        body.addView(speedGaugeView)
-        card.addView(body)
-
-        // Tiles: outside temperature · this trip · phone battery
-        val tiles = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46f)).apply { topMargin = dp(4f) }
-        }
-        tvTileTemp = infoTile(tiles, if (isAr) "الجو" else "Outside")
-        tvTileTrip = infoTile(tiles, if (isAr) "الرحلة" else "Trip")
-        tvTileBattery = infoTile(tiles, if (isAr) "بطارية الموبايل" else "Phone battery")
-        card.addView(tiles)
-        return card
-    }
-
-    private fun infoTile(parent: LinearLayout, label: String): TextView {
-        val tile = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = roundedBg(Pd.CHIP, dpF(12f))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                setMargins(dp(3f), 0, dp(3f), 0)
-            }
-        }
-        tile.addView(TextView(context).apply {
-            text = label
-            setTextColor(Color.parseColor(Pd.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            maxLines = 1
-        })
-        val value = TextView(context).apply {
-            text = "--"
-            setTextColor(Color.parseColor(Pd.TEXT))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            maxLines = 1
-        }
-        tile.addView(value)
-        parent.addView(tile)
-        return value
-    }
-
+    /** CarPlay "Now Playing" widget. */
     private fun buildMediaCard(isAr: Boolean): LinearLayout {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(Pd.CARD, dpF(16f), strokeColor = Pd.CARD_STROKE)
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            background = roundedBg(Cp.CARD, dpF(22f))
+            setPadding(dp(14f), dp(12f), dp(14f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.15f).apply {
+                bottomMargin = uiScale.spacingPx
+            }
         }
-        // Sources row (start) … volume % (end)
         val top = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        mediaSourcesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        top.addView(mediaSourcesRow, LinearLayout.LayoutParams(0, dp(26f), 1f))
-        tvVolume = TextView(context).apply {
-            setTextColor(Color.parseColor(Pd.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        top.addView(tvVolume)
-        card.addView(top)
-
-        // Now playing
-        val now = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         ivAlbumArt = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = roundedBg("#1E293B", dpF(10f))
+            background = roundedBg(Cp.CARD_2, dpF(12f))
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            layoutParams = LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { marginEnd = dp(10f) }
+            setOnClickListener { openMusic(isAr) }
         }
-        val meta = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
+        top.addView(ivAlbumArt, LinearLayout.LayoutParams(dp(72f), dp(72f)).apply { marginEnd = dp(12f) })
+        val meta = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         tvMediaTitle = TextView(context).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         tvMediaArtist = TextView(context).apply {
-            setTextColor(Color.parseColor(Pd.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Color.parseColor(Cp.TEXT_2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         tvMediaApp = TextView(context).apply {
-            setTextColor(Color.parseColor(Pd.CYAN_LIGHT))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(Color.parseColor(Cp.GREEN))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             maxLines = 1
         }
         meta.addView(tvMediaTitle)
         meta.addView(tvMediaArtist)
         meta.addView(tvMediaApp)
-        now.addView(ivAlbumArt)
-        now.addView(meta)
-        card.addView(now)
+        top.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(top)
 
         pbMediaProgress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor(Pd.CYAN))
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#334155"))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4f)).apply {
-                bottomMargin = dp(6f)
-            }
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#48484A"))
         }
-        card.addView(pbMediaProgress)
+        card.addView(pbMediaProgress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4f)).apply {
+            topMargin = dp(6f)
+            bottomMargin = dp(4f)
+        })
 
-        // Controls: vol- · prev · PLAY · next · vol+  (mirrors in RTL like the web design)
+        // sources · prev · play · next · volume%
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        mediaSourcesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        tvVolume = TextView(context).apply {
+            setTextColor(Color.parseColor(Cp.TEXT_2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
+            setOnClickListener { changeVolume(true) }
+            setOnLongClickListener { changeVolume(false); true }
         }
-        val h = dp(42f)
-        fun addCtrl(v: View, weight: Float) {
-            controls.addView(v, LinearLayout.LayoutParams(0, h, weight).apply { setMargins(dp(4f), 0, dp(4f), 0) })
-        }
-        addCtrl(squareIconButton(R.drawable.ic_pd_vol_down, Pd.CHIP, Pd.TEXT, 46f) { changeVolume(false) }, 1f)
-        addCtrl(squareIconButton(R.drawable.ic_pd_prev, Pd.CHIP, Pd.TEXT, 46f) { mediaController.previous() }, 1f)
-        btnMediaPlayPause = squareIconButton(R.drawable.ic_pd_play, "#F8FAFC", "#0F172A", 46f) { mediaController.playPause() }
-        addCtrl(btnMediaPlayPause, 1.4f)
-        addCtrl(squareIconButton(R.drawable.ic_pd_next, Pd.CHIP, Pd.TEXT, 46f) { mediaController.next() }, 1f)
-        addCtrl(squareIconButton(R.drawable.ic_pd_vol_up, Pd.CHIP, Pd.TEXT, 46f) { changeVolume(true) }, 1f)
+        controls.addView(roundIconButton(R.drawable.ic_pd_vol_down, Cp.CARD_2, Color.WHITE, 38f) { changeVolume(false) })
+        controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        controls.addView(roundIconButton(R.drawable.ic_pd_prev, null, Color.WHITE, 46f) { mediaController.previous() })
+        btnMediaPlayPause = roundIconButton(R.drawable.ic_pd_play, "#FFFFFF", Color.BLACK, 52f) { mediaController.playPause() }
+        controls.addView(btnMediaPlayPause, LinearLayout.LayoutParams(dp(52f), dp(52f)).apply { setMargins(dp(10f), 0, dp(10f), 0) })
+        controls.addView(roundIconButton(R.drawable.ic_pd_next, null, Color.WHITE, 46f) { mediaController.next() })
+        controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        controls.addView(roundIconButton(R.drawable.ic_pd_vol_up, Cp.CARD_2, Color.WHITE, 38f) { changeVolume(true) })
         card.addView(controls)
+        val bottom = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bottom.addView(mediaSourcesRow, LinearLayout.LayoutParams(0, dp(24f), 1f))
+        bottom.addView(tvVolume)
+        card.addView(bottom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4f)
+        })
         return card
+    }
+
+    /** Drive widget: speed dial + speed limit + weather / trip / battery. */
+    private fun buildStatusCard(isAr: Boolean): LinearLayout {
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(Cp.CARD, dpF(22f))
+            setPadding(dp(12f), dp(10f), dp(14f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        speedGaugeView = LiveSpeedGaugeView(context)
+        card.addView(speedGaugeView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+
+        val info = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val brand = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_emblem) }, LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { marginEnd = dp(6f) })
+            addView(TextView(context).apply {
+                text = "SAGA"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                letterSpacing = 0.15f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+        })
+        tvBrandSub = TextView(context).apply {
+            setTextColor(Color.parseColor(Cp.TEXT_2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+        }
+        brand.addView(tvBrandSub)
+        head.addView(brand, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        speedLimitBadge = SpeedLimitBadgeView(context)
+        head.addView(speedLimitBadge, LinearLayout.LayoutParams(dp(40f), dp(40f)))
+        info.addView(head)
+        tvDriveStatus = TextView(context).apply {
+            setTextColor(Color.parseColor(Cp.TEXT_2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, dp(4f), 0, dp(4f))
+            maxLines = 1
+        }
+        info.addView(tvDriveStatus)
+        tvTileTemp = statRow(info, if (isAr) "الجو" else "Outside")
+        tvTileTrip = statRow(info, if (isAr) "الرحلة" else "Trip")
+        tvTileBattery = statRow(info, if (isAr) "البطارية" else "Battery")
+        card.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginStart = dp(8f) })
+        return card
+    }
+
+    private fun statRow(parent: LinearLayout, label: String): TextView {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(TextView(context).apply {
+            text = label
+            setTextColor(Color.parseColor(Cp.TEXT_2))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val v = TextView(context).apply {
+            text = "--"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        row.addView(v)
+        parent.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(2f)
+        })
+        return v
     }
 
     private fun changeVolume(raise: Boolean) {
@@ -753,6 +721,55 @@ class InfotainmentDashboardView(
         syncUi()
     }
 
+    // ------------------------------------------------------------------ web apps & music
+
+    private data class WebApp(
+        val labelAr: String,
+        val labelEn: String,
+        val url: String,
+        val color: String,
+        val glyph: Int,
+        val pkg: String?,
+        val desktopSite: Boolean = false,
+        val isVideo: Boolean = false,
+    )
+
+    // A getter, not a stored val: the layout is built from init{}, before later initializers run.
+    private val webApps: List<WebApp>
+        get() = listOf(
+        WebApp("يوتيوب", "YouTube", "https://m.youtube.com", "#FF0033", R.drawable.ic_pd_play, YOUTUBE_PKG, isVideo = true),
+        WebApp("سبوتيفاي", "Spotify", "https://open.spotify.com", "#1DB954", R.drawable.ic_pd_music, "com.spotify.music", desktopSite = true),
+        WebApp("أنغامي", "Anghami", "https://play.anghami.com", "#8E2DE2", R.drawable.ic_pd_music, "com.anghami", desktopSite = true),
+        WebApp("يوتيوب ميوزك", "YT Music", "https://music.youtube.com", "#FF0000", R.drawable.ic_pd_music, "com.google.android.apps.youtube.music", desktopSite = true),
+        )
+
+    /** Opens a streaming site inside the car dashboard (web app), not on the phone. */
+    private fun openWebApp(app: WebApp, isAr: Boolean) {
+        val s = settingsProvider()
+        val t = telemetryRepository.state.value
+        if (app.isVideo && s.drivingSafetyVideoLock && t.speedKmh > s.drivingSafetySpeedKmh) {
+            showTransientBanner(
+                if (isAr) "سلامة القيادة: الفيديو بيشتغل والعربية واقفة بس" else "Driving safety: video only while parked",
+            )
+            return
+        }
+        ensureBrowser()
+        webView.settings.userAgentString = if (app.desktopSite) DESKTOP_UA else null
+        selectTab(InfotainmentTab.BROWSER)
+        navigateBrowserInput(app.url)
+    }
+
+    private fun openMusic(isAr: Boolean) {
+        val media = mediaController.state.value
+        if (media.hasActiveSession && media.packageName.isNotBlank()) {
+            webApps.firstOrNull { it.pkg == media.packageName }?.let { openWebApp(it, isAr); return }
+        }
+        openWebApp(webApps[1], isAr)
+    }
+
+    private fun musicIcon(): android.graphics.drawable.Drawable? =
+        appIcon("com.spotify.music", null) ?: glyphTile("#1DB954", R.drawable.ic_pd_music)
+
     // ------------------------------------------------------------------ map actions
 
     private fun searchDestination(raw: String) {
@@ -761,6 +778,7 @@ class InfotainmentDashboardView(
         if (query.isEmpty()) return
         val isAr = settingsProvider().language == AppLanguage.AR
         etMapSearch.setText(query)
+        selectTab(InfotainmentTab.COCKPIT)
         Thread {
             val hit = runCatching {
                 @Suppress("DEPRECATION")
@@ -770,7 +788,7 @@ class InfotainmentDashboardView(
             mainHandler.post {
                 if (hit != null) {
                     liveMapView.showPin(hit.latitude, hit.longitude, query)
-                    showTransientBanner(if (isAr) "على الخريطة: $query — اضغط Google Maps للملاحة" else "On the map: $query — tap Google Maps to navigate")
+                    showTransientBanner(if (isAr) "على الخريطة: $query" else "On the map: $query")
                 } else {
                     showTransientBanner(if (isAr) "مالقيتش «$query». جرّب اسم أوضح." else "Couldn't find \"$query\". Try a clearer name.")
                 }
@@ -817,88 +835,33 @@ class InfotainmentDashboardView(
         )
     }
 
-    // ------------------------------------------------------------------ bottom dock
-
-    private fun buildBottomDock(isAr: Boolean): LinearLayout {
-        val dock = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(66f))
-        }
-        fun add(item: LinearLayout) = dock.addView(item, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-            setMargins(dp(3f), 0, dp(3f), 0)
-        })
-
-        add(dockItem(vector(R.drawable.ic_pd_speed, Pd.CYAN_LIGHT), if (isAr) "الرئيسية" else "Home") { selectTab(InfotainmentTab.COCKPIT) }
-            .also { dockTabItems[InfotainmentTab.COCKPIT] = it })
-        add(dockItem(appIcon(GOOGLE_MAPS_PKG, R.drawable.ic_pd_navigation), if (isAr) "خرائط جوجل" else "Google Maps") {
-            handleAppTap(packageLabel(GOOGLE_MAPS_PKG, "Google Maps"), isAr)
-        })
-        add(dockItem(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, R.drawable.ic_pd_navigation), if (isAr) "أندرويد أوتو" else "Android Auto", highlight = true) {
-            keyboardController.hide()
-            onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
-        })
-        add(dockItem(appIcon(YOUTUBE_PKG, R.drawable.ic_pd_play), if (isAr) "يوتيوب" else "YouTube") {
-            handleAppTap(packageLabel(YOUTUBE_PKG, "YouTube"), isAr)
-        })
-        val musicPkg = MUSIC_PKGS.firstOrNull { isInstalled(it) } ?: MUSIC_PKGS.first()
-        add(dockItem(appIcon(musicPkg, R.drawable.ic_pd_play), if (isAr) "الموسيقى" else "Music") {
-            handleAppTap(packageLabel(musicPkg, "Music"), isAr)
-        })
-        val dialerPkg = defaultDialerPackage()
-        add(dockItem(appIcon(dialerPkg, R.drawable.ic_pd_message), if (isAr) "الهاتف" else "Phone") {
-            handleAppTap(packageLabel(dialerPkg, "Phone"), isAr)
-        })
-        add(dockItem(appIcon(CHROME_PKG, R.drawable.ic_pd_search), if (isAr) "المتصفح" else "Browser") {
-            ensureBrowser()
-            selectTab(InfotainmentTab.BROWSER)
-            if (webView.url.isNullOrBlank()) webView.loadUrl("https://www.google.com")
-        }.also { dockTabItems[InfotainmentTab.BROWSER] = it })
-        add(dockItem(vector(R.drawable.ic_pd_apps, Pd.TEXT), if (isAr) "التطبيقات" else "Apps") { selectTab(InfotainmentTab.APPS) }
-            .also { dockTabItems[InfotainmentTab.APPS] = it })
-        return dock
-    }
-
-    private fun dockItem(iconDrawable: android.graphics.drawable.Drawable?, label: String, highlight: Boolean = false, onClick: () -> Unit): LinearLayout =
-        LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = roundedBg(if (highlight) "#0E2A3A" else Pd.CARD, dpF(14f), strokeColor = if (highlight) "#155E75" else Pd.CARD_STROKE)
-            addView(ImageView(context).apply {
-                setImageDrawable(iconDrawable)
-                layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f))
-            })
-            addView(TextView(context).apply {
-                text = label
-                setTextColor(Color.parseColor(Pd.TEXT))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(3f), 0, 0)
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-            setOnClickListener { onClick() }
-        }
-
-    private fun styleDockActive(item: LinearLayout, active: Boolean) {
-        item.background = roundedBg(
-            if (active) "#0B2A36" else Pd.CARD,
-            dpF(14f),
-            strokeColor = if (active) Pd.CYAN_LIGHT else Pd.CARD_STROKE,
-        )
-    }
+    // ------------------------------------------------------------------ icons
 
     private fun isInstalled(pkg: String): Boolean =
         runCatching { context.packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
 
-    private fun appIcon(pkg: String?, fallbackRes: Int): android.graphics.drawable.Drawable? =
+    /** The app's real launcher icon, or [fallbackRes] tinted, or null. */
+    private fun appIcon(pkg: String?, fallbackRes: Int?): android.graphics.drawable.Drawable? =
         pkg?.let { runCatching { context.packageManager.getApplicationIcon(it) }.getOrNull() }
-            ?: vector(fallbackRes, Pd.TEXT)
+            ?: fallbackRes?.let { vector(it, "#FFFFFF") }
 
     private fun vector(res: Int, tint: String): android.graphics.drawable.Drawable? =
         androidx.core.content.ContextCompat.getDrawable(context, res)?.mutate()?.apply { setTint(Color.parseColor(tint)) }
+
+    /** CarPlay-style rounded colour tile with a white glyph (for web apps / built-ins without an app icon). */
+    private fun glyphTile(color: String, glyph: Int): android.graphics.drawable.Drawable {
+        val bg = GradientDrawable().apply {
+            cornerRadius = 1000f * 0.0f + dpF(14f)
+            setColor(Color.parseColor(color))
+        }
+        val fg = vector(glyph, "#FFFFFF")
+        val layer = android.graphics.drawable.LayerDrawable(arrayOf(bg, fg))
+        val inset = dp(13f)
+        layer.setLayerInset(1, inset, inset, inset, inset)
+        layer.setLayerSize(0, dp(56f), dp(56f))
+        layer.setLayerSize(1, dp(56f) - inset * 2, dp(56f) - inset * 2)
+        return layer
+    }
 
     private fun defaultDialerPackage(): String =
         runCatching {
@@ -906,7 +869,7 @@ class InfotainmentDashboardView(
                 ?.activityInfo?.packageName
         }.getOrNull() ?: "com.google.android.dialer"
 
-    /** Builds the minimal LaunchableApp the shared tap handler needs for a fixed shortcut. */
+    /** Minimal LaunchableApp for the shared tap handler. */
     private fun packageLabel(pkg: String, fallbackLabel: String): LaunchableApp {
         val label = runCatching {
             context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
@@ -922,36 +885,83 @@ class InfotainmentDashboardView(
             )
     }
 
-    // ------------------------------------------------------------------ small builders
+    /** One CarPlay home-screen icon: big rounded icon + label. */
+    private fun carPlayTile(icon: android.graphics.drawable.Drawable?, label: String, onClick: () -> Unit): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+            addView(ImageView(context).apply {
+                setImageDrawable(icon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LinearLayout.LayoutParams(dp(64f), dp(64f)))
+            addView(TextView(context).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(6f), 0, 0)
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            setOnClickListener { onClick() }
+        }
 
-    private fun icon(res: Int, tint: String, sizeDp: Float): ImageView = ImageView(context).apply {
-        setImageResource(res)
-        setColorFilter(Color.parseColor(tint))
-        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+    /** The fixed first page of the CarPlay home grid. */
+    private fun featuredTiles(isAr: Boolean): List<LinearLayout> {
+        val list = ArrayList<LinearLayout>()
+        list += carPlayTile(appIcon(GOOGLE_MAPS_PKG, null) ?: glyphTile(Cp.MAPS, R.drawable.ic_pd_navigation), if (isAr) "الخرائط" else "Maps") {
+            selectTab(InfotainmentTab.COCKPIT)
+        }
+        webApps.forEach { w ->
+            list += carPlayTile(appIcon(w.pkg, null) ?: glyphTile(w.color, w.glyph), if (isAr) w.labelAr else w.labelEn) { openWebApp(w, isAr) }
+        }
+        list += carPlayTile(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile(Cp.BLUE, R.drawable.ic_pd_navigation), if (isAr) "أندرويد أوتو" else "Android Auto") {
+            onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
+        }
+        list += carPlayTile(glyphTile(Cp.GREEN, R.drawable.ic_pd_message), if (isAr) "الرسائل" else "Messages") {
+            selectTab(InfotainmentTab.NOTIFICATIONS)
+        }
+        val dialer = defaultDialerPackage()
+        list += carPlayTile(appIcon(dialer, null) ?: glyphTile(Cp.GREEN, R.drawable.ic_pd_phone), if (isAr) "الهاتف" else "Phone") {
+            handleAppTap(packageLabel(dialer, "Phone"), isAr)
+        }
+        list += carPlayTile(appIcon(CHROME_PKG, null) ?: glyphTile(Cp.BLUE, R.drawable.ic_pd_search), if (isAr) "المتصفح" else "Browser") {
+            ensureBrowser()
+            webView.settings.userAgentString = null
+            selectTab(InfotainmentTab.BROWSER)
+            if (webView.url.isNullOrBlank()) webView.loadUrl("https://www.google.com")
+        }
+        return list
     }
 
-    private fun squareIconButton(res: Int, bg: String, tint: String, sizeDp: Float, onClick: () -> Unit): ImageView =
+    // ------------------------------------------------------------------ small builders
+
+    private fun roundIconButton(res: Int, bg: String?, tint: Int, sizeDp: Float, onClick: () -> Unit): ImageView =
         ImageView(context).apply {
             setImageResource(res)
-            setColorFilter(Color.parseColor(tint))
+            setColorFilter(tint)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            background = roundedBg(bg, dpF(12f))
+            if (bg != null) background = roundedBg(bg, dpF(sizeDp / 2f))
             val pad = dp(sizeDp * 0.24f)
             setPadding(pad, pad, pad, pad)
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
             setOnClickListener { onClick() }
         }
 
-    private fun chip(label: String, accent: String, filled: Boolean = false, onClick: () -> Unit): TextView =
+    private fun roundIconButton(res: Int, bg: String?, tint: String, sizeDp: Float, onClick: () -> Unit): ImageView =
+        roundIconButton(res, bg, Color.parseColor(tint), sizeDp, onClick)
+
+    private fun chip(label: String, accent: String, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
-            setTextColor(Color.parseColor(if (filled) Pd.INK_ON_CYAN else Pd.TEXT))
+            setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
             maxLines = 1
-            background = roundedBg(if (filled) accent else "#E6121C29", dpF(12f), strokeColor = if (filled) null else accent)
-            setPadding(dp(12f), 0, dp(12f), 0)
+            background = roundedBg("#E62C2C2E", dpF(19f), strokeColor = accent)
+            setPadding(dp(14f), 0, dp(14f), 0)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38f)).apply {
                 marginEnd = dp(6f)
             }
@@ -1072,11 +1082,23 @@ class InfotainmentDashboardView(
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
+            // Web apps (YouTube, Spotify, Anghami): play without an extra tap, keep logins.
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.databaseEnabled = true
+            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             keyboardController.attachWebView(this)
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     pbBrowserLoading.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
                     pbBrowserLoading.progress = newProgress
+                }
+
+                // Spotify / Anghami web players need protected-media (Widevine) to play.
+                override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                    val wanted = request?.resources ?: return
+                    val allowed = wanted.filter { it == android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
+                    if (allowed.isNotEmpty()) request.grant(allowed.toTypedArray()) else request.deny()
                 }
             }
             webViewClient = object : WebViewClient() {
@@ -1143,11 +1165,11 @@ class InfotainmentDashboardView(
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = InputType.TYPE_CLASS_TEXT
             showSoftInputOnFocus = false
-            background = roundedBg("#101A2A", dpF(12f), strokeColor = "#243957")
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            background = roundedBg(Cp.CARD_2, dpF(20f))
+            setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(46f),
+                dp(42f),
             ).apply {
                 bottomMargin = dp(6f)
             }
@@ -1184,13 +1206,26 @@ class InfotainmentDashboardView(
             orientation = LinearLayout.VERTICAL
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
+        // CarPlay home: featured car apps first (web apps, Maps, Android Auto, Messages, Phone, Browser)
+        val isAr = settingsProvider().language == AppLanguage.AR
+        val featured = GridLayout(context).apply {
+            columnCount = APP_GRID_COLUMNS
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        featuredTiles(isAr).forEach { tile ->
+            featured.addView(tile, GridLayout.LayoutParams().apply {
+                width = 0
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            })
+        }
+        wrapper.addView(featured)
         appsCapabilityHint = TextView(context).apply {
-            setTextColor(Color.parseColor("#9CB2C9"))
+            setTextColor(Color.parseColor(Cp.TEXT_2))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(dp(6f), dp(2f), dp(6f), dp(6f))
+            setPadding(dp(8f), dp(10f), dp(8f), dp(2f))
         }
         appsGrid = GridLayout(context).apply {
-            columnCount = 4
+            columnCount = APP_GRID_COLUMNS
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -1542,11 +1577,7 @@ class InfotainmentDashboardView(
         if (hash == lastRenderedAppsHash && appsGrid.childCount > 0) return
         lastRenderedAppsHash = hash
 
-        appsCapabilityHint.text = if (isAr) {
-            "التطبيقات المثبتة فعلياً (${filtered.size}) — تُفتح على الشاشة الافتراضية أو عبر الهاتف مع حماية سلامة القيادة"
-        } else {
-            "Real installed Android apps (${filtered.size}) — launches onto VirtualDisplay with driving-safety protection"
-        }
+        appsCapabilityHint.text = if (isAr) "كل التطبيقات (${filtered.size})" else "All apps (${filtered.size})"
 
         appsGrid.removeAllViews()
         if (filtered.isEmpty()) {
@@ -1564,36 +1595,16 @@ class InfotainmentDashboardView(
             return
         }
 
-        filtered.take(24).forEach { appItem ->
-            val card = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = roundedBg(if (appItem.isPinned) "#14263D" else "#101A2A", dpF(14f))
-                setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
-                layoutParams = GridLayout.LayoutParams().apply {
+        filtered.take(30).forEach { appItem ->
+            val icon = appIcon(appItem.packageName, null)
+                ?: appItem.icon?.let { android.graphics.drawable.BitmapDrawable(resources, it) }
+            appsGrid.addView(
+                carPlayTile(icon, appItem.label) { handleAppTap(appItem, isAr) },
+                GridLayout.LayoutParams().apply {
                     width = 0
-                    height = ViewGroup.LayoutParams.WRAP_CONTENT
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setMargins(dp(5f), dp(5f), dp(5f), dp(5f))
-                }
-                setOnClickListener { handleAppTap(appItem, isAr) }
-            }
-            val iconView = ImageView(context).apply {
-                setImageBitmap(appItem.icon)
-                layoutParams = LinearLayout.LayoutParams(dp(48f), dp(48f))
-            }
-            val titleView = TextView(context).apply {
-                text = appItem.label
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                gravity = Gravity.CENTER
-                setPadding(dp(2f), dp(6f), dp(2f), 0)
-            }
-            card.addView(iconView)
-            card.addView(titleView)
-            appsGrid.addView(card)
+                },
+            )
         }
     }
 
@@ -1909,6 +1920,8 @@ class InfotainmentDashboardView(
         const val YOUTUBE_PKG = "com.google.android.youtube"
         const val CHROME_PKG = "com.android.chrome"
         val MUSIC_PKGS = listOf("com.spotify.music", "com.anghami", "com.google.android.apps.youtube.music")
+        const val APP_GRID_COLUMNS = 5
+        const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     }
 
     private fun dp(value: Float): Int = uiScale.rawDp(value)
@@ -2032,7 +2045,7 @@ private class LiveSpeedGaugeView(context: Context) : View(context) {
 private class LiveOsmMapView(
     context: Context,
     private val tileCache: MapTileCache,
-) : View(context) {
+) : View(context), CockpitMap {
 
     private var telemetry = TelemetryState()
     private var isArabic = true
@@ -2085,7 +2098,7 @@ private class LiveOsmMapView(
         setShadowLayer(4f, 0f, 0f, Color.BLACK)
     }
 
-    fun updateLocation(state: TelemetryState, arabic: Boolean) {
+    override fun updateLocation(state: TelemetryState, arabic: Boolean) {
         isArabic = arabic
         // Redraw only when something visible changed (position, heading, fix) — saves encoder work.
         val key = (state.latitude?.times(1e5)?.toLong() ?: 0L) * 31 +
@@ -2098,12 +2111,12 @@ private class LiveOsmMapView(
         }
     }
 
-    fun adjustZoom(delta: Int) {
+    override fun adjustZoom(delta: Int) {
         zoomLevel = (zoomLevel + delta).coerceIn(11, 18)
         invalidate()
     }
 
-    fun recenter() {
+    override fun recenter() {
         followCar = true
         pinLat = null
         pinLng = null
@@ -2111,7 +2124,7 @@ private class LiveOsmMapView(
         invalidate()
     }
 
-    fun showPin(lat: Double, lng: Double, label: String) {
+    override fun showPin(lat: Double, lng: Double, label: String) {
         pinLat = lat
         pinLng = lng
         pinLabel = label
@@ -2120,7 +2133,7 @@ private class LiveOsmMapView(
         invalidate()
     }
 
-    fun setPois(list: List<Poi>) {
+    override fun setPois(list: List<Poi>) {
         pois = list
         invalidate()
     }
