@@ -87,6 +87,9 @@ class DashboardKeyboardPopupView(
 
     init {
         visibility = View.GONE
+        // A keyboard has a physical layout (ض … د / q … p from left to right) in every language.
+        // Never inherit RTL from an Arabic dashboard, or every key row comes out mirrored.
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
         buildViews()
     }
 

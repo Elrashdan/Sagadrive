@@ -30,11 +30,14 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,8 +89,19 @@ fun HomeScreen(
     onOpenDevTools: () -> Unit,
     onShareLogs: () -> Unit,
     onToggleLanguage: () -> Unit = {},
+    onPickWallpaperFromGallery: () -> Unit = {},
+    onUsePhoneWallpaper: () -> Unit = {},
 ) {
     fun t(ar: String, en: String) = if (isArabic) ar else en
+    var showWallpapers by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (showWallpapers) {
+        WallpaperPicker(
+            isArabic = isArabic,
+            onDismiss = { showWallpapers = false },
+            onGallery = { showWallpapers = false; onPickWallpaperFromGallery() },
+            onPhone = { showWallpapers = false; onUsePhoneWallpaper() },
+        )
+    }
 
     val aaOk = snapshot.aaServerReachable || snapshot.displayMode == DisplayMode.ANDROID_AUTO && snapshot.carScreenLinked
     val cableOk = snapshot.usbCableAttached || snapshot.transportKind != dev.drivebridge.app.connection.TransportKind.NONE
@@ -207,6 +221,10 @@ fun HomeScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             LinkText(t("شاشة لاسلكية", "Wireless screen"), Icons.Rounded.Wifi, onOpenNearby)
             LinkText(t("معاينة الداشبورد", "Dashboard preview"), Icons.Rounded.Map, onOpenDashboardPreview)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            LinkText(t("خلفية الداشبورد", "Dashboard wallpaper"), Icons.Rounded.Wallpaper) { showWallpapers = true }
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -414,6 +432,76 @@ private fun LinkText(label: String, icon: ImageVector, onClick: () -> Unit) {
         Icon(icon, null, tint = Px.Chrome, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(label, color = Px.Chrome, fontSize = 14.sp)
+    }
+}
+
+/** Android Auto-style wallpaper picker for the car dashboard. */
+@Composable
+private fun WallpaperPicker(
+    isArabic: Boolean,
+    onDismiss: () -> Unit,
+    onGallery: () -> Unit,
+    onPhone: () -> Unit,
+) {
+    fun t(ar: String, en: String) = if (isArabic) ar else en
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var current by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(dev.drivebridge.app.video.DashboardWallpaper.choice(context))
+    }
+    val thumbs = androidx.compose.runtime.remember {
+        dev.drivebridge.app.video.DashboardWallpaper.builtIns.map {
+            it to dev.drivebridge.app.video.DashboardWallpaper.generate(it.id, 320, 186).asImageBitmap()
+        }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Px.Card)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(t("خلفية شاشة العربية", "Car screen wallpaper"), color = Px.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(t("بتظهر ورا الكروت الزجاجية في الداشبورد", "Shows behind the glass cards on the dashboard"), color = Px.Muted, fontSize = 13.sp)
+            thumbs.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { (w, img) ->
+                        val selected = current == w.id
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    dev.drivebridge.app.video.DashboardWallpaper.setChoice(context, w.id)
+                                    current = w.id
+                                },
+                        ) {
+                            Image(
+                                img, null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(76.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(if (selected) 2.dp else 1.dp, if (selected) Px.Blue else Px.Line, RoundedCornerShape(14.dp)),
+                            )
+                            Text(
+                                if (isArabic) w.nameAr else w.nameEn,
+                                color = if (selected) Px.Text else Px.Muted, fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            SecondaryButton(t("صورة من المعرض", "Photo from gallery"), onGallery)
+            SecondaryButton(t("خلفية الموبايل", "Phone wallpaper"), onPhone)
+            Text(
+                t("تم", "Done"), color = Px.Blue, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                modifier = Modifier.align(Alignment.End).clip(RoundedCornerShape(10.dp)).clickable { onDismiss() }.padding(10.dp),
+            )
+        }
     }
 }
 

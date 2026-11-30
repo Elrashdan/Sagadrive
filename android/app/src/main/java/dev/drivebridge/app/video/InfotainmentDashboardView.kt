@@ -148,6 +148,14 @@ class InfotainmentDashboardView(
     private var lastTripLng: Double? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
 
+    // Liquid-glass wallpaper (declared before init{} because the layout is built there)
+    private val glassSource = GlassSource()
+    private val wallpaperView = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_XY
+        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+    }
+    private var stopWallpaperListener: (() -> Unit)? = null
+
     // Tab content containers
     private lateinit var cockpitContainer: LinearLayout
     private lateinit var browserContainer: LinearLayout
@@ -196,8 +204,33 @@ class InfotainmentDashboardView(
 
     init {
         setBackgroundColor(Color.BLACK)
+        addView(wallpaperView)
         buildLayout()
     }
+
+    /** Loads the chosen wallpaper at the dashboard's exact size and refreshes every glass surface. */
+    private fun loadWallpaper(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val wall = runCatching { DashboardWallpaper.load(context, w, h) }.getOrNull() ?: return
+        glassSource.prepare(wall)
+        wallpaperView.setImageBitmap(wall)
+        invalidateGlass(this)
+    }
+
+    private fun invalidateGlass(v: View) {
+        v.invalidate()
+        if (v is ViewGroup) for (i in 0 until v.childCount) invalidateGlass(v.getChildAt(i))
+    }
+
+    /** Liquid-glass background for [host]; [strong] adds more tint for small controls over the map. */
+    private fun glassBg(host: View, radiusDp: Float, strong: Boolean = false): GlassDrawable =
+        GlassDrawable(
+            host = host,
+            source = glassSource,
+            rootProvider = { this },
+            radiusPx = dpF(radiusDp),
+            tint = if (strong) Color.argb(150, 22, 24, 30) else Color.argb(105, 16, 18, 24),
+        )
 
     private fun computeInitialScale(): CarScreenGeometry.DashboardUiScale {
         val dm = context.resources.displayMetrics
@@ -218,15 +251,20 @@ class InfotainmentDashboardView(
                 keyboardPopupView.updateScale(uiScale)
             }
             applyBezelAndRailGeometry(s.isRailOnRight())
+            if (w != glassSource.width || h != glassSource.height) loadWallpaper(w, h)
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         mainHandler.post(refreshTick)
+        // Wallpaper changed on the phone → repaint the car dashboard right away.
+        stopWallpaperListener = DashboardWallpaper.listen(context) { mainHandler.post { loadWallpaper(width, height) } }
     }
 
     override fun onDetachedFromWindow() {
+        stopWallpaperListener?.invoke()
+        stopWallpaperListener = null
         mainHandler.removeCallbacks(refreshTick)
         voiceDictation.stop()
         keyboardController.hide()
@@ -327,7 +365,7 @@ class InfotainmentDashboardView(
         val bar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = roundedBg(Cp.BAR, dpF(22f))
+            background = glassBg(this, 24f)
             setPadding(dp(6f), dp(10f), dp(6f), dp(10f))
         }
         tvClock = TextView(context).apply {
@@ -391,10 +429,10 @@ class InfotainmentDashboardView(
         bar.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
 
         // Voice + dashboard/grid switch (CarPlay's bottom button)
-        bar.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.CARD_2, Color.WHITE, 42f) { startVoiceSearch() }.apply {
+        bar.addView(roundIconButton(R.drawable.ic_pd_mic, GLASS, Color.WHITE, 42f) { startVoiceSearch() }.apply {
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
         })
-        val gridSwitch = roundIconButton(R.drawable.ic_pd_apps, Cp.CARD_2, Color.WHITE, 42f) {
+        val gridSwitch = roundIconButton(R.drawable.ic_pd_apps, GLASS, Color.WHITE, 42f) {
             selectTab(if (activeTab == InfotainmentTab.APPS) InfotainmentTab.COCKPIT else InfotainmentTab.APPS)
         }
         bar.addView(gridSwitch)
@@ -435,16 +473,20 @@ class InfotainmentDashboardView(
         val isAr = settingsProvider().language == AppLanguage.AR
         cockpitContainer = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
+            // Spatial order follows the driver, not the reading direction (like Android Auto):
+            // side bar | map | widgets on a left-hand-drive car, in Arabic and English alike.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
+        val railRight = settingsProvider().isRailOnRight()
 
-        // ---- Map (Google Maps when a key is set, free dark OSM map otherwise)
+        // ---- Map (free dark OpenStreetMap; Google Maps only if a key is ever added)
         val mapCard = FrameLayout(context).apply {
-            background = roundedBg(Cp.CARD, dpF(22f))
+            background = glassBg(this, 24f)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.55f).apply {
-                marginEnd = uiScale.spacingPx
+                if (railRight) leftMargin = uiScale.spacingPx else rightMargin = uiScale.spacingPx
             }
         }
         val mapView: View = if (dev.drivebridge.app.BuildConfig.MAPS_API_KEY.isNotBlank()) {
@@ -458,8 +500,10 @@ class InfotainmentDashboardView(
         // Search pill
         val searchRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
+            // Inside the pill, follow the language: Arabic puts the search icon on the right.
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg("#E62C2C2E", dpF(23f))
+            background = glassBg(this, 23f, strong = true)
             setPadding(dp(14f), 0, dp(5f), 0)
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(46f), Gravity.TOP).apply {
                 setMargins(dp(12f), dp(12f), dp(12f), 0)
@@ -500,13 +544,13 @@ class InfotainmentDashboardView(
                 marginEnd = dp(12f)
             }
         }
-        controls.addView(roundIconButton(R.drawable.ic_pd_my_location, "#E62C2C2E", Color.parseColor(Cp.BLUE), 44f) { liveMapView.recenter() }.apply {
+        controls.addView(roundIconButton(R.drawable.ic_pd_my_location, GLASS, Color.parseColor(Cp.BLUE), 44f) { liveMapView.recenter() }.apply {
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
         })
-        controls.addView(roundIconButton(R.drawable.ic_pd_add, "#E62C2C2E", Color.WHITE, 44f) { liveMapView.adjustZoom(1) }.apply {
+        controls.addView(roundIconButton(R.drawable.ic_pd_add, GLASS, Color.WHITE, 44f) { liveMapView.adjustZoom(1) }.apply {
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
         })
-        controls.addView(roundIconButton(R.drawable.ic_pd_remove, "#E62C2C2E", Color.WHITE, 44f) { liveMapView.adjustZoom(-1) })
+        controls.addView(roundIconButton(R.drawable.ic_pd_remove, GLASS, Color.WHITE, 44f) { liveMapView.adjustZoom(-1) })
         mapCard.addView(controls)
 
         // Nearby chips
@@ -529,23 +573,29 @@ class InfotainmentDashboardView(
                 setMargins(0, 0, dp(12f), dp(3f))
             }
         })
-        cockpitContainer.addView(mapCard)
-
-        // ---- Widgets column: Now Playing over Drive
+        // ---- Widgets column: Now Playing over Drive (text follows the language)
         val sideCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
         sideCol.addView(buildMediaCard(isAr))
         sideCol.addView(buildStatusCard(isAr))
-        cockpitContainer.addView(sideCol)
+        // The map always sits next to the side bar, closest to the driver.
+        if (railRight) {
+            cockpitContainer.addView(sideCol)
+            cockpitContainer.addView(mapCard)
+        } else {
+            cockpitContainer.addView(mapCard)
+            cockpitContainer.addView(sideCol)
+        }
     }
 
     /** CarPlay "Now Playing" widget. */
     private fun buildMediaCard(isAr: Boolean): LinearLayout {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(Cp.CARD, dpF(22f))
+            background = glassBg(this, 24f)
             setPadding(dp(14f), dp(12f), dp(14f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.15f).apply {
                 bottomMargin = uiScale.spacingPx
@@ -593,16 +643,19 @@ class InfotainmentDashboardView(
             max = 1000
             progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#48484A"))
+            layoutDirection = View.LAYOUT_DIRECTION_LTR // playback progress never mirrors
         }
         card.addView(pbMediaProgress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4f)).apply {
             topMargin = dp(6f)
             bottomMargin = dp(4f)
         })
 
-        // sources · prev · play · next · volume%
+        // vol- · prev · play · next · vol+ — transport controls keep LTR order in every language
+        // (Material RTL guidance: playback direction is not reading direction).
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
         mediaSourcesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         tvVolume = TextView(context).apply {
@@ -612,14 +665,14 @@ class InfotainmentDashboardView(
             setOnClickListener { changeVolume(true) }
             setOnLongClickListener { changeVolume(false); true }
         }
-        controls.addView(roundIconButton(R.drawable.ic_pd_vol_down, Cp.CARD_2, Color.WHITE, 38f) { changeVolume(false) })
+        controls.addView(roundIconButton(R.drawable.ic_pd_vol_down, GLASS, Color.WHITE, 38f) { changeVolume(false) })
         controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         controls.addView(roundIconButton(R.drawable.ic_pd_prev, null, Color.WHITE, 46f) { mediaController.previous() })
         btnMediaPlayPause = roundIconButton(R.drawable.ic_pd_play, "#FFFFFF", Color.BLACK, 52f) { mediaController.playPause() }
         controls.addView(btnMediaPlayPause, LinearLayout.LayoutParams(dp(52f), dp(52f)).apply { setMargins(dp(10f), 0, dp(10f), 0) })
         controls.addView(roundIconButton(R.drawable.ic_pd_next, null, Color.WHITE, 46f) { mediaController.next() })
         controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        controls.addView(roundIconButton(R.drawable.ic_pd_vol_up, Cp.CARD_2, Color.WHITE, 38f) { changeVolume(true) })
+        controls.addView(roundIconButton(R.drawable.ic_pd_vol_up, GLASS, Color.WHITE, 38f) { changeVolume(true) })
         card.addView(controls)
         val bottom = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -638,7 +691,7 @@ class InfotainmentDashboardView(
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(Cp.CARD, dpF(22f))
+            background = glassBg(this, 24f)
             setPadding(dp(12f), dp(10f), dp(14f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
@@ -942,7 +995,8 @@ class InfotainmentDashboardView(
             setImageResource(res)
             setColorFilter(tint)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            if (bg != null) background = roundedBg(bg, dpF(sizeDp / 2f))
+            if (bg == GLASS) background = glassBg(this, sizeDp / 2f, strong = true)
+            else if (bg != null) background = roundedBg(bg, dpF(sizeDp / 2f))
             val pad = dp(sizeDp * 0.24f)
             setPadding(pad, pad, pad, pad)
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
@@ -960,7 +1014,14 @@ class InfotainmentDashboardView(
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
             maxLines = 1
-            background = roundedBg("#E62C2C2E", dpF(19f), strokeColor = accent)
+            background = glassBg(this, 19f, strong = true)
+            // Colour dot marks the place type (fuel green, service blue, café amber)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(accent))
+                setSize(dp(9f), dp(9f))
+            }, null, null, null)
+            compoundDrawablePadding = dp(8f)
             setPadding(dp(14f), 0, dp(14f), 0)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38f)).apply {
                 marginEnd = dp(6f)
@@ -1165,7 +1226,7 @@ class InfotainmentDashboardView(
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = InputType.TYPE_CLASS_TEXT
             showSoftInputOnFocus = false
-            background = roundedBg(Cp.CARD_2, dpF(20f))
+            background = glassBg(this, 21f)
             setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1258,7 +1319,7 @@ class InfotainmentDashboardView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            background = roundedBg("#F2142238", dpF(14f), strokeColor = "#14E0C5")
+            background = glassBg(this, 18f, strong = true)
             setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
             layoutParams = LayoutParams(
                 LayoutParams.MATCH_PARENT,
@@ -1707,7 +1768,7 @@ class InfotainmentDashboardView(
         items.forEach { notif ->
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = roundedBg("#101A2A", dpF(14f))
+                background = glassBg(this, 18f)
                 setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1921,6 +1982,7 @@ class InfotainmentDashboardView(
         const val CHROME_PKG = "com.android.chrome"
         val MUSIC_PKGS = listOf("com.spotify.music", "com.anghami", "com.google.android.apps.youtube.music")
         const val APP_GRID_COLUMNS = 5
+        const val GLASS = "glass" // marker: draw a liquid-glass background instead of a flat colour
         const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     }
 

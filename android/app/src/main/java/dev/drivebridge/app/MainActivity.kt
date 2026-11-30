@@ -86,6 +86,63 @@ class MainActivity : ComponentActivity() {
         app.telemetryRepository.refreshLocationPermissionAndStartIfNeeded()
     }
 
+    /** Photo picker (no storage permission needed) → becomes the car dashboard wallpaper. */
+    private val wallpaperPicker = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val ok = runCatching {
+            contentResolver.openInputStream(uri)?.use { input ->
+                dev.drivebridge.app.video.DashboardWallpaper.customFile(this).outputStream().use { input.copyTo(it) }
+            } != null
+        }.getOrDefault(false)
+        if (ok) {
+            dev.drivebridge.app.video.DashboardWallpaper.setChoice(this, "builtin-reset")
+            dev.drivebridge.app.video.DashboardWallpaper.setChoice(this, dev.drivebridge.app.video.DashboardWallpaper.CUSTOM)
+        }
+        android.widget.Toast.makeText(
+            this,
+            if (ok) "✓" else "Couldn't use that photo",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun pickWallpaperFromGallery() {
+        wallpaperPicker.launch(
+            androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    /** Copies the phone's wallpaper when Android allows it; newer Android versions block this for apps. */
+    private fun usePhoneWallpaper() {
+        val bmp = runCatching {
+            val d = android.app.WallpaperManager.getInstance(this).drawable ?: return@runCatching null
+            val w = d.intrinsicWidth.coerceAtLeast(1)
+            val h = d.intrinsicHeight.coerceAtLeast(1)
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+                val c = android.graphics.Canvas(b)
+                d.setBounds(0, 0, w, h)
+                d.draw(c)
+            }
+        }.getOrNull()
+        if (bmp == null) {
+            android.widget.Toast.makeText(
+                this,
+                "Android blocks reading the wallpaper here — pick it from the gallery instead",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+            pickWallpaperFromGallery()
+            return
+        }
+        runCatching {
+            dev.drivebridge.app.video.DashboardWallpaper.customFile(this).outputStream().use {
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
+            }
+            dev.drivebridge.app.video.DashboardWallpaper.setChoice(this, "builtin-reset")
+            dev.drivebridge.app.video.DashboardWallpaper.setChoice(this, dev.drivebridge.app.video.DashboardWallpaper.CUSTOM)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as DriveBridgeApp
@@ -127,6 +184,8 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(this, DeveloperToolsActivity::class.java))
                     },
                     onShareLogs = { app.logger.shareLogs(this) },
+                    onPickWallpaperFromGallery = { pickWallpaperFromGallery() },
+                    onUsePhoneWallpaper = { usePhoneWallpaper() },
                 )
             }
         }
@@ -184,6 +243,8 @@ private fun DriveBridgeRoot(
     onOpenCarPreview: () -> Unit,
     onOpenDevTools: () -> Unit,
     onShareLogs: () -> Unit,
+    onPickWallpaperFromGallery: () -> Unit = {},
+    onUsePhoneWallpaper: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val settings by app.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
@@ -342,6 +403,8 @@ private fun DriveBridgeRoot(
                         onOpenCarPreview = onOpenCarPreview,
                         onOpenDevTools = onOpenDevTools,
                         onShareLogs = onShareLogs,
+                        onPickWallpaperFromGallery = onPickWallpaperFromGallery,
+                        onUsePhoneWallpaper = onUsePhoneWallpaper,
                         onToggleLanguage = {
                             scope.launch {
                                 app.settingsRepository.updateSettings {
