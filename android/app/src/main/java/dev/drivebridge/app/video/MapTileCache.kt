@@ -27,7 +27,7 @@ class MapTileCache(private val context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val diskDir = File(appContext.cacheDir, "osm_tiles").apply { mkdirs() }
+    private val diskDir = File(appContext.cacheDir, "dark_tiles").apply { mkdirs() }
 
     private val memoryCache = object : LruCache<String, Bitmap>(48) {}
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
@@ -74,7 +74,9 @@ class MapTileCache(private val context: Context) {
 
     private fun downloadAndCache(z: Int, x: Int, y: Int): Bitmap? {
         return runCatching {
-            val url = URL("https://tile.openstreetmap.org/$z/$x/$y.png")
+            // Dark basemap (CARTO Dark Matter, OpenStreetMap data) to match the cockpit design.
+            val sub = "abcd"[(x + y) % 4]
+            val url = URL("https://$sub.basemaps.cartocdn.com/dark_all/$z/$x/$y.png")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 5_000
