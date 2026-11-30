@@ -277,6 +277,13 @@ class UsbLinkForegroundService : Service() {
             )
             return
         }
+        // Android re-delivers USB_ACCESSORY_ATTACHED (activity recreate, re-enumeration, Connect button).
+        // Tearing down a healthy session for that is what made the car screen drop and restart.
+        val current = activeTransport
+        if (current is UsbAccessoryTransport && activeCarbit != null && current.isAlive) {
+            app.logger.i("UsbLinkService", "Start ignored: car session already running on ${current.name}")
+            return
+        }
         val transport = UsbAccessoryTransport(this, accessory, app.logger)
         app.connectionState.update {
             it.copy(
@@ -720,7 +727,7 @@ class UsbLinkForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val openAaIntent = packageManager.getLaunchIntentForPackage("com.google.android.projection.gearhead")
+        val openAaIntent = dev.drivebridge.app.aa.AndroidAutoLauncher.settingsIntent(this)
             ?: Intent(this, MainActivity::class.java)
         val openAaPi = PendingIntent.getActivity(
             this,

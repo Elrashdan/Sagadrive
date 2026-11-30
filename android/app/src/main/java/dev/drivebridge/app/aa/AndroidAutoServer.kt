@@ -801,6 +801,7 @@ class AndroidAutoServer(
     }
 
     fun stop() {
+        sendGracefulShutdown()
         reconnectBusJob?.cancel()
         reconnectBusJob = null
         sessionJob?.cancel()
@@ -809,6 +810,21 @@ class AndroidAutoServer(
         videoDecoder.stop()
         audioPlayer.stopAll()
         connectionState.update { it.copy(aaServerReachable = false) }
+    }
+
+    /**
+     * Tells the phone we are leaving before the socket closes. Without this the phone's head-unit
+     * server keeps the dead session and every reconnect ends in "Read timed out".
+     */
+    private fun sendGracefulShutdown() {
+        if (!sessionConnected) return
+        runCatching {
+            sendEncrypted(0, false, AaMessageType.SHUTDOWN_REQUEST, AaProtobuf.buildShutdownRequest())
+            // Wait until the writer thread has flushed it, then give the phone a moment to reply.
+            writer.submit {}.get(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            Thread.sleep(300)
+            logger.i("AndroidAutoServer", "Sent ShutdownRequest to phone before closing")
+        }.onFailure { logger.w("AndroidAutoServer", "Graceful shutdown skipped: ${it.message}") }
     }
 
     private fun readBigEndianLong(bytes: ByteArray, offset: Int): Long {

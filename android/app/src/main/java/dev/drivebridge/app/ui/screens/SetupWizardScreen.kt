@@ -1,5 +1,9 @@
 package dev.drivebridge.app.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,36 +12,79 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.drivebridge.app.R
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.drivebridge.app.aa.AndroidAutoLauncher
 import dev.drivebridge.app.aa.IdentityLoadResult
+import dev.drivebridge.app.notifications.NotificationBridge
 import dev.drivebridge.app.ui.theme.DriveBridgeColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.InetSocketAddress
+import java.net.Socket
+
+/** Live checks the wizard uses; everything is re-read whenever the user comes back to the app. */
+object SetupChecks {
+    fun runtimePermissions(): List<String> = buildList {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+            add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_CONNECT)
+    }
+
+    fun permissionsGranted(context: Context): Boolean = runtimePermissions().all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** True when Android Auto's "head unit server" (developer setting) is listening on 127.0.0.1:5277. */
+    suspend fun headUnitServerRunning(port: Int = 5277): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 400) }
+            true
+        }.getOrDefault(false)
+    }
+}
+
+private enum class AutoStep { PERMISSIONS, NOTIFICATIONS, ANDROID_AUTO, DONE }
 
 @Composable
 fun SetupWizardScreen(
@@ -52,270 +99,280 @@ fun SetupWizardScreen(
     onOpenAndroidAuto: () -> Unit,
     onScanWireless: () -> Unit,
     onFinishSetup: () -> Unit,
+    ensureIdentity: suspend () -> IdentityLoadResult = { identityStatus },
 ) {
-    var step by remember { mutableIntStateOf(1) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun t(ar: String, en: String) = if (isArabic) ar else en
+
+    // Live status, refreshed on every resume (coming back from a system settings screen).
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var permsOk by remember { mutableStateOf(SetupChecks.permissionsGranted(context)) }
+    var notifOk by remember { mutableStateOf(notificationAccessGranted) }
+    var aaInstalled by remember { mutableStateOf(AndroidAutoLauncher.isInstalled(context)) }
+    var aaServerOk by remember { mutableStateOf(false) }
+    var identity by remember { mutableStateOf(identityStatus) }
+    var identityBusy by remember { mutableStateOf(false) }
+    var autoRunning by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
+
+    fun refresh() {
+        permsOk = SetupChecks.permissionsGranted(context)
+        notifOk = NotificationBridge.isNotificationAccessEnabled(context)
+        aaInstalled = AndroidAutoLauncher.isInstalled(context)
+        refreshTick++
+    }
+
+    fun nextMissing(): AutoStep = when {
+        !permsOk -> AutoStep.PERMISSIONS
+        !notifOk -> AutoStep.NOTIFICATIONS
+        !aaServerOk -> AutoStep.ANDROID_AUTO
+        else -> AutoStep.DONE
+    }
+
+    // Guided mode: open the next system screen that still needs the user's tap, one after another.
+    fun runNextAutoStep() {
+        when (nextMissing()) {
+            AutoStep.PERMISSIONS -> onRequestPermissions()
+            AutoStep.NOTIFICATIONS -> onOpenNotificationAccessSettings()
+            AutoStep.ANDROID_AUTO -> onOpenAndroidAuto()
+            AutoStep.DONE -> autoRunning = false
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        refresh()
+        if (autoRunning) {
+            scope.launch {
+                delay(700)
+                aaServerOk = SetupChecks.headUnitServerRunning()
+                runNextAutoStep()
+            }
+        }
+    }
+
+    // First open: ask for the normal permissions right away, and fetch the AA certificate silently.
+    LaunchedEffect(Unit) {
+        if (!permsOk) onRequestPermissions()
+        if (identity !is IdentityLoadResult.Ready) {
+            identityBusy = true
+            identity = runCatching { ensureIdentity() }.getOrDefault(identity)
+            identityBusy = false
+        }
+    }
+
+    // Poll the Android Auto head-unit server while this screen is visible.
+    LaunchedEffect(refreshTick) {
+        while (true) {
+            // Stop probing once found, so we don't keep poking the phone's head-unit server.
+            if (!aaServerOk) aaServerOk = SetupChecks.headUnitServerRunning()
+            permsOk = SetupChecks.permissionsGranted(context)
+            delay(3_000)
+        }
+    }
+
+    val requiredDone = permsOk && aaServerOk
+    val doneCount = listOf(permsOk, notifOk, aaServerOk, identity is IdentityLoadResult.Ready).count { it }
+
+    // Everything needed is ready: leave the wizard on its own.
+    LaunchedEffect(requiredDone, notifOk) {
+        if (requiredDone && notifOk && !finished) {
+            autoRunning = false
+            delay(1_500)
+            finished = true
+            onFinishSetup()
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = stringResource(R.string.setup_title),
+            text = t("جهّز البرنامج بضغطة واحدة", "One-tap setup"),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = DriveBridgeColors.TextPrimary,
         )
-
         Text(
-            text = stringResource(R.string.setup_step_progress, step),
-            style = MaterialTheme.typography.labelLarge,
-            color = DriveBridgeColors.AccentTeal,
+            text = t(
+                "اضغط الزرار وسيب البرنامج يوديك لكل خطوة. كل اللي عليك توافق على الشاشات اللي هتظهر.",
+                "Tap the button and the app walks you through each step. You only approve the screens that appear.",
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = DriveBridgeColors.TextSecondary,
         )
-
         LinearProgressIndicator(
-            progress = { step / 3f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp),
+            progress = { doneCount / 4f },
+            modifier = Modifier.fillMaxWidth().height(8.dp),
             color = DriveBridgeColors.AccentTeal,
             trackColor = DriveBridgeColors.SurfaceElevated,
         )
 
-        when (step) {
-            1 -> {
-                SetupCard(
-                    title = stringResource(R.string.setup_step1_title),
-                    description = stringResource(R.string.setup_step1_desc),
-                    icon = Icons.Rounded.Security,
-                ) {
-                    PermissionBullet(stringResource(R.string.setup_perm_notifications))
-                    PermissionBullet(stringResource(R.string.setup_perm_location))
-                    PermissionBullet(stringResource(R.string.setup_perm_mic))
-                    PermissionBullet(stringResource(R.string.setup_perm_nearby))
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Button(
-                        onClick = onRequestPermissions,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(stringResource(R.string.setup_grant_btn), fontWeight = FontWeight.Bold)
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (notificationAccessGranted) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = if (notificationAccessGranted) DriveBridgeColors.AccentGreen else DriveBridgeColors.AccentAmber,
-                        )
-                        Text(
-                            text = if (isArabic) {
-                                if (notificationAccessGranted) "صلاحية قراءة الإشعارات والتحكم بالميديا مفعّلة"
-                                else "مطلوبة لعرض إشعارات WhatsApp/Telegram والرد عليها والتحكم بـ Spotify وYouTube"
-                            } else {
-                                if (notificationAccessGranted) "Notification Access & Media Control enabled"
-                                else "Required for WhatsApp/Telegram replies and live Spotify/YouTube media control"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DriveBridgeColors.TextSecondary,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onOpenNotificationAccessSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(stringResource(R.string.setup_notif_access_btn), fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (overlayPermissionGranted || shizukuInstalled) Icons.Rounded.CheckCircle else Icons.Rounded.Settings,
-                            contentDescription = null,
-                            tint = if (overlayPermissionGranted || shizukuInstalled) DriveBridgeColors.AccentGreen else DriveBridgeColors.AccentSky,
-                        )
-                        Text(
-                            text = if (isArabic) {
-                                val shizukuStatus = if (shizukuInstalled) "Shizuku مثبت" else "Shizuku غير مثبت"
-                                "الشاشة المتعددة (اختياري): $shizukuStatus · لفتح التطبيقات الحقيقية على شاشة السيارة."
-                            } else {
-                                val shizukuStatus = if (shizukuInstalled) "Shizuku detected" else "Shizuku not installed"
-                                "Multi-Display App Hosting (Optional): $shizukuStatus · enables third-party apps on car display."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DriveBridgeColors.TextSecondary,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onOpenOverlaySettings,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(stringResource(R.string.setup_overlay_access_btn))
-                    }
-                }
-            }
-
-            2 -> {
-                SetupCard(
-                    title = stringResource(R.string.setup_step2_title),
-                    description = stringResource(R.string.setup_step2_desc),
-                    icon = Icons.Rounded.Settings,
-                ) {
-                    Button(
-                        onClick = onOpenAndroidAuto,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(stringResource(R.string.action_open_aa), fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val certReady = identityStatus is IdentityLoadResult.Ready
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (certReady) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = if (certReady) DriveBridgeColors.AccentGreen else DriveBridgeColors.AccentAmber,
-                        )
-                        val certText = when (identityStatus) {
-                            is IdentityLoadResult.Ready ->
-                                stringResource(R.string.setup_cert_ready, identityStatus.subjectDn)
-                            is IdentityLoadResult.Missing ->
-                                stringResource(R.string.setup_cert_missing, identityStatus.expectedDir)
-                            is IdentityLoadResult.Invalid ->
-                                "${identityStatus.reason} (${identityStatus.expectedDir})"
-                        }
-                        Text(
-                            text = certText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DriveBridgeColors.TextSecondary,
-                        )
-                    }
-                }
-            }
-
-            else -> {
-                SetupCard(
-                    title = stringResource(R.string.setup_step3_title),
-                    description = stringResource(R.string.setup_step3_desc),
-                    icon = Icons.Rounded.DirectionsCar,
-                ) {
-                    Text(
-                        text = stringResource(R.string.cable_guide_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DriveBridgeColors.TextSecondary,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = onScanWireless,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(
-                            if (isArabic) "البحث عن شاشة لاسلكية" else "Scan Wireless Car Screen",
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1f, fill = false))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (step > 1) {
-                OutlinedButton(
-                    onClick = { step -= 1 },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Text(stringResource(R.string.setup_back))
-                }
-            }
+        if (requiredDone && notifOk) {
+            Banner(t("كل حاجة جاهزة ✓ — وصّل الكابل في العربية", "All set ✓ — plug the cable into the car"), DriveBridgeColors.AccentGreen)
+        } else {
             Button(
                 onClick = {
-                    if (step < 3) step += 1 else onFinishSetup()
+                    autoRunning = true
+                    scope.launch {
+                        aaServerOk = SetupChecks.headUnitServerRunning()
+                        runNextAutoStep()
+                    }
                 },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(16.dp),
             ) {
                 Text(
-                    text = if (step < 3) {
-                        stringResource(R.string.setup_next)
-                    } else {
-                        stringResource(R.string.setup_finish)
-                    },
+                    if (autoRunning) t("كمّل الإعداد التلقائي", "Continue automatic setup")
+                    else t("ابدأ الإعداد التلقائي", "Start automatic setup"),
                     fontWeight = FontWeight.Bold,
                 )
             }
         }
-    }
-}
 
-@Composable
-private fun SetupCard(
-    title: String,
-    description: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    content: @Composable () -> Unit,
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = DriveBridgeColors.SurfaceCard),
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        CheckRow(
+            done = permsOk,
+            title = t("الصلاحيات", "Permissions"),
+            hint = t("الموقع، الميكروفون، الإشعارات والأجهزة القريبة", "Location, microphone, notifications, nearby devices"),
+            actionLabel = t("سماح", "Allow"),
+            onAction = onRequestPermissions,
+        )
+
+        CheckRow(
+            done = notifOk,
+            title = t("قراءة الإشعارات", "Notification access"),
+            hint = t(
+                "لعرض رسايل واتساب والتحكم في سبوتيفاي ويوتيوب. فعّل Proton : Direct Drive من القائمة.",
+                "Shows WhatsApp messages and controls Spotify/YouTube. Turn on Proton : Direct Drive in the list.",
+            ),
+            actionLabel = t("فتح", "Open"),
+            onAction = onOpenNotificationAccessSettings,
+        )
+
+        CheckRow(
+            done = aaServerOk,
+            title = t("أندرويد أوتو", "Android Auto"),
+            hint = when {
+                !aaInstalled -> t("أندرويد أوتو مش متسطب. هنفتحلك صفحته تسطّبه.", "Android Auto is not installed. We'll open its page so you can install it.")
+                aaServerOk -> t("خادم الشاشة شغّال", "Head unit server is running")
+                else -> t(
+                    "في إعدادات أندرويد أوتو: اضغط \"الإصدار\" 10 مرات ← القائمة ⋮ فوق ← \"Start head unit server\". البرنامج هيكتشف إنه اشتغل لوحده.",
+                    "In Android Auto settings: tap \"Version\" 10 times → top ⋮ menu → \"Start head unit server\". The app detects it automatically.",
+                )
+            },
+            actionLabel = t("فتح أندرويد أوتو", "Open Android Auto"),
+            onAction = onOpenAndroidAuto,
+        )
+
+        val certReady = identity is IdentityLoadResult.Ready
+        CheckRow(
+            done = certReady,
+            busy = identityBusy,
+            title = t("شهادة الاتصال", "Connection certificate"),
+            hint = if (certReady) t("جاهزة — بتتحمّل تلقائي", "Ready — downloaded automatically")
+            else t("محتاجة نت مرة واحدة بس. هنحاول تاني لوحدنا.", "Needs internet once. We retry automatically."),
+            actionLabel = t("إعادة المحاولة", "Retry"),
+            onAction = {
+                scope.launch {
+                    identityBusy = true
+                    identity = runCatching { ensureIdentity() }.getOrDefault(identity)
+                    identityBusy = false
+                }
+            },
+        )
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DriveBridgeColors.SurfaceCard),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(icon, contentDescription = null, tint = DriveBridgeColors.AccentTeal)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    t("التوصيل بالعربية", "Connecting to the car"),
                     fontWeight = FontWeight.Bold,
                     color = DriveBridgeColors.TextPrimary,
                 )
+                Text(
+                    t(
+                        "وصّل كابل بيانات (مش شحن بس) في شاشة العربية. لما الموبايل يسألك تفتح بإيه، اختار Proton : Direct Drive واضغط \"دايماً\". الباقي بيحصل لوحده.",
+                        "Plug a data cable (not charge-only) into the car screen. When the phone asks which app to open, pick Proton : Direct Drive and tap \"Always\". The rest is automatic.",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DriveBridgeColors.TextSecondary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onScanWireless) { Text(t("شاشة لاسلكية؟", "Wireless screen?")) }
+                    if (!overlayPermissionGranted && !shizukuInstalled) {
+                        TextButton(onClick = onOpenOverlaySettings) { Text(t("اختياري: فتح التطبيقات على الشاشة", "Optional: apps on car screen")) }
+                    }
+                }
             }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        OutlinedButton(
+            onClick = { finished = true; onFinishSetup() },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+        ) {
             Text(
-                text = description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = DriveBridgeColors.TextSecondary,
+                if (requiredDone) t("ادخل على البرنامج", "Go to the app") else t("تخطي وكمّل بعدين", "Skip for now"),
+                fontWeight = FontWeight.SemiBold,
             )
-            content()
         }
     }
 }
 
 @Composable
-private fun PermissionBullet(text: String) {
-    Row(
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun Banner(text: String, color: Color) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = color.copy(alpha = 0.18f)),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("•", color = DriveBridgeColors.AccentTeal, fontWeight = FontWeight.Bold)
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = DriveBridgeColors.TextPrimary,
-        )
+        Text(text, modifier = Modifier.padding(16.dp), fontWeight = FontWeight.Bold, color = color)
+    }
+}
+
+@Composable
+private fun CheckRow(
+    done: Boolean,
+    title: String,
+    hint: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    busy: Boolean = false,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DriveBridgeColors.SurfaceCard),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when {
+                busy -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                done -> Icon(Icons.Rounded.CheckCircle, null, tint = DriveBridgeColors.AccentGreen)
+                else -> Icon(Icons.Rounded.RadioButtonUnchecked, null, tint = DriveBridgeColors.AccentAmber)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, fontWeight = FontWeight.Bold, color = DriveBridgeColors.TextPrimary)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = DriveBridgeColors.TextSecondary)
+            }
+            if (!done && !busy) {
+                Button(
+                    onClick = onAction,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(),
+                ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
+            }
+        }
     }
 }

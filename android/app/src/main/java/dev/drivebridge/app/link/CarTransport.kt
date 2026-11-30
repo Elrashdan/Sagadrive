@@ -46,9 +46,14 @@ interface CarTransport {
  */
 class UsbAccessoryTransport(
     private val context: Context,
-    private val accessory: UsbAccessory,
+    initialAccessory: UsbAccessory,
     private val logger: DiagnosticLogger,
 ) : CarTransport {
+
+    // Replaced on every open(): after the car re-enumerates USB the old UsbAccessory object is stale
+    // and has no permission, which caused the endless "permission not granted yet" reconnect loop.
+    @Volatile
+    private var accessory: UsbAccessory = initialAccessory
 
     override val name: String = "USB-AOA(${accessory.model ?: "Car"})"
 
@@ -78,6 +83,8 @@ class UsbAccessoryTransport(
 
     override fun open() {
         val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        accessory = usbManager.accessoryList?.firstOrNull()
+            ?: throw IOException("No USB accessory attached yet (waiting for the car to re-enumerate)")
         if (!usbManager.hasPermission(accessory)) {
             throw IOException("USB accessory permission not granted yet")
         }

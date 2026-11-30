@@ -114,7 +114,7 @@ object InfotainmentDefaults {
 data class AppSettings(
     val setupCompleted: Boolean = false,
     val language: AppLanguage = AppLanguage.AR,
-    val resolutionPreset: ResolutionPreset = ResolutionPreset.WVGA_800X480,
+    val resolutionPreset: ResolutionPreset = ResolutionPreset.HD_1280X720,
     val customWidth: Int = 1024,
     val customHeight: Int = 600,
     val densityDpi: Int = 160,
@@ -233,7 +233,7 @@ class SettingsRepository(private val context: Context) {
         AppSettings(
             setupCompleted = prefs[Keys.SETUP_COMPLETED] ?: false,
             language = enumOrDefault(prefs[Keys.LANGUAGE], AppLanguage.AR),
-            resolutionPreset = enumOrDefault(prefs[Keys.RESOLUTION_PRESET], ResolutionPreset.WVGA_800X480),
+            resolutionPreset = enumOrDefault(prefs[Keys.RESOLUTION_PRESET], ResolutionPreset.HD_1280X720),
             customWidth = prefs[Keys.CUSTOM_WIDTH] ?: 1024,
             customHeight = prefs[Keys.CUSTOM_HEIGHT] ?: 600,
             densityDpi = prefs[Keys.DENSITY_DPI] ?: 160,

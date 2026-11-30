@@ -90,7 +90,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         app = application as DriveBridgeApp
 
-        handleIncomingUsbIntent(intent)
+        // On a recreate (rotation, theme, language) the old attach intent is redelivered; don't restart the car link.
+        if (savedInstanceState == null) handleIncomingUsbIntent(intent)
 
         setContent {
             DriveBridgeTheme {
@@ -155,34 +156,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestAllNeededPermissions() {
-        val list = mutableListOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.RECORD_AUDIO,
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            list.add(Manifest.permission.POST_NOTIFICATIONS)
-            list.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        val missing = dev.drivebridge.app.ui.screens.SetupChecks.runtimePermissions().filter {
+            androidx.core.content.ContextCompat.checkSelfPermission(this, it) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            list.add(Manifest.permission.BLUETOOTH_CONNECT)
-        }
-        permissionLauncher.launch(list.toTypedArray())
+        if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
     }
 
+    /** Opens the Android Auto app (its settings); the Play Store only if AA is not installed. */
     private fun openAndroidAutoSettings() {
-        val launch = packageManager.getLaunchIntentForPackage("com.google.android.projection.gearhead")
-        if (launch != null) {
-            startActivity(launch)
-        } else {
-            runCatching {
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("market://details?id=com.google.android.projection.gearhead"),
-                    )
-                )
-            }
+        if (!dev.drivebridge.app.aa.AndroidAutoLauncher.open(this)) {
+            android.widget.Toast.makeText(this, "Android Auto", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }
@@ -339,6 +323,7 @@ private fun DriveBridgeRoot(
                             }
                             currentScreen = Screen.HOME
                         },
+                        ensureIdentity = { app.aaIdentity.ensureReady() },
                     )
 
                     Screen.HOME -> HomeScreen(
