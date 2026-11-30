@@ -246,9 +246,10 @@ class AaOverlayLayer(context: Context, isAr: Boolean, scale: CarScreenGeometry.D
         val list = ArrayList<Rect>(3)
         listOf<View>(capsule, radar, toast).forEach { v ->
             if (v.visibility == View.VISIBLE && v.width > 0) {
-                val rc = Rect()
-                v.getHitRect(rc)
-                list += rc
+                // Explicit layout + translation (getHitRect may ignore the drag translation).
+                val l = (v.left + v.translationX).toInt()
+                val t = (v.top + v.translationY).toInt()
+                list += Rect(l, t, l + v.width, t + v.height)
             }
         }
         rects = list

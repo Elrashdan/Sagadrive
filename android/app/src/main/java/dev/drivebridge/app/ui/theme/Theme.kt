@@ -6,11 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 object DriveBridgeColors {
-    val BgCanvas = Color(0xFF121517) // Proton charcoal
-    val SurfaceCard = Color(0xFF1C2124)
-    val SurfaceElevated = Color(0xFF262D30)
+    val BgCanvas = Color(0xFF0E1013) // deep automotive charcoal (matches the car glass)
+    val SurfaceCard = Color(0xFF181B1F)
+    val SurfaceElevated = Color(0xFF22262B)
     val BorderSubtle = Color(0xFF2B3134)
-    val AccentTeal = Color(0xFF4C9BFF) // single Proton blue accent
+    val AccentTeal = Color(0xFF22D3EE) // same Electric Cyan as the car dashboard
     val AccentSky = Color(0xFF38BDF8)
     val AccentAmber = Color(0xFFF59E0B)
     val AccentRed = Color(0xFFEF4444)
@@ -21,7 +21,7 @@ object DriveBridgeColors {
 
 private val DriveBridgeColorScheme = darkColorScheme(
     primary = DriveBridgeColors.AccentTeal,
-    onPrimary = Color(0xFF0A1A33),
+    onPrimary = Color(0xFF0B0C0E),
     secondary = DriveBridgeColors.AccentSky,
     onSecondary = Color(0xFF031724),
     tertiary = DriveBridgeColors.AccentAmber,

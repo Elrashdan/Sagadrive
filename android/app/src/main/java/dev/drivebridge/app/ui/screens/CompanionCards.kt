@@ -83,7 +83,7 @@ import dev.drivebridge.app.video.DashboardWallpaper
  * Phone companion, same "dark automotive glass" language as the car dashboard: translucent cards
  * with a hairline rim over a deep background, one accent shared with the car (DashboardPrefs).
  */
-private object Glass {
+internal object Glass {
     val Card = Color.White.copy(alpha = 0.06f)
     val CardHi = Color.White.copy(alpha = 0.10f)
     val Rim = Color.White.copy(alpha = 0.10f)
@@ -95,7 +95,7 @@ private object Glass {
 }
 
 @Composable
-private fun accentColor(): Color = Color(DashboardPrefs.state.collectAsState().value.accent.color)
+internal fun accentColor(): Color = Color(DashboardPrefs.state.collectAsState().value.accent.color)
 
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, padding: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
@@ -111,7 +111,7 @@ fun GlassCard(modifier: Modifier = Modifier, padding: Dp = 16.dp, content: @Comp
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(text, color = Glass.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 18.dp, bottom = 8.dp))
 }
 
@@ -218,7 +218,7 @@ fun CompanionSections(
 }
 
 @Composable
-private fun DashboardPreviewCard(isArabic: Boolean, onOpen: () -> Unit) {
+internal fun DashboardPreviewCard(isArabic: Boolean, onOpen: () -> Unit) {
     val ctx = LocalContext.current
     val prefs by DashboardPrefs.state.collectAsState()
     var version by remember { mutableStateOf(0) }
@@ -368,7 +368,7 @@ private fun RadioManagerCard(isArabic: Boolean) {
 // ------------------------------------------------------------------ small controls
 
 @Composable
-private fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     val accent = accentColor()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onChange(!checked) }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -381,7 +381,7 @@ private fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChan
 }
 
 @Composable
-private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val accent = accentColor()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Glass.Card).padding(3.dp)) {
         options.forEachIndexed { i, o ->
@@ -393,7 +393,7 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
 }
 
 @Composable
-private fun Stepper(value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+internal fun Stepper(value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("−", color = Glass.Text, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.size(36.dp).clip(CircleShape).background(Glass.CardHi).clickable { onMinus() }.padding(top = 2.dp))
@@ -404,7 +404,7 @@ private fun Stepper(value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
 }
 
 @Composable
-private fun GhostButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun GhostButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Text(label, color = Glass.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
         modifier = modifier.clip(RoundedCornerShape(50)).background(Glass.CardHi).border(1.dp, Glass.Rim, RoundedCornerShape(50)).clickable { onClick() }.padding(vertical = 11.dp, horizontal = 14.dp))
 }

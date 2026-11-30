@@ -48,6 +48,7 @@ import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import dev.drivebridge.app.service.UsbLinkForegroundService
 import dev.drivebridge.app.settings.AppLanguage
 import dev.drivebridge.app.settings.AppSettings
@@ -73,6 +74,7 @@ enum class Screen {
     HELP,
     ABOUT,
     DASHBOARD,
+    DASHBOARD_TAB,
 }
 
 class MainActivity : ComponentActivity() {
@@ -276,8 +278,12 @@ private fun DriveBridgeRoot(
     val layoutDir = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     // Back from a secondary screen returns Home instead of closing the app.
+    // Back: secondary screens return to the tab they were opened from; other tabs return to Home.
     BackHandler(enabled = currentScreen != Screen.HOME && currentScreen != Screen.SETUP) {
-        currentScreen = Screen.HOME
+        currentScreen = when (currentScreen) {
+            Screen.CARE, Screen.HELP, Screen.ABOUT -> Screen.SETTINGS
+            else -> Screen.HOME
+        }
     }
 
     // stringResource() must follow the in-app language, not the phone's system language.
@@ -293,76 +299,52 @@ private fun DriveBridgeRoot(
         LocalContext provides localizedContext,
         LocalConfiguration provides localizedConfig,
     ) {
-        val showBottomNav = currentScreen in setOf(Screen.HOME, Screen.NEARBY, Screen.CARE, Screen.SETTINGS)
+        val tab = when (currentScreen) {
+            Screen.HOME -> dev.drivebridge.app.ui.screens.PhoneTab.HOME
+            Screen.DASHBOARD_TAB -> dev.drivebridge.app.ui.screens.PhoneTab.DASHBOARD
+            Screen.SETTINGS -> dev.drivebridge.app.ui.screens.PhoneTab.SETTINGS
+            else -> null
+        }
+        // Secondary screens get a slim back header instead of a top app bar.
+        val secondaryTitle: String? = when (currentScreen) {
+            Screen.NEARBY -> stringResource(R.string.nearby_title)
+            Screen.CARE -> stringResource(R.string.care_title)
+            Screen.HELP -> stringResource(R.string.help_title)
+            Screen.ABOUT -> stringResource(R.string.about_title)
+            Screen.DASHBOARD -> if (isArabic) "معاينة الداشبورد" else "Dashboard preview"
+            else -> null
+        }
 
         Scaffold(
             containerColor = DriveBridgeColors.BgCanvas,
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = when (currentScreen) {
-                                Screen.SETUP -> stringResource(R.string.setup_title)
-                                Screen.HOME -> stringResource(R.string.app_name)
-                                Screen.NEARBY -> stringResource(R.string.nearby_title)
-                                Screen.CARE -> stringResource(R.string.care_title)
-                                Screen.SETTINGS -> stringResource(R.string.settings_title)
-                                Screen.HELP -> stringResource(R.string.help_title)
-                                Screen.ABOUT -> stringResource(R.string.about_title)
-                                Screen.DASHBOARD -> stringResource(R.string.nav_dashboard)
-                            },
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                    },
-                    navigationIcon = {
-                        if (!showBottomNav && currentScreen != Screen.SETUP) {
-                            IconButton(onClick = { currentScreen = Screen.HOME }) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = DriveBridgeColors.SurfaceCard,
-                        titleContentColor = DriveBridgeColors.TextPrimary,
-                    ),
-                )
-            },
             bottomBar = {
-                if (showBottomNav) {
-                    NavigationBar(containerColor = DriveBridgeColors.SurfaceCard) {
-                        NavigationBarItem(
-                            selected = currentScreen == Screen.HOME,
-                            onClick = { currentScreen = Screen.HOME },
-                            icon = { Icon(Icons.Rounded.DirectionsCar, contentDescription = null) },
-                            label = { Text(stringResource(R.string.nav_home)) },
-                        )
-                        NavigationBarItem(
-                            selected = currentScreen == Screen.NEARBY,
-                            onClick = { currentScreen = Screen.NEARBY },
-                            icon = { Icon(Icons.Rounded.Wifi, contentDescription = null) },
-                            label = { Text(stringResource(R.string.nav_nearby)) },
-                        )
-                        NavigationBarItem(
-                            selected = currentScreen == Screen.CARE,
-                            onClick = { currentScreen = Screen.CARE },
-                            icon = { Icon(Icons.Rounded.Build, contentDescription = null) },
-                            label = { Text(stringResource(R.string.nav_care)) },
-                        )
-                        NavigationBarItem(
-                            selected = currentScreen == Screen.SETTINGS,
-                            onClick = { currentScreen = Screen.SETTINGS },
-                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                            label = { Text(stringResource(R.string.nav_settings)) },
-                        )
+                if (tab != null) {
+                    dev.drivebridge.app.ui.screens.PhoneTabBar(isArabic, tab) { t ->
+                        currentScreen = when (t) {
+                            dev.drivebridge.app.ui.screens.PhoneTab.HOME -> Screen.HOME
+                            dev.drivebridge.app.ui.screens.PhoneTab.DASHBOARD -> Screen.DASHBOARD_TAB
+                            dev.drivebridge.app.ui.screens.PhoneTab.SETTINGS -> Screen.SETTINGS
+                        }
                     }
                 }
             },
         ) { innerPadding ->
-            Box(
+            androidx.compose.foundation.layout.Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                if (secondaryTitle != null) {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        dev.drivebridge.app.ui.screens.ScreenHeader(secondaryTitle) {
+                            currentScreen = when (currentScreen) {
+                                Screen.CARE, Screen.HELP, Screen.ABOUT -> Screen.SETTINGS
+                                else -> Screen.HOME
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxSize()) {
                 when (currentScreen) {
                     Screen.SETUP -> SetupWizardScreen(
                         isArabic = isArabic,
@@ -412,6 +394,13 @@ private fun DriveBridgeRoot(
                                 }
                             }
                         },
+                    )
+
+                    Screen.DASHBOARD_TAB -> dev.drivebridge.app.ui.screens.DashboardTabScreen(
+                        isArabic = isArabic,
+                        onOpenCarPreview = { currentScreen = Screen.DASHBOARD },
+                        onPickWallpaperFromGallery = onPickWallpaperFromGallery,
+                        onUsePhoneWallpaper = onUsePhoneWallpaper,
                     )
 
                     Screen.NEARBY -> NearbyCarsScreen(
@@ -478,6 +467,9 @@ private fun DriveBridgeRoot(
                         onOpenAbout = { currentScreen = Screen.ABOUT },
                         onOpenCarPreview = onOpenCarPreview,
                         onOpenDevTools = onOpenDevTools,
+                        onOpenCare = { currentScreen = Screen.CARE },
+                        onOpenNearby = { currentScreen = Screen.NEARBY },
+                        onShareLogs = onShareLogs,
                     )
 
                     Screen.HELP -> HelpScreen(
@@ -502,6 +494,7 @@ private fun DriveBridgeRoot(
                             }
                         },
                     )
+                }
                 }
             }
         }

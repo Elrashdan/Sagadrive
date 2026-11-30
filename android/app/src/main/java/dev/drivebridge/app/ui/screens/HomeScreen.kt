@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material3.Icon
@@ -64,8 +65,8 @@ private object Px {
     val Text = Color(0xFFF2F4F5)
     val Chrome = Color(0xFFC9CED3)
     val Muted = Color(0xFF8A9399)
-    val Blue = Color(0xFF4C9BFF)
-    val BlueBg = Color(0xFF13305A)
+    val Blue = Color(0xFF22D3EE)
+    val BlueBg = Color(0xFF0E3A44)
     val Amber = Color(0xFFEF9F27)
     val AmberText = Color(0xFFFAC775)
     val Red = Color(0xFFE5484D)
@@ -217,19 +218,16 @@ fun HomeScreen(
             if (state == HomeState.WORKING) SecondaryButton(t("إلغاء", "Cancel"), onDisconnect)
         }
 
-        // Dashboard preview, wallpaper & theme, radio stations, speed cameras, YouTube unlock
-        CompanionSections(isArabic, onOpenDashboardPreview, onPickWallpaperFromGallery, onUsePhoneWallpaper)
+        // What the car screen looks like (theme, radio and cameras live in the Dashboard tab)
+        SectionTitle(t("شاشة العربية", "Car screen"))
+        DashboardPreviewCard(isArabic, onOpenDashboardPreview)
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             LinkText(t("شاشة لاسلكية", "Wireless screen"), Icons.Rounded.Wifi, onOpenNearby)
-            LinkText(t("خلفية من الموبايل", "Phone wallpaper"), Icons.Rounded.Wallpaper) { showWallpapers = true }
+            LinkText(t("إرسال اللوج", "Send logs"), Icons.Rounded.BugReport, onShareLogs)
         }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Text(t("إرسال اللوج", "Send logs"), color = Px.Muted, fontSize = 13.sp, modifier = Modifier.clickable { onShareLogs() }.padding(8.dp))
-            Text(t("أدوات المطور", "Developer tools"), color = Px.Muted, fontSize = 13.sp, modifier = Modifier.clickable { onOpenDevTools() }.padding(8.dp))
-        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
