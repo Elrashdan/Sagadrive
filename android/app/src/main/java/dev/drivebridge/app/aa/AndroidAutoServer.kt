@@ -86,6 +86,10 @@ class AndroidAutoServer(
     private var videoFrameCount: Long = 0L
     @Volatile
     private var serverScope: CoroutineScope? = null
+
+    /** true once the phone asked for service discovery (session live), false when it ends. */
+    @Volatile
+    var onSessionLiveChanged: ((Boolean) -> Unit)? = null
     private var resumeCheckJob: Job? = null
 
     fun attachVideoSurface(surface: Surface?, width: Int, height: Int) {
@@ -119,8 +123,9 @@ class AndroidAutoServer(
             sendVideoFocus(true)
             delay(6_000L)
             if (!videoProjected || videoFrameCount != framesBefore) return@launch
-            logger.w("AndroidAutoServer", "Still no video after returning to Android Auto — reconnecting session")
-            closeCurrentTransport()
+            // Do not tear the session down here (that wedges the phone); just ask once more.
+            logger.w("AndroidAutoServer", "Still no video after returning to Android Auto — asking again")
+            sendVideoFocus(true)
         }
     }
 
@@ -211,6 +216,7 @@ class AndroidAutoServer(
                     )
                     linkLostSinceMs = null
                     attempt = 0
+                    delay(RETRY_DELAY_MS) // session ended cleanly: short pause, then reconnect
                 } catch (err: Throwable) {
                     resetSessionState(drainWriter = true)
                     if (!isActive) break
@@ -238,6 +244,16 @@ class AndroidAutoServer(
                         )
                     }
 
+                    if (attempt >= MAX_CONNECT_ATTEMPTS && !isRefused) {
+                        // Like Saga Link: stop hammering the phone; the next car connection restarts this.
+                        logger.w("AndroidAutoServer", "Android Auto did not answer after $attempt attempts — pausing")
+                        connectionState.setPhase(
+                            phase = ConnectionPhase.NEEDS_TAP,
+                            detailAr = "Android Auto مش بيرد. افتح Android Auto ← القائمة ⋮ ← Stop ثم Start head unit server.",
+                            detailEn = "Android Auto is not answering. Open Android Auto → ⋮ menu → Stop, then Start head unit server.",
+                        )
+                        break
+                    }
                     if (elapsedLost >= reconnectDeadlineMs) {
                         connectionState.setPhase(
                             phase = ConnectionPhase.FAILED,
@@ -248,7 +264,7 @@ class AndroidAutoServer(
                         )
                         break
                     }
-                    delay(2_500L)
+                    delay(RETRY_DELAY_MS)
                 }
             }
         }
@@ -267,7 +283,8 @@ class AndroidAutoServer(
         val socket = Socket().apply {
             tcpNoDelay = true
             keepAlive = true
-            setSoLinger(true, 0)
+            // No SO_LINGER(0): an abortive RST close left the phone's head-unit server stuck on a dead
+            // session, so every later connect ended in "Read timed out". Close normally (FIN) instead.
             runCatching { receiveBufferSize = 256 * 1024 }
             runCatching { sendBufferSize = 128 * 1024 }
             soTimeout = HANDSHAKE_READ_TIMEOUT_MS
@@ -445,6 +462,7 @@ class AndroidAutoServer(
                     detailAr = "تم الربط مع Android Auto بنجاح",
                     detailEn = "Android Auto session active",
                 )
+                runCatching { onSessionLiveChanged?.invoke(true) }
             }
             AaMessageType.PING_REQUEST -> {
                 val ts = AaProtobuf.parsePingTimestamp(msg.body)
@@ -752,11 +770,15 @@ class AndroidAutoServer(
     ) {
         val tlsToClose: AaTlsChannel?
         val socketToClose: Socket?
+        var wasLive = false
+        var liveOutput: DataOutputStream? = null
         synchronized(sessionLock) {
             if (expectedGeneration != null && sessionGeneration.get() != expectedGeneration) {
                 tlsToClose = null
                 socketToClose = null
             } else {
+                wasLive = sessionConnected
+                liveOutput = activeOutput
                 sessionGeneration.incrementAndGet()
                 sessionConnected = false
                 watchdogJob?.cancel()
@@ -780,6 +802,21 @@ class AndroidAutoServer(
             micCapture.stop()
         }
 
+        // Say goodbye before closing a live session (what Saga Link does). Without this the phone's
+        // head-unit server keeps the dead session and refuses every new connection.
+        val out = liveOutput
+        if (wasLive && out != null && tlsToClose != null && Thread.currentThread().name != "aa-writer") {
+            runCatching {
+                val packed = AaFraming.packTypedPayload(AaMessageType.SHUTDOWN_REQUEST, AaProtobuf.buildShutdownRequest())
+                writer.submit {
+                    AaFraming.writeMessage(out, AaChannels.CONTROL, AaFrameFlags.SPECIFIC, packed, tlsToClose::encrypt)
+                }.get(500, TimeUnit.MILLISECONDS)
+                Thread.sleep(250)
+                logger.i("AndroidAutoServer", "Sent ShutdownRequest before closing the session")
+            }.onFailure { logger.w("AndroidAutoServer", "ShutdownRequest not sent: ${it.message}") }
+        }
+        if (wasLive) runCatching { onSessionLiveChanged?.invoke(false) }
+
         // Close socket first to unblock any pending readFrame() or write() immediately.
         if (socketToClose != null) {
             runCatching { socketToClose.shutdownInput() }
@@ -801,7 +838,6 @@ class AndroidAutoServer(
     }
 
     fun stop() {
-        sendGracefulShutdown()
         reconnectBusJob?.cancel()
         reconnectBusJob = null
         sessionJob?.cancel()
@@ -810,21 +846,6 @@ class AndroidAutoServer(
         videoDecoder.stop()
         audioPlayer.stopAll()
         connectionState.update { it.copy(aaServerReachable = false) }
-    }
-
-    /**
-     * Tells the phone we are leaving before the socket closes. Without this the phone's head-unit
-     * server keeps the dead session and every reconnect ends in "Read timed out".
-     */
-    private fun sendGracefulShutdown() {
-        if (!sessionConnected) return
-        runCatching {
-            sendEncrypted(0, false, AaMessageType.SHUTDOWN_REQUEST, AaProtobuf.buildShutdownRequest())
-            // Wait until the writer thread has flushed it, then give the phone a moment to reply.
-            writer.submit {}.get(500, java.util.concurrent.TimeUnit.MILLISECONDS)
-            Thread.sleep(300)
-            logger.i("AndroidAutoServer", "Sent ShutdownRequest to phone before closing")
-        }.onFailure { logger.w("AndroidAutoServer", "Graceful shutdown skipped: ${it.message}") }
     }
 
     private fun readBigEndianLong(bytes: ByteArray, offset: Int): Long {
@@ -837,11 +858,14 @@ class AndroidAutoServer(
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 4_000
-        const val HANDSHAKE_READ_TIMEOUT_MS = 10_000
+        // Same as Saga Link: give the phone 15 s to answer, try 8 times, never abort a live session early.
+        const val HANDSHAKE_READ_TIMEOUT_MS = 15_000
         const val ACTIVE_READ_POLL_MS = 5_000
         const val KEEPALIVE_PING_INTERVAL_MS = 10_000L
-        const val HARD_IDLE_TIMEOUT_MS = 30_000L
-        const val VIDEO_WATCHDOG_TIMEOUT_MS = 18_000L
+        const val HARD_IDLE_TIMEOUT_MS = 60_000L
+        const val VIDEO_WATCHDOG_TIMEOUT_MS = 90_000L
         const val WRITER_DRAIN_TIMEOUT_MS = 1_000L
+        const val MAX_CONNECT_ATTEMPTS = 8
+        const val RETRY_DELAY_MS = 2_000L
     }
 }

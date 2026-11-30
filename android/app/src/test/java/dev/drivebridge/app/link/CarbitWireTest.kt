@@ -50,7 +50,7 @@ class CarbitWireTest {
         assertEquals(CarbitWire.ADB_VERSION, CarbitWire.negotiateAdbVersion(CarbitWire.ADB_VERSION))
         assertEquals(CarbitWire.ADB_VERSION_SKIP_CHECKSUM, CarbitWire.negotiateAdbVersion(CarbitWire.ADB_VERSION_SKIP_CHECKSUM))
         assertEquals(16384, CarbitWire.negotiateMaxData(16384))
-        assertEquals(0.toByte(), CarbitWire.DEVICE_BANNER.last())
+        assertEquals('d'.code.toByte(), CarbitWire.DEVICE_BANNER.last())
 
         val header = CarbitWire.encodeAdbHeader(CarbitWire.CNXN, CarbitWire.ADB_VERSION, 16384, CarbitWire.DEVICE_BANNER)
         assertEquals(CarbitWire.ADB_HEADER_SIZE, header.size)

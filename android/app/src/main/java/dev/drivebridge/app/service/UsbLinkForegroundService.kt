@@ -103,6 +103,13 @@ class UsbLinkForegroundService : Service() {
             connectionState = app.connectionState,
             logger = app.logger,
         )
+        // Show Android Auto on the car only while its session is really live; otherwise keep the
+        // dashboard up instead of an empty black Android Auto surface.
+        aaServer.onSessionLiveChanged = { live ->
+            val mode = app.connectionState.snapshot.value.displayMode
+            if (live && mode == DisplayMode.DASHBOARD) applyDisplayMode(DisplayMode.ANDROID_AUTO)
+            if (!live && mode == DisplayMode.ANDROID_AUTO) applyDisplayMode(DisplayMode.DASHBOARD)
+        }
         carVideoEncoder = CarVideoEncoder(app.logger)
         carDisplay = CarDisplay(this, app.logger)
         createNotificationChannel()
@@ -316,6 +323,8 @@ class UsbLinkForegroundService : Service() {
         carbitMode = carbit
         carLinkWanted = true
         carLinkLostSinceMs = null
+        aaStartedForLink = false
+        app.connectionState.update { it.copy(displayMode = DisplayMode.DASHBOARD, activeHostedAppPackage = null) }
 
         serviceScope.launch {
             val settings = app.settingsRepository.currentSettings()
@@ -338,12 +347,21 @@ class UsbLinkForegroundService : Service() {
             }
 
             startTelemetryAndMedia()
-            aaServer.start(
-                scope = serviceScope,
-                settingsProvider = { app.settingsRepository.currentSettings() },
-                locationProvider = { readLastKnownLatLng() },
-            )
+            // Carbit screens: Android Auto starts only after the car link is up (see onCaptureConfig),
+            // like Saga Link. Connecting to the phone's AA server during the USB handshake is avoided.
+            if (!carbit) startAndroidAuto()
         }
+    }
+
+    @Volatile private var aaStartedForLink = false
+
+    private fun startAndroidAuto() {
+        aaStartedForLink = true
+        aaServer.start(
+            scope = serviceScope,
+            settingsProvider = { app.settingsRepository.currentSettings() },
+            locationProvider = { readLastKnownLatLng() },
+        )
     }
 
     /** (Re)builds encoder + virtual display at the car's encode size; the car screen shows this display. */
@@ -409,6 +427,13 @@ class UsbLinkForegroundService : Service() {
                     fps = if (config.wantFps > 0) config.wantFps else settingsFps,
                     bitrateBps = if (config.bitRate > 0) config.bitRate else DEFAULT_BITRATE_BPS,
                 )
+                if (!aaStartedForLink) {
+                    aaStartedForLink = true
+                    serviceScope.launch {
+                        delay(2_000L) // let the car settle on the dashboard first
+                        if (activeCarbit === link && carLinkWanted) startAndroidAuto()
+                    }
+                }
             }
 
             override fun onStartVideo(): Boolean {
@@ -532,6 +557,12 @@ class UsbLinkForegroundService : Service() {
                 errorEn = err?.message,
             )
             return
+        }
+        // The car is gone: end the Android Auto session cleanly now (it restarts with the next car link)
+        // instead of retrying against the phone every few seconds while the cable is down.
+        if (aaStartedForLink) {
+            aaStartedForLink = false
+            serviceScope.launch { aaServer.stop() }
         }
         val elapsedS = (now - lostSince) / 1000
         app.connectionState.setPhase(

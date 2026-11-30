@@ -47,7 +47,8 @@ enum class TransportKind {
 data class ConnectionSnapshot(
     val phase: ConnectionPhase = ConnectionPhase.IDLE,
     val wirelessPhase: WirelessPhase = WirelessPhase.IDLE,
-    val displayMode: DisplayMode = DisplayMode.ANDROID_AUTO,
+    // Start on the dashboard; we switch to Android Auto only once its session is live (no black screen).
+    val displayMode: DisplayMode = DisplayMode.DASHBOARD,
     val activeHostedAppPackage: String? = null,
     val transportKind: TransportKind = TransportKind.NONE,
     val aaServerReachable: Boolean = false,

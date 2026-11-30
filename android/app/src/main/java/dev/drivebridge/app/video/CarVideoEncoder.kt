@@ -147,10 +147,8 @@ class CarVideoEncoder(private val logger: DiagnosticLogger) {
             if (includeProfileHints) {
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
-                setInteger(
-                    MediaFormat.KEY_BITRATE_MODE,
-                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
-                )
+                // No forced CBR (Saga Link uses the encoder default): CBR pads static dashboard
+                // frames up to the full bitrate for nothing.
             }
         }
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)

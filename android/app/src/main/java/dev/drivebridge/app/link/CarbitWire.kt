@@ -35,7 +35,8 @@ object CarbitWire {
     const val MIN_CAPTURE_CONFIG_BYTES = 24
 
     /** Null-terminated device banner sent in our CNXN reply (matching host::4XV4\0 framing). */
-    val DEVICE_BANNER: ByteArray = "device::ro.product.name=jadbd\u0000".toByteArray(Charsets.US_ASCII)
+    // Exactly what Saga Link sends (no trailing NUL).
+    val DEVICE_BANNER: ByteArray = "device::ro.product.name=jadbd".toByteArray(Charsets.US_ASCII)
 
     const val SERVICE_MIRROR_DATA = "tcp:10920"
     const val SERVICE_MIRROR_CONTROL = "tcp:10921"

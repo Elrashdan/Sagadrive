@@ -55,8 +55,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.net.BindException
+import java.net.InetAddress
+import java.net.ServerSocket
 
 /** Live checks the wizard uses; everything is re-read whenever the user comes back to the app. */
 object SetupChecks {
@@ -75,12 +76,20 @@ object SetupChecks {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** True when Android Auto's "head unit server" (developer setting) is listening on 127.0.0.1:5277. */
+    /**
+     * True when Android Auto's "head unit server" is listening on 127.0.0.1:5277. Checked by trying
+     * to BIND the port (busy = server running), exactly like Saga Link. Never connect to it just to
+     * check: a probe connection can leave the phone's head-unit server stuck.
+     */
     suspend fun headUnitServerRunning(port: Int = 5277): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 400) }
+        try {
+            ServerSocket(port, 1, InetAddress.getByName("127.0.0.1")).close()
+            false
+        } catch (_: BindException) {
             true
-        }.getOrDefault(false)
+        } catch (_: Throwable) {
+            false
+        }
     }
 }
 
@@ -164,8 +173,7 @@ fun SetupWizardScreen(
     // Poll the Android Auto head-unit server while this screen is visible.
     LaunchedEffect(refreshTick) {
         while (true) {
-            // Stop probing once found, so we don't keep poking the phone's head-unit server.
-            if (!aaServerOk) aaServerOk = SetupChecks.headUnitServerRunning()
+            aaServerOk = SetupChecks.headUnitServerRunning()
             permsOk = SetupChecks.permissionsGranted(context)
             delay(3_000)
         }

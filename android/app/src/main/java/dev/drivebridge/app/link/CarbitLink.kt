@@ -52,7 +52,19 @@ class CarbitLink(
     private val streams = ConcurrentHashMap<Int, Stream>()
     private val nextLocalId = AtomicInteger(1)
     private val timers = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "carbit-timers").apply { isDaemon = true } }
-    private val writerExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "carbit-writer").apply { isDaemon = true } }
+    // Link threads run at display priority (like Saga Link) so the busy dashboard UI cannot starve
+    // the USB replies the car is waiting for.
+    private val writerExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread({ android.os.Process.setThreadPriority(LINK_THREAD_PRIORITY); r.run() }, "carbit-writer").apply { isDaemon = true }
+    }
+
+    // Saga-style counters, logged every 5 s so a field log shows exactly where video stops.
+    private val statRequests = java.util.concurrent.atomic.AtomicLong()
+    private val statSent = java.util.concurrent.atomic.AtomicLong()
+    private val statEmpty = java.util.concurrent.atomic.AtomicLong()
+    private val statEncoded = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var lastCarRxMs = 0L
+    private var statsTask: ScheduledFuture<*>? = null
     private var readThread: Thread? = null
     private var heartbeat: ScheduledFuture<*>? = null
 
@@ -78,6 +90,8 @@ class CarbitLink(
         if (!running.compareAndSet(true, false)) return
         streams.values.toList().forEach { it.closedByRemote() }
         heartbeat?.cancel(false)
+        statsTask?.cancel(false)
+        logStats()
         timers.shutdownNow()
         writerExecutor.shutdownNow()
         transport.close()
@@ -94,6 +108,7 @@ class CarbitLink(
                 codecConfigSent = false
                 return
             }
+            statEncoded.incrementAndGet()
             val stream = dataStream ?: return
             if (waitingForKeyFrame) {
                 if (!isKeyFrame) {
@@ -135,6 +150,10 @@ class CarbitLink(
     // ------------------------------------------------------------------ ADB transport
 
     private fun runLink() {
+        runCatching { android.os.Process.setThreadPriority(LINK_THREAD_PRIORITY) }
+        statsTask = runCatching {
+            timers.scheduleWithFixedDelay({ logStats() }, 5, 5, TimeUnit.SECONDS)
+        }.getOrNull()
         val reason = try {
             transport.open()
             Thread.sleep(300)
@@ -158,6 +177,7 @@ class CarbitLink(
             val count = transport.read(chunk)
             if (count < 0) return "eof"
             if (count == 0) continue
+            lastCarRxMs = System.currentTimeMillis()
             logger.recordSniff(SniffDirection.RX, transport.name, chunk, count)
             buffer += chunk.copyOf(count)
             packets.clear()
@@ -170,8 +190,12 @@ class CarbitLink(
     private fun handlePacket(p: CarbitWire.AdbPacket) {
         when (p.command) {
             CarbitWire.CNXN -> {
-                val version = CarbitWire.negotiateAdbVersion(p.arg0)
-                maxData = CarbitWire.negotiateMaxData(p.arg1)
+                // Saga Link's reply: when the car offers a real maxdata, answer "skip checksum"
+                // (0x01000001) with that maxdata; otherwise plain v1 with 4096.
+                val bigPackets = (p.arg0 == CarbitWire.ADB_VERSION || p.arg0 == CarbitWire.ADB_VERSION_SKIP_CHECKSUM) &&
+                    p.arg1 != CarbitWire.ADB_DEFAULT_MAX_DATA
+                val version = if (bigPackets) CarbitWire.ADB_VERSION_SKIP_CHECKSUM else CarbitWire.ADB_VERSION
+                maxData = if (bigPackets) CarbitWire.negotiateMaxData(p.arg1) else CarbitWire.ADB_DEFAULT_MAX_DATA
                 logger.i(
                     TAG,
                     "CNXN from head unit v=0x${p.arg0.toString(16)} maxdata=${p.arg1} '${ascii(p.payload)}' -> replying v=0x${version.toString(16)} maxdata=$maxData",
@@ -381,6 +405,7 @@ class CarbitLink(
             stream.write(CarbitWire.mirrorMessage(CarbitWire.RLY_UNSUPPORTED))
             return
         }
+        statRequests.incrementAndGet()
         synchronized(frameLock) {
             val frame = pullQueue.pollFirst()
             if (frame != null) {
@@ -395,6 +420,7 @@ class CarbitLink(
                     synchronized(frameLock) {
                         if (framesSent == sentBefore && pendingRequests > 0 && dataStream === stream) {
                             pendingRequests--
+                            statEmpty.incrementAndGet()
                             stream.write(CarbitWire.NO_FRAME)
                         }
                     }
@@ -412,7 +438,22 @@ class CarbitLink(
             stream.write(CarbitWire.videoFrame(frame))
         }
         framesSent++
+        statSent.incrementAndGet()
         logger.recordCarTxFrame()
+    }
+
+    private fun logStats() {
+        val req = statRequests.getAndSet(0)
+        val sent = statSent.getAndSet(0)
+        val empty = statEmpty.getAndSet(0)
+        val enc = statEncoded.getAndSet(0)
+        val backlog = dataStream?.backlogAgeMs() ?: -1
+        val rxAge = if (lastCarRxMs == 0L) -1 else System.currentTimeMillis() - lastCarRxMs
+        logger.i(
+            TAG,
+            "stats 5s: requests=$req sent=$sent empty=$empty encoded=$enc pending=$pendingRequests " +
+                "queued=${pullQueue.size} backlogMs=$backlog lastCarRxMs=$rxAge",
+        )
     }
 
     private fun onPxc(stream: Stream, msg: CarbitWire.PxcMessage) {
@@ -472,5 +513,6 @@ class CarbitLink(
         const val MAX_PULL_QUEUE = 2
         const val MAX_PUSH_LAG_MS = 150L
         const val ENCODER_STALL_MS = 200L
+        const val LINK_THREAD_PRIORITY = -8 // THREAD_PRIORITY_URGENT_DISPLAY, same as Saga Link
     }
 }
