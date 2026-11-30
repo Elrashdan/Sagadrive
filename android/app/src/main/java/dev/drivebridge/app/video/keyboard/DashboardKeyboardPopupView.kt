@@ -115,7 +115,7 @@ class DashboardKeyboardPopupView(
     private fun buildViews() {
         // Translucent tap-outside scrim above the pop-up keyboard sheet
         scrimView = View(context).apply {
-            setBackgroundColor(Color.parseColor("#6604080F"))
+            setBackgroundColor(Color.parseColor("#59000000"))
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
             setOnClickListener {
                 hideAlternatesBar()
@@ -165,7 +165,7 @@ class DashboardKeyboardPopupView(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable("#0F1B2D", dpF(10f), strokeColor = "#243957", strokeWidthPx = 1)
+            background = roundedDrawable("#1B1E22", dpF(10f), strokeColor = "#2A2E34", strokeWidthPx = 1)
             setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
             layoutParams = LinearLayout.LayoutParams(0, actionBtnSize, 1f).apply {
                 setMargins(dp(4f), 0, dp(4f), 0)
@@ -173,7 +173,7 @@ class DashboardKeyboardPopupView(
         }
 
         btnClear = stripActionButton("×", actionBtnSize) { controller.clearText() }
-        btnVoice = stripActionButton("🎤", actionBtnSize, accentFill = "#123244", stroke = COLOR_TEAL) {
+        btnVoice = stripActionButton("🎤", actionBtnSize, accentFill = COLOR_FN, stroke = COLOR_FN) {
             controller.startVoiceDictation(voiceDictation)
         }
         btnHide = stripActionButton("⌄", actionBtnSize) {
@@ -231,7 +231,7 @@ class DashboardKeyboardPopupView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             visibility = View.GONE
-            background = roundedDrawable("#182B45", dpF(10f), strokeColor = COLOR_TEAL, strokeWidthPx = 2)
+            background = roundedDrawable("#1B1E22", dpF(10f), strokeColor = COLOR_TEAL, strokeWidthPx = 2)
             setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -289,7 +289,10 @@ class DashboardKeyboardPopupView(
         lastRenderSignature = sig
 
         val session = state.session
-        val isAr = session.language == KeyboardLanguage.AR
+        // URLs and e-mail addresses are always left-to-right, even while typing on the Arabic layout
+        // (otherwise "https://open.spotify.com/" is shown reordered as "/https://open.spotify.com").
+        val ltrField = session.inputMode == KeyboardInputMode.URL || session.inputMode.name == "EMAIL"
+        val isAr = session.language == KeyboardLanguage.AR && !ltrField
 
         // 1. Preview text with visible cursor marker (`|`) or live dictation partial
         previewTextView.gravity = Gravity.CENTER_VERTICAL or if (isAr) Gravity.END else Gravity.START
@@ -318,12 +321,12 @@ class DashboardKeyboardPopupView(
 
         // Voice button highlight
         btnVoice.background = roundedDrawable(
-            fillHex = if (state.isDictating) COLOR_TEAL else "#123244",
+            fillHex = if (state.isDictating) COLOR_TEAL else COLOR_FN,
             radiusPx = dpF(10f),
-            strokeColor = if (state.isDictating) COLOR_TEXT_PRIMARY else COLOR_TEAL,
+            strokeColor = if (state.isDictating) COLOR_TEXT_PRIMARY else COLOR_FN,
             strokeWidthPx = 2,
         )
-        btnVoice.setTextColor(Color.parseColor(if (state.isDictating) "#031917" else COLOR_TEXT_PRIMARY))
+        btnVoice.setTextColor(Color.parseColor(if (state.isDictating) COLOR_ON_ACCENT else COLOR_TEXT_PRIMARY))
 
         // 2. Driving Safety Banner
         val bannerText = when {
@@ -456,17 +459,17 @@ class DashboardKeyboardPopupView(
 
         val normalFill = when {
             isAccentAction || isCapsActive -> COLOR_TEAL
-            isShiftSingle -> "#183B4A"
-            isSpecial -> "#121E30"
+            isShiftSingle -> "#3A3F47"
+            isSpecial -> COLOR_FN
             else -> COLOR_KEY_BG
         }
-        val pressedFill = if (isAccentAction || isCapsActive) "#2AF2D8" else COLOR_KEY_PRESSED
+        val pressedFill = if (isAccentAction || isCapsActive) COLOR_TEAL else COLOR_KEY_PRESSED
         val strokeHex = when {
             isShiftSingle -> COLOR_TEAL
-            spec.special == SpecialKey.LANGUAGE_TOGGLE -> "#2B4C73"
-            else -> "#23344D"
+            spec.special == SpecialKey.LANGUAGE_TOGGLE -> "#3A3F47"
+            else -> "#30343B"
         }
-        val textColorHex = if (isAccentAction || isCapsActive) "#031917" else COLOR_TEXT_PRIMARY
+        val textColorHex = if (isAccentAction || isCapsActive) COLOR_ON_ACCENT else COLOR_TEXT_PRIMARY
         val radius = dpF(8f)
 
         val tv = TextView(context).apply {
@@ -483,7 +486,7 @@ class DashboardKeyboardPopupView(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             maxLines = 1
-            background = roundedDrawable(normalFill, radius, strokeColor = strokeHex, strokeWidthPx = 1)
+            background = keyDrawable(normalFill, radius, strokeHex)
             setPadding(dp(2f), 0, dp(2f), 0)
         }
 
@@ -491,13 +494,13 @@ class DashboardKeyboardPopupView(
             tv.setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        v.background = roundedDrawable(pressedFill, radius, strokeColor = COLOR_TEAL, strokeWidthPx = 2)
+                        v.background = keyDrawable(pressedFill, radius, COLOR_KEY_EDGE)
                         hideAlternatesBar()
                         startBackspaceRepeat()
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        v.background = roundedDrawable(normalFill, radius, strokeColor = strokeHex, strokeWidthPx = 1)
+                        v.background = keyDrawable(normalFill, radius, strokeHex)
                         stopBackspaceRepeat()
                         true
                     }
@@ -520,15 +523,18 @@ class DashboardKeyboardPopupView(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     longPressTriggered = false
-                    v.background = roundedDrawable(pressedFill, radius, strokeColor = COLOR_TEAL, strokeWidthPx = 2)
+                    v.background = keyDrawable(pressedFill, radius, COLOR_KEY_EDGE)
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    if (spec.special == null) showKeyPreview(v, spec.label)
                     if (spec.alternates.isNotEmpty()) {
                         mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    hideKeyPreview()
                     mainHandler.removeCallbacks(longPressRunnable)
-                    v.background = roundedDrawable(normalFill, radius, strokeColor = strokeHex, strokeWidthPx = 1)
+                    v.background = keyDrawable(normalFill, radius, strokeHex)
                     if (!longPressTriggered) {
                         hideAlternatesBar()
                         handleKeyTap(spec)
@@ -536,8 +542,9 @@ class DashboardKeyboardPopupView(
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    hideKeyPreview()
                     mainHandler.removeCallbacks(longPressRunnable)
-                    v.background = roundedDrawable(normalFill, radius, strokeColor = strokeHex, strokeWidthPx = 1)
+                    v.background = keyDrawable(normalFill, radius, strokeHex)
                     true
                 }
                 else -> false
@@ -582,7 +589,7 @@ class DashboardKeyboardPopupView(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                background = roundedDrawable("#223B5E", dpF(8f), strokeColor = COLOR_TEAL, strokeWidthPx = 1)
+                background = roundedDrawable(COLOR_KEY_BG, dpF(8f), strokeColor = COLOR_TEAL, strokeWidthPx = 1)
                 layoutParams = LinearLayout.LayoutParams(btnSize + dp(8f), btnSize).apply {
                     setMargins(dp(4f), 0, dp(4f), 0)
                 }
@@ -615,8 +622,8 @@ class DashboardKeyboardPopupView(
     private fun stripActionButton(
         label: String,
         sizePx: Int,
-        accentFill: String = "#162438",
-        stroke: String = "#253A57",
+        accentFill: String = COLOR_FN,
+        stroke: String = "#30343B",
         onClick: () -> Unit,
     ): TextView = TextView(context).apply {
         text = label
@@ -629,6 +636,48 @@ class DashboardKeyboardPopupView(
             setMargins(dp(2f), 0, dp(2f), 0)
         }
         setOnClickListener { onClick() }
+    }
+
+
+    /** SwiftKey-style key: flat matte fill with a 1 dp lighter top edge. */
+    private fun keyDrawable(fillHex: String, radiusPx: Float, edgeHex: String): android.graphics.drawable.Drawable {
+        val edge = GradientDrawable().apply { cornerRadius = radiusPx; setColor(Color.parseColor(edgeHex)) }
+        val face = GradientDrawable().apply { cornerRadius = radiusPx; setColor(Color.parseColor(fillHex)) }
+        return android.graphics.drawable.LayerDrawable(arrayOf(edge, face)).apply {
+            setLayerInset(1, 0, dp(1f).coerceAtLeast(1), 0, 0)
+        }
+    }
+
+    private var keyPreview: TextView? = null
+
+    /** Magnified bubble above the pressed key, so the driver sees which key was hit. */
+    private fun showKeyPreview(key: View, label: String) {
+        val bubble = keyPreview ?: TextView(context).apply {
+            setTextColor(Color.parseColor(COLOR_TEXT_PRIMARY))
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = keyDrawable("#3A3F47", dpF(10f), "#4A4F58")
+            elevation = dpF(8f)
+            keyPreview = this
+            this@DashboardKeyboardPopupView.addView(this, LayoutParams(0, 0))
+        }
+        val loc = IntArray(2)
+        val me = IntArray(2)
+        key.getLocationInWindow(loc)
+        getLocationInWindow(me)
+        val w = (key.width * 1.35f).roundToInt()
+        val h = (key.height * 1.45f).roundToInt()
+        bubble.text = label
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+        bubble.layoutParams = LayoutParams(w, h)
+        bubble.translationX = (loc[0] - me[0] + (key.width - w) / 2f).coerceAtLeast(0f)
+        bubble.translationY = (loc[1] - me[1] - h - dp(4f)).toFloat()
+        bubble.visibility = View.VISIBLE
+        bubble.bringToFront()
+    }
+
+    private fun hideKeyPreview() {
+        keyPreview?.visibility = View.GONE
     }
 
     private fun dp(value: Float): Int = uiScale.rawDp(value)
@@ -648,14 +697,18 @@ class DashboardKeyboardPopupView(
     }
 
     companion object {
-        private const val COLOR_SHELL = "#F509111E"
-        private const val COLOR_KEY_BG = "#162133"
-        private const val COLOR_KEY_PRESSED = "#253C5E"
-        private const val COLOR_BORDER = "#23324A"
-        private const val COLOR_TEAL = "#14E0C5"
+        private const val COLOR_SHELL = "#F7141619" // SwiftKey-style matte graphite deck
+        private const val COLOR_KEY_BG = "#22252A"
+        private const val COLOR_KEY_PRESSED = "#3A3F47"
+        private const val COLOR_BORDER = "#24272C"
+        private const val COLOR_FN = "#2E3238"
+        private const val COLOR_KEY_EDGE = "#3A3E45"
+        private val COLOR_TEAL: String get() = dev.drivebridge.app.dashboard.DashboardPrefs.current.accent.hex
+        private val COLOR_ON_ACCENT: String get() =
+            if (dev.drivebridge.app.dashboard.DashboardPrefs.current.accent == dev.drivebridge.app.dashboard.AccentPreset.CRIMSON) "#FFFFFF" else "#0B0C0E"
         private const val COLOR_AMBER = "#F59E0B"
-        private const val COLOR_TEXT_PRIMARY = "#F8FAFC"
-        private const val COLOR_TEXT_MUTED = "#94A3B8"
+        private const val COLOR_TEXT_PRIMARY = "#F3F4F6"
+        private const val COLOR_TEXT_MUTED = "#9BA3AF"
 
         private const val LONG_PRESS_MS = 380L
         private const val BACKSPACE_INITIAL_DELAY_MS = 380L

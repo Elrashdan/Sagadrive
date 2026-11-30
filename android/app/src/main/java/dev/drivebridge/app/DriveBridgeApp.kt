@@ -11,6 +11,7 @@ import dev.drivebridge.app.settings.SettingsRepository
 import dev.drivebridge.app.telemetry.PhoneTelemetryRepository
 import dev.drivebridge.app.update.UpdateChecker
 import dev.drivebridge.app.wireless.WirelessCarManager
+import kotlinx.coroutines.launch
 
 class DriveBridgeApp : Application() {
     lateinit var logger: DiagnosticLogger
@@ -34,6 +35,8 @@ class DriveBridgeApp : Application() {
     lateinit var installedAppsRepository: InstalledAppsRepository
         private set
 
+    @Volatile private var arabicUi: Boolean = true
+
     override fun onCreate() {
         super.onCreate()
         logger = DiagnosticLogger(this)
@@ -46,6 +49,15 @@ class DriveBridgeApp : Application() {
         telemetryRepository = PhoneTelemetryRepository(this, settingsRepository, logger)
         mediaController = MediaSessionController(this, logger)
         installedAppsRepository = InstalledAppsRepository(this, logger)
+
+        // Dashboard look, internet radio and road-safety (speed limit + cameras) are app-wide:
+        // the car dashboard, the Android Auto overlay and the phone screens all share them.
+        dev.drivebridge.app.dashboard.DashboardPrefs.init(this)
+        dev.drivebridge.app.radio.RadioEngine.init(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default).launch {
+            settingsRepository.settingsFlow.collect { arabicUi = it.language == dev.drivebridge.app.settings.AppLanguage.AR }
+        }
+        dev.drivebridge.app.safety.RoadSafetyEngine.start(this, { telemetryRepository.state.value }, { arabicUi })
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->

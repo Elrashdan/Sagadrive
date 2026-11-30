@@ -1,0 +1,389 @@
+package dev.drivebridge.app.video
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import dev.drivebridge.app.R
+import dev.drivebridge.app.dashboard.DashboardPrefs
+import dev.drivebridge.app.dashboard.Tokens
+import dev.drivebridge.app.video.keyboard.CarDashboardWebView
+import dev.drivebridge.app.video.keyboard.DashboardKeyboardController
+import dev.drivebridge.app.video.keyboard.KeyboardActionKind
+import dev.drivebridge.app.video.keyboard.KeyboardInputMode
+
+/**
+ * Chrome-style multi-tab browser for the car screen: a tab strip (favicon, title, ×, +), a
+ * toolbar merged with the active tab (back, forward, reload, omnibox, bookmark star), a thin
+ * accent progress line, and a bookmarks bar. The omnibox is always left-to-right so URLs typed
+ * on the Arabic keyboard keep their order.
+ */
+@SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
+class ChromeBrowserPanel(
+    private val kit: CarKit,
+    private val isAr: Boolean,
+    private val keyboard: DashboardKeyboardController,
+) : LinearLayout(kit.context) {
+
+    private class Tab(val web: CarDashboardWebView) {
+        var title: String = ""
+        var icon: Bitmap? = null
+        var desktop: Boolean = false
+    }
+
+    private val tabs = ArrayList<Tab>()
+    private var active = -1
+    private val chromeBg = Color.parseColor("#2B2E33") // toolbar + active tab (one surface)
+    private val stripBg = Color.parseColor("#1C1E21")
+
+    private val tabStrip = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.BOTTOM }
+    private val webHost = FrameLayout(context)
+    private val omnibox: EditText
+    private val loadBar: ProgressBar
+    private val btnBack: ImageView
+    private val btnFwd: ImageView
+    private val btnStar: ImageView
+    private val bookmarksBar = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    private val bookmarksScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+    private val prefs = context.getSharedPreferences("car_browser", Context.MODE_PRIVATE)
+
+    init {
+        orientation = VERTICAL
+        // The browser is a left-to-right surface: tabs, arrows and URLs keep Chrome's layout in Arabic too.
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        background = kit.rounded(stripBg, 20f)
+        clipToOutline = true
+        outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+
+        // ---- Tab strip
+        val stripRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(kit.dp(8f), kit.dp(6f), kit.dp(8f), 0)
+        }
+        val stripScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(tabStrip) }
+        stripRow.addView(stripScroll, LayoutParams(0, kit.dp(40f), 1f))
+        stripRow.addView(ImageView(context).apply {
+            setImageResource(R.drawable.ic_pd_add)
+            setColorFilter(Color.parseColor(Tokens.TEXT_2))
+            val p = kit.dp(8f); setPadding(p, p, p, p)
+            setOnClickListener { newTab("https://www.google.com") }
+        }, LayoutParams(kit.dp(40f), kit.dp(40f)))
+        addView(stripRow)
+
+        // ---- Toolbar (same colour as the active tab, so they read as one piece)
+        val toolbar = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(chromeBg)
+            setPadding(kit.dp(6f), kit.dp(6f), kit.dp(6f), kit.dp(6f))
+        }
+        btnBack = toolButton(R.drawable.ic_pd_arrow_back) { current()?.web?.let { if (it.canGoBack()) it.goBack() } }
+        btnFwd = toolButton(R.drawable.ic_pd_arrow_forward) { current()?.web?.let { if (it.canGoForward()) it.goForward() } }
+        toolbar.addView(btnBack)
+        toolbar.addView(btnFwd)
+        toolbar.addView(toolButton(R.drawable.ic_pd_refresh) { current()?.web?.reload() })
+        omnibox = EditText(context).apply {
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor(Tokens.TEXT_2))
+            hint = if (isAr) "ابحث في Google أو اكتب عنوان" else "Search Google or type a URL"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            showSoftInputOnFocus = false
+            // Forced LTR: typing "/" on the Arabic layout must not reorder the URL.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_LTR
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            background = kit.rounded(Color.parseColor("#1C1E21"), 20f)
+            setPadding(kit.dp(16f), 0, kit.dp(16f), 0)
+        }
+        keyboard.attachEditText(
+            editText = omnibox,
+            inputMode = KeyboardInputMode.URL,
+            actionKind = KeyboardActionKind.GO,
+            hint = omnibox.hint.toString(),
+            onSubmit = { raw -> navigate(raw) },
+        )
+        toolbar.addView(omnibox, LayoutParams(0, kit.dp(40f), 1f).apply { setMargins(kit.dp(6f), 0, kit.dp(6f), 0) })
+        btnStar = toolButton(R.drawable.ic_pd_star) { toggleBookmark() }
+        toolbar.addView(btnStar)
+        addView(toolbar)
+
+        loadBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(kit.accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(chromeBg)
+            visibility = View.INVISIBLE
+        }
+        addView(loadBar, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(3f)).apply { topMargin = -kit.dp(1f) })
+
+        bookmarksScroll.addView(bookmarksBar)
+        bookmarksScroll.setBackgroundColor(chromeBg)
+        bookmarksScroll.setPadding(kit.dp(8f), 0, kit.dp(8f), kit.dp(4f))
+        addView(bookmarksScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        renderBookmarks()
+
+        addView(webHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+    }
+
+    private fun toolButton(res: Int, onClick: () -> Unit) = ImageView(context).apply {
+        setImageResource(res)
+        setColorFilter(Color.WHITE)
+        val p = kit.dp(10f); setPadding(p, p, p, p)
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT) }
+        layoutParams = LayoutParams(kit.dp(44f), kit.dp(44f))
+        setOnClickListener { onClick() }
+    }
+
+    private fun current(): Tab? = tabs.getOrNull(active)
+
+    // ------------------------------------------------------------------ public API
+
+    /** Opens [url] in the current tab (or a new one). [desktop] = desktop site (Spotify, Anghami…). */
+    fun open(url: String, desktop: Boolean = false, inNewTab: Boolean = false) {
+        if (tabs.isEmpty() || inNewTab) newTab(url, desktop) else {
+            val t = current() ?: return
+            if (t.desktop != desktop) { t.desktop = desktop; applyUa(t) }
+            navigate(url)
+        }
+    }
+
+    fun ensureTab() {
+        if (tabs.isEmpty()) newTab("https://www.google.com")
+    }
+
+    fun canGoBack(): Boolean = current()?.web?.canGoBack() == true
+    fun goBack() { current()?.web?.goBack() }
+
+    fun pauseAll() {
+        tabs.forEach { runCatching { it.web.stopLoading() } }
+    }
+
+    // ------------------------------------------------------------------ tabs
+
+    private fun newTab(url: String, desktop: Boolean = false) {
+        if (tabs.size >= 6) closeTab(0)
+        val web = buildWebView()
+        val tab = Tab(web).apply { this.desktop = desktop }
+        tabs.add(tab)
+        applyUa(tab)
+        webHost.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        select(tabs.size - 1)
+        navigate(url)
+    }
+
+    private fun closeTab(i: Int) {
+        val t = tabs.getOrNull(i) ?: return
+        runCatching { t.web.stopLoading(); t.web.destroy() }
+        webHost.removeView(t.web)
+        tabs.removeAt(i)
+        if (tabs.isEmpty()) { active = -1; newTab("https://www.google.com"); return }
+        select(active.coerceAtMost(tabs.size - 1).let { if (i < active) it - 1 else it }.coerceIn(0, tabs.size - 1))
+    }
+
+    private fun select(i: Int) {
+        active = i
+        tabs.forEachIndexed { idx, t -> t.web.visibility = if (idx == i) View.VISIBLE else View.GONE }
+        omnibox.setText(current()?.web?.url.orEmpty())
+        renderTabs()
+        updateNavButtons()
+    }
+
+    private fun renderTabs() {
+        tabStrip.removeAllViews()
+        tabs.forEachIndexed { i, t ->
+            val on = i == active
+            val pill = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                // Active tab: rounded top corners only, same fill as the toolbar → seamless merge.
+                background = GradientDrawable().apply {
+                    val r = kit.dpF(12f)
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setColor(if (on) chromeBg else Color.TRANSPARENT)
+                }
+                setPadding(kit.dp(12f), 0, kit.dp(4f), 0)
+                addView(ImageView(context).apply {
+                    if (t.icon != null) setImageBitmap(t.icon) else { setImageResource(R.drawable.ic_pd_search); setColorFilter(Color.parseColor(Tokens.TEXT_2)) }
+                }, LayoutParams(kit.dp(16f), kit.dp(16f)).apply { marginEnd = kit.dp(8f) })
+                addView(kit.text(t.title.ifBlank { hostOf(t.web.url) }, 13f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2)),
+                    LayoutParams(kit.dp(118f), LayoutParams.WRAP_CONTENT))
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_pd_close)
+                    setColorFilter(Color.parseColor(Tokens.TEXT_2))
+                    val p = kit.dp(9f); setPadding(p, p, p, p)
+                    setOnClickListener { closeTab(i) }
+                }, LayoutParams(kit.dp(34f), kit.dp(34f)))
+                setOnClickListener { select(i) }
+            }
+            tabStrip.addView(pill, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(40f)).apply { marginEnd = kit.dp(2f) })
+        }
+    }
+
+    private fun hostOf(url: String?): String = runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull().orEmpty()
+        .ifBlank { if (isAr) "تبويب جديد" else "New tab" }
+
+    private fun updateNavButtons() {
+        val w = current()?.web
+        btnBack.alpha = if (w?.canGoBack() == true) 1f else 0.35f
+        btnFwd.alpha = if (w?.canGoForward() == true) 1f else 0.35f
+        val bookmarked = bookmarks().contains(w?.url.orEmpty())
+        btnStar.setImageResource(if (bookmarked) R.drawable.ic_pd_star_filled else R.drawable.ic_pd_star)
+        btnStar.setColorFilter(if (bookmarked) kit.accent else Color.WHITE)
+    }
+
+    fun navigate(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        keyboard.hide()
+        val target = when {
+            trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> trimmed
+            trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
+            else -> "https://www.google.com/search?q=${Uri.encode(trimmed)}"
+        }
+        omnibox.setText(target)
+        current()?.web?.loadUrl(target)
+    }
+
+    // ------------------------------------------------------------------ bookmarks
+
+    private fun bookmarks(): List<String> = prefs.getString("bookmarks", null)?.split('\n')?.filter { it.isNotBlank() }
+        ?: listOf("https://www.google.com/maps", "https://m.youtube.com", "https://open.spotify.com", "https://ar.wikipedia.org")
+
+    private fun toggleBookmark() {
+        val url = current()?.web?.url ?: return
+        val list = bookmarks().toMutableList()
+        if (!list.remove(url)) list.add(url)
+        prefs.edit().putString("bookmarks", list.joinToString("\n")).apply()
+        renderBookmarks()
+        updateNavButtons()
+    }
+
+    private fun renderBookmarks() {
+        bookmarksBar.removeAllViews()
+        bookmarks().take(10).forEach { url ->
+            bookmarksBar.addView(kit.text(hostOf(url), 12f, Color.parseColor(Tokens.TEXT)).apply {
+                gravity = Gravity.CENTER
+                setPadding(kit.dp(12f), 0, kit.dp(12f), 0)
+                background = kit.rounded(Color.argb(30, 255, 255, 255), 14f)
+                setOnClickListener { navigate(url) }
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(30f)).apply { marginEnd = kit.dp(6f) })
+        }
+        bookmarksScroll.visibility = if (bookmarksBar.childCount == 0) View.GONE else View.VISIBLE
+    }
+
+    // ------------------------------------------------------------------ WebView
+
+    private fun applyUa(t: Tab) {
+        val s = t.web.settings
+        val base = WebSettings.getDefaultUserAgent(context)
+        s.userAgentString = when {
+            t.desktop -> DESKTOP_UA
+            // Unlock: a plain Chrome-for-Android UA (no "; wv" WebView marker) so sites don't restrict playback.
+            DashboardPrefs.current.youtubeUnlock -> base.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
+            else -> null
+        }
+    }
+
+    private fun buildWebView(): CarDashboardWebView = CarDashboardWebView(context).apply {
+        setBackgroundColor(Color.parseColor("#0E0F11"))
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        keyboard.attachWebView(this)
+        val self = this
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (current()?.web !== self) return
+                loadBar.progressTintList = android.content.res.ColorStateList.valueOf(kit.accent)
+                loadBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.INVISIBLE
+                loadBar.progress = newProgress
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                tabs.firstOrNull { it.web === self }?.title = title.orEmpty()
+                renderTabs()
+            }
+
+            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                tabs.firstOrNull { it.web === self }?.icon = icon
+                renderTabs()
+            }
+
+            // Spotify / Anghami web players need protected media (Widevine).
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                val wanted = request?.resources ?: return
+                val ok = wanted.filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
+                if (ok.isNotEmpty()) request.grant(ok.toTypedArray()) else request.deny()
+            }
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (DashboardPrefs.current.youtubeUnlock) view?.evaluateJavascript(KEEP_PLAYING_JS, null)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (current()?.web === self && !url.isNullOrBlank()) omnibox.setText(url)
+                if (view != null) {
+                    keyboard.injectWebViewInputBridge(view)
+                    if (DashboardPrefs.current.youtubeUnlock) view.evaluateJavascript(KEEP_PLAYING_JS, null)
+                }
+                updateNavButtons()
+                renderTabs()
+            }
+        }
+    }
+
+    companion object {
+        const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+
+        /** Page always reports itself visible and focused, so YouTube does not pause in the background. */
+        const val KEEP_PLAYING_JS = """
+            (function(){
+              if (window.__pddKeepPlaying) return; window.__pddKeepPlaying = true;
+              try {
+                Object.defineProperty(document, 'hidden', {get: function(){return false;}, configurable: true});
+                Object.defineProperty(document, 'visibilityState', {get: function(){return 'visible';}, configurable: true});
+                Object.defineProperty(document, 'webkitVisibilityState', {get: function(){return 'visible';}, configurable: true});
+                document.hasFocus = function(){ return true; };
+              } catch (e) {}
+              var stop = function(e){ e.stopImmediatePropagation(); };
+              document.addEventListener('visibilitychange', stop, true);
+              document.addEventListener('webkitvisibilitychange', stop, true);
+              window.addEventListener('pagehide', stop, true);
+              window.addEventListener('blur', stop, true);
+            })();
+        """
+    }
+}

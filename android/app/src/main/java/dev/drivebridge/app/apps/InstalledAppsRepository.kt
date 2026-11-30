@@ -158,7 +158,7 @@ class InstalledAppsRepository(
             }.getOrDefault(packageName)
 
         val isVideo = MediaSessionController.isVideoPackage(packageName)
-        if (isVideo && settings.drivingSafetyVideoLock && currentSpeedKmh >= settings.drivingSafetySpeedKmh) {
+        if (isVideo && settings.drivingSafetyVideoLock && !dev.drivebridge.app.dashboard.DashboardPrefs.current.youtubeUnlock && currentSpeedKmh >= settings.drivingSafetySpeedKmh) {
             logger.i("AppLauncher", "Blocked video app $packageName at $currentSpeedKmh km/h (limit ${settings.drivingSafetySpeedKmh})")
             return AppLaunchResult.BlockedByDrivingSafety(packageName, label, settings.drivingSafetySpeedKmh)
         }

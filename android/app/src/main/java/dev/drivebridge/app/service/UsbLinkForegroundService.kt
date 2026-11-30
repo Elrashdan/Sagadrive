@@ -85,6 +85,8 @@ class UsbLinkForegroundService : Service() {
 
     // A touch that started on the mode-switch button is not forwarded to Android Auto.
     private var swallowingTouch = false
+    // A touch that started on an overlay (radio capsule, radar banner) over Android Auto.
+    private var overlayTouch = false
 
     // Car-link auto-reconnect (like the original app: keep trying for 120 s).
     @Volatile private var carLinkWanted = false
@@ -127,7 +129,7 @@ class UsbLinkForegroundService : Service() {
                 val settings = cachedSettings
                 val pausedApp = app.mediaController.enforceDrivingSafetyVideoPause(
                     speedKmh = tel.speedKmh,
-                    lockEnabled = settings.drivingSafetyVideoLock,
+                    lockEnabled = settings.drivingSafetyVideoLock && !dev.drivebridge.app.dashboard.DashboardPrefs.current.youtubeUnlock,
                     thresholdKmh = settings.drivingSafetySpeedKmh,
                 )
                 if (pausedApp != null) {
@@ -602,7 +604,15 @@ class UsbLinkForegroundService : Service() {
         }
 
         if (mode != DisplayMode.ANDROID_AUTO) return
-        val point = CarScreenGeometry.displayToVideo(x, y, displayWidth, displayHeight, aaWidth, aaHeight, fillMode)
+        // Radio capsule / radar banner / notification pill over Android Auto: a gesture that STARTS
+        // on one of them is handled by the overlay; everything else still goes to Android Auto.
+        if (action == 0) overlayTouch = carDisplay.aaOverlayHit(x, y)
+        if (overlayTouch) {
+            carDisplay.dispatchCarTouch(x, y, action)
+            if (action == 1) overlayTouch = false
+            return
+        }
+        val point =CarScreenGeometry.displayToVideo(x, y, displayWidth, displayHeight, aaWidth, aaHeight, fillMode)
         aaServer.sendTouch(point.x, point.y, action)
     }
 

@@ -1,0 +1,262 @@
+package dev.drivebridge.app.video
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.text.TextUtils
+import android.util.LruCache
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import dev.drivebridge.app.dashboard.AccentPreset
+import dev.drivebridge.app.dashboard.DashboardPrefs
+import dev.drivebridge.app.dashboard.Tokens
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import kotlin.math.sin
+
+/**
+ * Shared building blocks for the car screens (Settings, Media, Browser, Notifications, overlays),
+ * so every panel uses the same glass, type sizes, radii and accent.
+ */
+class CarKit(
+    val context: Context,
+    private val scaleProvider: () -> CarScreenGeometry.DashboardUiScale,
+    val glass: GlassSource?,
+    private val rootProvider: () -> View?,
+) {
+    fun dp(v: Float): Int = scaleProvider().rawDp(v)
+    fun dpF(v: Float): Float = v * scaleProvider().dpScale
+
+    val accent: Int get() = DashboardPrefs.current.accent.color
+    val accentHex: String get() = DashboardPrefs.current.accent.hex
+    val onAccent: Int get() = if (DashboardPrefs.current.accent == AccentPreset.CRIMSON) Color.WHITE else Color.parseColor("#0B0C0E")
+
+    /** Glass over the wallpaper (dashboard), or dark translucent glass when there is none (over Android Auto). */
+    fun glassBg(host: View, radiusDp: Float, strong: Boolean = false): android.graphics.drawable.Drawable {
+        val src = glass
+        return if (src != null) {
+            GlassDrawable(host, src, rootProvider, dpF(radiusDp), tintProvider = {
+                val a = DashboardPrefs.current.glassTintAlpha + if (strong) 40 else 0
+                Color.argb(a.coerceAtMost(240), 16, 18, 24)
+            })
+        } else {
+            GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(235, 34, 37, 44), Color.argb(235, 18, 20, 24)),
+            ).apply {
+                cornerRadius = dpF(radiusDp)
+                setStroke(1, Color.argb(70, 255, 255, 255))
+            }
+        }
+    }
+
+    fun rounded(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dpF(radiusDp)
+        setColor(color)
+        if (stroke != null) setStroke(dp(1f).coerceAtLeast(1), stroke)
+    }
+
+    fun text(value: CharSequence = "", sp: Float = 15f, color: Int = Color.parseColor(Tokens.TEXT), bold: Boolean = false, lines: Int = 1): TextView =
+        TextView(context).apply {
+            text = value
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            maxLines = lines
+            ellipsize = TextUtils.TruncateAt.END
+        }
+
+    fun secondary(value: CharSequence, sp: Float = 13f, lines: Int = 2) = text(value, sp, Color.parseColor(Tokens.TEXT_2), lines = lines)
+
+    /** Pill button. [filled] = accent fill (primary action), otherwise glass-grey. */
+    fun pill(label: String, filled: Boolean = false, heightDp: Float = 44f, onClick: () -> Unit): TextView =
+        text(label, 14f, if (filled) onAccent else Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(18f), 0, dp(18f), 0)
+            background = if (filled) rounded(accent, heightDp / 2f) else rounded(Color.argb(46, 255, 255, 255), heightDp / 2f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(heightDp))
+            setOnClickListener { onClick() }
+        }
+
+    fun iconButton(res: Int, sizeDp: Float, tint: Int = Color.WHITE, fill: Int? = null, onClick: () -> Unit): ImageView =
+        ImageView(context).apply {
+            setImageResource(res)
+            setColorFilter(tint)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            background = if (fill != null) rounded(fill, sizeDp / 2f) else rounded(Color.argb(40, 255, 255, 255), sizeDp / 2f)
+            val pad = dp(sizeDp * 0.25f)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+            setOnClickListener { onClick() }
+        }
+
+    /** Row: title + optional subtitle on the start side, a switch drawn on the end side. */
+    fun toggleRow(title: String, subtitle: String?, checked: () -> Boolean, onToggle: (Boolean) -> Unit): LinearLayout {
+        val sw = SwitchView(context, this)
+        val row = settingRow(title, subtitle, sw)
+        sw.checked = checked()
+        row.setOnClickListener {
+            val v = !sw.checked
+            sw.checked = v
+            onToggle(v)
+        }
+        return row
+    }
+
+    fun settingRow(title: String, subtitle: String?, trailing: View?): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(60f)
+        setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
+        val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text(title, 16f, bold = true))
+        if (!subtitle.isNullOrBlank()) col.addView(secondary(subtitle, 13f, 3))
+        addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (trailing != null) addView(trailing)
+    }
+
+    /** Grouped glass card holding rows, separated by hairlines (iOS-settings style). */
+    fun group(vararg rows: View): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = glassBg(this, 18f)
+        rows.forEachIndexed { i, r ->
+            if (i > 0) addView(View(context).apply { setBackgroundColor(Color.argb(30, 255, 255, 255)) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16f) })
+            addView(r)
+        }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(14f)
+        }
+    }
+
+    fun sectionLabel(label: String): TextView = secondary(label, 13f, 1).apply {
+        setPadding(dp(8f), dp(2f), dp(8f), dp(6f))
+    }
+
+    /** Segmented control: equal-width options, the selected one filled with the accent. */
+    fun segmented(options: List<String>, selected: () -> Int, onSelect: (Int) -> Unit): LinearLayout {
+        val bar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(Color.argb(40, 255, 255, 255), 20f)
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+        }
+        fun render() {
+            for (i in 0 until bar.childCount) {
+                val tv = bar.getChildAt(i) as TextView
+                val on = i == selected()
+                tv.background = if (on) rounded(accent, 17f) else null
+                tv.setTextColor(if (on) onAccent else Color.WHITE)
+            }
+        }
+        options.forEachIndexed { i, label ->
+            bar.addView(text(label, 14f, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12f), 0, dp(12f), 0)
+                setOnClickListener { onSelect(i); render() }
+            }, LinearLayout.LayoutParams(0, dp(38f), 1f))
+        }
+        render()
+        return bar
+    }
+
+    fun slider(value: Float, onChange: (Float) -> Unit): SeekBar = SeekBar(context).apply {
+        max = 100
+        progress = (value * 100).toInt()
+        progressTintList = ColorStateList.valueOf(accent)
+        thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        progressBackgroundTintList = ColorStateList.valueOf(Color.argb(70, 255, 255, 255))
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) { if (fromUser) onChange(p / 100f) }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+    }
+}
+
+/** iOS-style switch drawn in code (track + knob), coloured with the accent when on. */
+class SwitchView(context: Context, private val kit: CarKit) : View(context) {
+    var checked = false
+        set(v) { field = v; invalidate() }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        layoutParams = LinearLayout.LayoutParams(kit.dp(52f), kit.dp(32f))
+        isClickable = false
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat()
+        val w = width.toFloat()
+        p.color = if (checked) kit.accent else Color.argb(80, 255, 255, 255)
+        canvas.drawRoundRect(RectF(0f, 0f, w, h), h / 2, h / 2, p)
+        p.color = Color.WHITE
+        val r = h / 2 - kit.dpF(3f)
+        canvas.drawCircle(if (checked) w - h / 2 else h / 2, h / 2, r, p)
+    }
+}
+
+/** Animated equaliser bars (decorative: moves while audio is playing, rests when paused). */
+class EqualizerBarsView(context: Context, private val bars: Int = 4) : View(context) {
+    var playing = false
+        set(v) { field = v; invalidate() }
+    var color: Int = Color.WHITE
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val start = System.currentTimeMillis()
+
+    override fun onDraw(canvas: Canvas) {
+        p.color = color
+        val gap = width / (bars * 3f)
+        val bw = (width - gap * (bars - 1)) / bars
+        val t = (System.currentTimeMillis() - start) / 1000.0
+        for (i in 0 until bars) {
+            val level = if (playing) (0.35 + 0.65 * (0.5 + 0.5 * sin(t * (5.0 + i * 1.7) + i * 1.3))).toFloat() else 0.22f
+            val bh = height * level
+            val x = i * (bw + gap)
+            canvas.drawRoundRect(RectF(x, height - bh, x + bw, height.toFloat()), bw / 2, bw / 2, p)
+        }
+        if (playing) postInvalidateDelayed(70L)
+    }
+}
+
+/** Small async loader for station logos / favicons, cached in memory. */
+object LogoLoader {
+    private val cache = LruCache<String, Bitmap>(64)
+    private val pool = Executors.newFixedThreadPool(2)
+    private val main = Handler(Looper.getMainLooper())
+
+    fun load(url: String, into: ImageView) {
+        into.tag = url
+        if (url.isBlank()) { into.setImageDrawable(null); return }
+        cache.get(url)?.let { into.setImageBitmap(it); return }
+        into.setImageDrawable(null)
+        pool.execute {
+            val bmp = runCatching {
+                val c = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5_000; readTimeout = 7_000
+                    setRequestProperty("User-Agent", "ProtonDirectDrive/1.6")
+                }
+                c.inputStream.use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+            if (bmp != null) {
+                cache.put(url, bmp)
+                main.post { if (into.tag == url) into.setImageBitmap(bmp) }
+            }
+        }
+    }
+}

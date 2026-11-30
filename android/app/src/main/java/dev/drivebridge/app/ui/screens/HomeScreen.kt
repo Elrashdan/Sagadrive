@@ -217,14 +217,13 @@ fun HomeScreen(
             if (state == HomeState.WORKING) SecondaryButton(t("إلغاء", "Cancel"), onDisconnect)
         }
 
+        // Dashboard preview, wallpaper & theme, radio stations, speed cameras, YouTube unlock
+        CompanionSections(isArabic, onOpenDashboardPreview, onPickWallpaperFromGallery, onUsePhoneWallpaper)
+
         Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             LinkText(t("شاشة لاسلكية", "Wireless screen"), Icons.Rounded.Wifi, onOpenNearby)
-            LinkText(t("معاينة الداشبورد", "Dashboard preview"), Icons.Rounded.Map, onOpenDashboardPreview)
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            LinkText(t("خلفية الداشبورد", "Dashboard wallpaper"), Icons.Rounded.Wallpaper) { showWallpapers = true }
+            LinkText(t("خلفية من الموبايل", "Phone wallpaper"), Icons.Rounded.Wallpaper) { showWallpapers = true }
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -245,37 +244,8 @@ private fun ConnectedBody(
     fun t(ar: String, en: String) = if (isArabic) ar else en
     val showingAa = snapshot.displayMode == DisplayMode.ANDROID_AUTO
 
-    // What the car shows right now
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Px.Card)
-            .padding(8.dp),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(Color(0xFF0A0C0D))
-                .border(1.dp, Px.Line, RoundedCornerShape(13.dp))
-                .clickable { onOpenCarPreview() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (showingAa) Icons.Rounded.Map else Icons.Rounded.Tv, null, tint = Px.Blue, modifier = Modifier.size(30.dp))
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(if (showingAa) t("أندرويد أوتو", "Android Auto") else t("داشبورد بروتون", "Proton dashboard"), color = Px.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text(
-                        t("على شاشة العربية · ${snapshot.carWidth}×${snapshot.carHeight}", "On the car screen · ${snapshot.carWidth}×${snapshot.carHeight}"),
-                        color = Px.Muted, fontSize = 12.sp,
-                    )
-                }
-            }
-        }
-    }
+    // Live link: car screen + Android Auto + video rate
+    ConnectionHeroCard(isArabic, snapshot)
 
     Spacer(Modifier.height(10.dp))
     // Segmented switch: Android Auto | Dashboard

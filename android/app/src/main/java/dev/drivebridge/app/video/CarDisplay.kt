@@ -30,6 +30,7 @@ import dev.drivebridge.app.video.keyboard.DashboardKeyboardPopupView
 import dev.drivebridge.app.video.keyboard.KeyboardActionKind
 import dev.drivebridge.app.video.keyboard.KeyboardInputMode
 import dev.drivebridge.app.video.keyboard.KeyboardLanguage
+import kotlinx.coroutines.launch
 
 /**
  * Presentation rendering decoded Android Auto H.264 video onto the VirtualDisplay.
@@ -40,10 +41,15 @@ class AaCarPresentation(
     private val fillMode: FillMode,
     private val aaWidth: Int,
     private val aaHeight: Int,
+    private val isArabic: Boolean,
     private val onVideoSurfaceReady: (Surface?) -> Unit,
 ) : Presentation(outerContext, display) {
 
     private var keyboardOverlay: TouchKeyboardView? = null
+    private var overlayLayer: AaOverlayLayer? = null
+
+    /** Called from the car-link thread: does this touch belong to a capsule/banner over Android Auto? */
+    fun overlayHit(x: Int, y: Int): Boolean = overlayLayer?.hitTest(x, y) == true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +99,11 @@ class AaCarPresentation(
                 topMargin = button.top
             },
         )
+        // Radio capsule, radar warning and notification pill float above the Android Auto video.
+        val scale = CarScreenGeometry.computeDashboardUiScale(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        overlayLayer = AaOverlayLayer(context, isArabic, scale).also {
+            root.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
         setContentView(root)
     }
 
@@ -139,11 +150,53 @@ class DashboardPresentation(
 
     var dashboardView: InfotainmentDashboardView? = null
         private set
+    private var stopPrefs: (() -> Unit)? = null
+    private var builtDock = dev.drivebridge.app.dashboard.DashboardPrefs.current.dockSide
+    private var builtScale = dev.drivebridge.app.dashboard.DashboardPrefs.current.textScale
+    private var builtRevision = dev.drivebridge.app.dashboard.DashboardPrefs.current.uiRevision
+    private var builtLang: dev.drivebridge.app.settings.AppLanguage? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        build(InfotainmentTab.COCKPIT)
+        // Dock side or text size changed (car Settings or phone): rebuild the dashboard in place.
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            dev.drivebridge.app.dashboard.DashboardPrefs.state.collect { p ->
+                if (p.dockSide != builtDock || p.textScale != builtScale || p.uiRevision != builtRevision) {
+                    builtDock = p.dockSide
+                    builtScale = p.textScale
+                    builtRevision = p.uiRevision
+                    build(InfotainmentTab.SETTINGS)
+                }
+            }
+        }
+        // Interface language changed on the phone (ع/EN): rebuild in the new language.
+        val langJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            while (true) {
+                kotlinx.coroutines.delay(1_000L)
+                val lang = settingsProvider().language
+                if (lang != builtLang) build(InfotainmentTab.COCKPIT)
+            }
+        }
+        stopPrefs = { job.cancel(); langJob.cancel() }
+    }
+
+    override fun onStop() {
+        stopPrefs?.invoke()
+        stopPrefs = null
+        super.onStop()
+    }
+
+    private fun build(initialTab: InfotainmentTab) {
+        builtLang = settingsProvider().language
+        // Text size from the dashboard settings scales every sp on the car screen.
+        val cfg = android.content.res.Configuration(context.resources.configuration).apply {
+            fontScale = dev.drivebridge.app.dashboard.DashboardPrefs.current.textScale
+        }
+        val scaled = android.view.ContextThemeWrapper(context, context.theme).apply { applyOverrideConfiguration(cfg) }
         val view = InfotainmentDashboardView(
-            context = context,
+            context = scaled,
+            initialTab = initialTab,
             telemetryRepository = telemetryRepository,
             mediaController = mediaController,
             appsRepository = appsRepository,
@@ -240,7 +293,7 @@ class CarDisplay(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var virtualDisplay: VirtualDisplay? = null
-    private var activePresentation: Presentation? = null
+    @Volatile private var activePresentation: Presentation? = null
     private var activeMode: DisplayMode = DisplayMode.ANDROID_AUTO
     private var aaWidth: Int = 800
     private var aaHeight: Int = 480
@@ -347,6 +400,7 @@ class CarDisplay(
                     fillMode = fillMode,
                     aaWidth = aaWidth,
                     aaHeight = aaHeight,
+                    isArabic = settingsProvider().language == dev.drivebridge.app.settings.AppLanguage.AR,
                     onVideoSurfaceReady = onAaSurfaceReady,
                 )
                 DisplayMode.DASHBOARD -> {
@@ -412,6 +466,9 @@ class CarDisplay(
             event.recycle()
         }
     }
+
+    /** True when a car touch lands on a capsule/banner drawn over Android Auto. Thread-safe. */
+    fun aaOverlayHit(x: Int, y: Int): Boolean = (activePresentation as? AaCarPresentation)?.overlayHit(x, y) == true
 
     fun showDashboardBanner(message: String, fallbackPackage: String? = null) {
         mainHandler.post {
