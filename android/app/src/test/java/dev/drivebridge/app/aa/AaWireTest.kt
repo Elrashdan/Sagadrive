@@ -57,7 +57,17 @@ class AaWireTest {
 
     @Test
     fun microphoneAnswerCarriesBothRequiredFields() {
-        org.junit.Assert.assertArrayEquals(byteArrayOf(0x08, 0, 0x10, 0), AaProtobuf.buildMicResponse())
+        org.junit.Assert.assertArrayEquals(byteArrayOf(0x08, 0, 0x10, 1), AaProtobuf.buildMicResponse())
+    }
+
+    @Test
+    fun microphoneSendsOnlyInsideThePhonesWindow() {
+        val w = MicWindow().apply { reset(2) }
+        val c = (1..8).map { byteArrayOf(it.toByte()) }
+        assertTrue(w.offer(c[0]) === c[0] && w.offer(c[1]) === c[1])
+        c.drop(2).forEach { assertEquals(null, w.offer(it)) } // window full: 4 wait, oldest 2 dropped
+        assertEquals(listOf(5, 6), w.ack(2).map { it[0].toInt() })
+        assertEquals(listOf(7), w.ack(1).map { it[0].toInt() })
     }
 
     @Test

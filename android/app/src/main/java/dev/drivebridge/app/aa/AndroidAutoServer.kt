@@ -569,6 +569,12 @@ class AndroidAutoServer(
         )
     }
 
+    private val micWindow = MicWindow()
+    private var micAcks = 0 // 0 after a session = the phone never confirmed, so it read only 2 chunks
+
+    private fun sendMicChunk(body: ByteArray) =
+        sendEncrypted(AaChannels.MICROPHONE, false, AaMessageType.MEDIA_DATA_WITH_TIMESTAMP, body)
+
     private fun handleMicrophoneMessage(scope: CoroutineScope, msg: AaMessage) {
         when (msg.messageType) {
             AaMessageType.CHANNEL_OPEN_REQUEST -> {
@@ -587,10 +593,20 @@ class AndroidAutoServer(
                     AaProtobuf.buildMediaSetupResponse(status = 2, maxUnacked = 1, configIndex = 0),
                 )
             }
+            // The phone confirms each chunk; it reads mic data only inside its max_unacked window.
+            AaMessageType.MEDIA_ACK -> {
+                micAcks++
+                val count = ProtobufReader(msg.body).readAllFields().firstOrNull { it.fieldNumber == 2 }?.varint?.toInt() ?: 1
+                micWindow.ack(count).forEach { sendMicChunk(it) }
+            }
             AaMessageType.MEDIA_MIC_REQUEST -> {
                 val fields = ProtobufReader(msg.body).readAllFields()
                 val openMic = fields.firstOrNull { it.fieldNumber == 1 }?.varint == 1L
-                logger.i("AndroidAutoServer", "Microphone ${if (openMic) "opened" else "closed"} by Android Auto")
+                val maxUnacked = fields.firstOrNull { it.fieldNumber == 4 }?.varint?.toInt()?.coerceIn(1, 64) ?: 2
+                if (!openMic) logger.i("Microphone", "Android Auto: phone confirmed $micAcks chunks")
+                micWindow.reset(maxUnacked)
+                micAcks = 0
+                logger.i("AndroidAutoServer", "Microphone ${if (openMic) "opened" else "closed"} by Android Auto (window=$maxUnacked)")
                 sendEncrypted(
                     AaChannels.MICROPHONE,
                     false,
@@ -608,7 +624,7 @@ class AndroidAutoServer(
                         val body = ByteArray(8 + pcm.size)
                         for (i in 0 until 8) body[i] = (tsUs ushr (56 - 8 * i)).toByte()
                         System.arraycopy(pcm, 0, body, 8, pcm.size)
-                        sendEncrypted(AaChannels.MICROPHONE, false, AaMessageType.MEDIA_DATA_WITH_TIMESTAMP, body)
+                        micWindow.offer(body)?.let { sendMicChunk(it) }
                     }
                 } else {
                     micCapture.stop()

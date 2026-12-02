@@ -1,5 +1,6 @@
 package dev.drivebridge.app.video
 
+import dev.drivebridge.app.safety.RoadSafetyEngine
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -258,8 +259,8 @@ class MessageHeadsUpView(
         }
         add(R.drawable.ic_pd_speaker, if (isAr) "قراءة صوتية" else "Read aloud", Color.WHITE, Color.argb(50, 255, 255, 255)) {
             hideAt = System.currentTimeMillis() + SHOW_MS
-            dev.drivebridge.app.safety.RoadSafetyEngine.readAloud(
-                if (isAr) "رسالة من ${n.sender}: ${n.message}" else "Message from ${n.sender}: ${n.message}",
+            RoadSafetyEngine.readAloud(
+                if (RoadSafetyEngine.isArabic(n.message)) "رسالة من ${n.sender}: ${n.message}" else "Message from ${n.sender}: ${n.message}",
             )
         }
     }

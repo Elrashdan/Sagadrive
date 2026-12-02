@@ -129,12 +129,26 @@ class AaOverlayLayer(context: Context, isAr: Boolean, scale: CarScreenGeometry.D
     private val media: MediaBubbleView = MediaBubbleView(kit, isAr, app?.mediaController) { updateRects() }
     private val radar: RadarBubbleView = RadarBubbleView(kit, isAr) { updateRects() }
 
+    // Fixed column under the dashboard button: speed, the road's limit, then the camera bubble.
+    private val speed = kit.text("0", 24f, Color.WHITE, bold = true).apply {
+        gravity = Gravity.CENTER
+        textDirection = View.TEXT_DIRECTION_LTR
+        background = kit.rounded(Color.BLACK, BubbleView.SIZE_DP / 2, Color.argb(70, 255, 255, 255))
+        elevation = kit.dpF(12f)
+    }
+    private val limit = SpeedLimitBadgeView(context).apply { elevation = kit.dpF(12f) }
+    private val isArabic = isAr
+    private val step = radar.size + kit.dp(8f)
+
     @Volatile private var rects: List<Rect> = emptyList()
 
     init {
         layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         addView(media, LayoutParams(media.size, media.size, Gravity.TOP or Gravity.LEFT))
         // Under the dashboard button: the middle top is Android Auto's search and next turn.
+        // Camera first: its open card must end above Android Auto's media buttons.
+        addView(speed, LayoutParams(radar.size, radar.size, Gravity.TOP or Gravity.RIGHT).apply { setMargins(0, kit.dp(66f) + step, kit.dp(3f), 0) })
+        addView(limit, LayoutParams(radar.size, radar.size, Gravity.TOP or Gravity.RIGHT).apply { setMargins(0, kit.dp(66f) + 2 * step, kit.dp(3f), 0) })
         addView(radar, LayoutParams(radar.size, radar.size, Gravity.TOP or Gravity.RIGHT).apply { setMargins(0, kit.dp(66f), kit.dp(3f), 0) })
     }
 
@@ -158,7 +172,22 @@ class AaOverlayLayer(context: Context, isAr: Boolean, scale: CarScreenGeometry.D
 
     private fun sync() {
         media.bind(RadioEngine.state.value, app?.mediaController?.state?.value)
-        radar.bind(dev.drivebridge.app.safety.RoadSafetyEngine.state.value)
+        val s = dev.drivebridge.app.safety.RoadSafetyEngine.state.value
+        radar.bind(s)
+        speed.text = "${s.speedKmh}"
+        speed.setTextColor(if (s.overLimit) Color.parseColor(Tokens.DANGER) else Color.WHITE)
+        speed.contentDescription = if (isArabic) "السرعة ${s.speedKmh} كم/س" else "Speed ${s.speedKmh} km/h"
+        limit.visibility = if (s.limitKmh == null) View.GONE else View.VISIBLE
+        limit.limitKmh = s.limitKmh
+        limit.estimated = s.limitSource == dev.drivebridge.app.safety.LimitSource.ESTIMATE
+        limit.overLimit = s.overLimit
+        // No camera: close the gap. Camera card open: it covers this column and shows the camera's own limit.
+        val lift = if (radar.stage == RadarBubbleView.Stage.HIDDEN) -step.toFloat() else 0f
+        val covered = radar.stage == RadarBubbleView.Stage.OPEN
+        speed.translationY = lift
+        limit.translationY = lift
+        speed.visibility = if (covered) View.INVISIBLE else View.VISIBLE
+        if (covered) limit.visibility = View.INVISIBLE
         dev.drivebridge.app.notifications.NotificationBridge.clearHeadsUp() // Android Auto shows messages itself
                 updateRects()
     }

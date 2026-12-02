@@ -198,6 +198,7 @@ class InfotainmentDashboardView(
     private var driveStatusOver: Boolean? = null
     private var waitingFor: Boolean? = null // Home (true) or Work pressed before GPS was ready
     private var drawnRoute: dev.drivebridge.app.nav.NavRoute? = null
+    private var trimmedSegment = -1
     private var drawnPhase = dev.drivebridge.app.nav.NavPhase.IDLE
     private lateinit var radarCard: RadarCardView
 
@@ -815,7 +816,7 @@ class InfotainmentDashboardView(
             },
             onStop = { dev.drivebridge.app.nav.Navigator.stop() },
         )
-        mapCard.addView(navBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(10f), 0, dp(10f), dp(10f)) })
+        mapCard.addView(navBar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(10f), 0, dp(10f), dp(10f)) })
         placesList = PlacesListView(
             kit, isAr,
             onPick = { if (it.kind != null) driveTo(it) else routeTo(it.lat, it.lng, it.name, settingsProvider().language == AppLanguage.AR) },
@@ -1275,10 +1276,18 @@ class InfotainmentDashboardView(
         }
         if (nav.route !== drawnRoute) {
             drawnRoute = nav.route
+            trimmedSegment = -1
             liveMapView.showRoute(nav.route?.points.orEmpty(), frame = !driving)
             if (nav.route == null && drawnPhase != dev.drivebridge.app.nav.NavPhase.IDLE && idle) liveMapView.recenter()
         }
         if (driving && drawnPhase != dev.drivebridge.app.nav.NavPhase.DRIVING) liveMapView.resumeFollow()
+        // Like Google Maps: the line starts at the car; the part already driven goes.
+        val snap = dev.drivebridge.app.safety.RoadSafetyEngine.state.value.snap
+        val at = if (driving && snap != null) dev.drivebridge.app.nav.Navigator.place(snap.lat, snap.lng) else null
+        if (at != null && at.offM < 50.0 && at.segment != trimmedSegment) {
+            trimmedSegment = at.segment
+            liveMapView.showRoute(listOf(at.lat to at.lng) + nav.route?.points.orEmpty().drop(at.segment + 1), frame = false)
+        }
         drawnPhase = nav.phase
     }
 

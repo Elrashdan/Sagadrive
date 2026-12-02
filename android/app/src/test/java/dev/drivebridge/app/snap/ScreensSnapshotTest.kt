@@ -496,14 +496,14 @@ class CarSnapshotTest {
             root.layout(0, 0, 1024, 592)
             (layer.getChildAt(0) as dev.drivebridge.app.video.MediaBubbleView).place()
         }
-        for (i in 0..1) layer.getChildAt(i).let { it.animate().cancel(); it.alpha = 1f; it.scaleX = 1f; it.scaleY = 1f }
+        for (i in listOf(0, layer.childCount - 1)) layer.getChildAt(i).let { it.animate().cancel(); it.alpha = 1f; it.scaleX = 1f; it.scaleY = 1f }
     }
 
     private val switchButton = dev.drivebridge.app.video.CarScreenGeometry.switchButton(1024, 592, 200)
 
     private fun assertFreeOfEachOther(layer: dev.drivebridge.app.video.AaOverlayLayer) {
         val media = (layer.getChildAt(0) as dev.drivebridge.app.video.BubbleView).bounds()!!
-        val radar = (layer.getChildAt(1) as dev.drivebridge.app.video.BubbleView).bounds()!!
+        val radar = (layer.getChildAt(layer.childCount - 1) as dev.drivebridge.app.video.BubbleView).bounds()!!
         val button = android.graphics.Rect(switchButton.left, switchButton.top, switchButton.right, switchButton.bottom)
         org.junit.Assert.assertFalse("$media $radar", android.graphics.Rect.intersects(media, radar))
         org.junit.Assert.assertFalse("$media $button", android.graphics.Rect.intersects(media, button))
@@ -518,7 +518,7 @@ class CarSnapshotTest {
         lay(root, layer)
         injectRadar()
         lay(root, layer)
-        val radar = layer.getChildAt(1) as dev.drivebridge.app.video.RadarBubbleView
+        val radar = layer.getChildAt(layer.childCount - 1) as dev.drivebridge.app.video.RadarBubbleView
         org.junit.Assert.assertEquals(dev.drivebridge.app.video.RadarBubbleView.Stage.BUBBLE_IN, radar.stage)
         assertFreeOfEachOther(layer)
         val b = (layer.getChildAt(0) as dev.drivebridge.app.video.BubbleView).bounds()!!
@@ -536,7 +536,7 @@ class CarSnapshotTest {
         injectRadar()
         lay(root, layer)
         val media = layer.getChildAt(0) as dev.drivebridge.app.video.MediaBubbleView
-        val radar = layer.getChildAt(1) as dev.drivebridge.app.video.RadarBubbleView
+        val radar = layer.getChildAt(layer.childCount - 1) as dev.drivebridge.app.video.RadarBubbleView
         val closed = media.bounds()!!
         media.setOpen(true, animate = false)
         radar.javaClass.getDeclaredMethod("advance").apply { isAccessible = true }.invoke(radar)
@@ -559,10 +559,10 @@ class CarSnapshotTest {
         lay(root, layer)
         injectRadar()
         lay(root, layer)
-        val radar = layer.getChildAt(1) as dev.drivebridge.app.video.RadarBubbleView
+        val radar = layer.getChildAt(layer.childCount - 1) as dev.drivebridge.app.video.RadarBubbleView
         val advance = radar.javaClass.getDeclaredMethod("advance").apply { isAccessible = true }
         advance.invoke(radar)
-        clearRadar() // five seconds are over
+        clearRadar() // camera passed
         lay(root, layer)
         org.junit.Assert.assertEquals(dev.drivebridge.app.video.RadarBubbleView.Stage.BUBBLE_OUT, radar.stage)
         org.junit.Assert.assertFalse(radar.isOpen)

@@ -134,6 +134,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         s.addLayer(
             SymbolLayer("car", CAR).withProperties(
                 PropertyFactory.iconImage("pdd-arrow"),
+                PropertyFactory.iconSize(1.5f), // was easy to lose on the tilted map
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),

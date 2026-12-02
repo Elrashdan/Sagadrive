@@ -15,8 +15,8 @@ android {
         applicationId = "dev.drivebridge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.15.2"
+        versionCode = 24
+        versionName = "1.16.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Google Maps key: put MAPS_API_KEY=... in android/local.properties (never commit it).

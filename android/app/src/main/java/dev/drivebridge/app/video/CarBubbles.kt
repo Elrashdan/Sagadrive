@@ -199,7 +199,8 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
     }
 
     fun bind(r: RadioState, m: MediaPlaybackState?) {
-        radio = r.sessionActive
+        // Whatever is playing now: phone music that starts while the radio is paused takes the bubble.
+        radio = r.sessionActive && (r.isPlaying || m?.isPlaying != true)
         if (m != null && m.packageName != hiddenPkg) hiddenPkg = "" // another app: show it
         phonePkg = m?.packageName.orEmpty()
         val show = radio || (m != null && m.packageName != hiddenPkg && (m.isPlaying || (visibility == View.VISIBLE && m.hasActiveSession)))
@@ -277,8 +278,9 @@ class RadarBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Uni
             sign.overLimit = r.limitKmh != null && s.speedKmh > r.limitKmh + 3
             contentDescription = (if (isAr) r.point.kind.ar else r.point.kind.en) + " ${distance.text}"
         }
-        if (s.radarShown == announced) return
-        announced = s.radarShown
+        // Open until the camera is passed (owner 2026-12-01), not only the dashboard's 5 s capsule.
+        if ((s.radar != null) == announced) return
+        announced = s.radar != null
         if (announced) go(Stage.BUBBLE_IN) else if (stage == Stage.OPEN || stage == Stage.BUBBLE_IN) go(Stage.BUBBLE_OUT)
     }
 

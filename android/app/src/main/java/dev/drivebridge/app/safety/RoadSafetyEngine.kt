@@ -355,7 +355,8 @@ object RoadSafetyEngine {
         AlertDucking.set(true)
         main.removeCallbacks(voiceEnd)
         main.postDelayed(voiceEnd, 30_000L) // in case the speech engine dies without saying so
-        tts?.language = if (arabic()) Locale("ar") else Locale.US
+        // The text's own language: an Arabic message was read with the English voice when the app was in English.
+        tts?.language = if (isArabic(text)) Locale("ar", "EG") else Locale.US
         if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) voiceEnded(id)
     }
 
@@ -377,6 +378,8 @@ object RoadSafetyEngine {
 
     /** Reads [text] aloud (used by notifications "Read aloud"). */
     fun readAloud(text: String) = speak(text)
+
+    fun isArabic(text: String) = text.any { it in '؀'..'ۿ' }
 
     // ------------------------------------------------------------------ Overpass
 

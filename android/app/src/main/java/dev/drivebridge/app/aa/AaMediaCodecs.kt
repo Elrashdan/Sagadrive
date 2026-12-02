@@ -207,6 +207,34 @@ class AaAudioPlayer(
     }
 }
 
+/**
+ * Mic credit window: at most [reset]'s max_unacked chunks wait for the phone's ACK; up to
+ * [MAX_WAITING] more wait here (oldest dropped). Returns the chunks that may go out now.
+ */
+class MicWindow {
+    private var limit = 2
+    private var inFlight = 0
+    private val waiting = ArrayDeque<ByteArray>()
+
+    @Synchronized fun reset(maxUnacked: Int) { limit = maxUnacked; inFlight = 0; waiting.clear() }
+
+    @Synchronized fun offer(chunk: ByteArray): ByteArray? {
+        if (inFlight < limit) { inFlight++; return chunk }
+        if (waiting.size >= MAX_WAITING) waiting.removeFirst()
+        waiting.addLast(chunk)
+        return null
+    }
+
+    @Synchronized fun ack(count: Int): List<ByteArray> {
+        inFlight = (inFlight - count.coerceAtLeast(1)).coerceAtLeast(0)
+        val out = ArrayList<ByteArray>()
+        while (inFlight < limit && waiting.isNotEmpty()) { inFlight++; out += waiting.removeFirst() }
+        return out
+    }
+
+    private companion object { const val MAX_WAITING = 4 }
+}
+
 class AaMicCapture(private val logger: DiagnosticLogger) {
     @Volatile private var recorder: AudioRecord? = null
     private var captureJob: Job? = null
@@ -219,7 +247,7 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(3200)
+        ).coerceAtLeast(2 * CHUNK_BYTES)
 
         val audioRecord = runCatching {
             AudioRecord(
@@ -242,7 +270,7 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
         recorder = audioRecord
         audioRecord.startRecording()
         captureJob = scope.launch(Dispatchers.IO) {
-            val buffer = ByteArray(minBuf)
+            val buffer = ByteArray(CHUNK_BYTES) // 128 ms, what working head units send
             logger.i("Microphone", "Android Auto: recording, allowed=${UsbLinkForegroundService.micReady}")
             var peak = 0
             var reportAt = System.currentTimeMillis() + 2_000L
@@ -274,6 +302,8 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
         captureJob?.cancel()
         captureJob = null
     }
+
+    private companion object { const val CHUNK_BYTES = 4096 }
 }
 
 /**

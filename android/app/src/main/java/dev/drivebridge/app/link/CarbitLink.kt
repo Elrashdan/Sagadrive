@@ -78,6 +78,8 @@ class CarbitLink(
     private var codecConfigSent = false
     private var waitingForKeyFrame = true
     private var pendingRequests = 0
+    private var lastFrameBytes = 0
+    private var lastFrameAtMs = 0L
     private var framesSent = 0L
     private val pullQueue = ArrayDeque<ByteArray>()
 
@@ -332,7 +334,15 @@ class CarbitLink(
 
     private fun onStreamClosed(stream: Stream) {
         when (stream.kind) {
-            Kind.DATA -> synchronized(frameLock) { if (dataStream === stream) dataStream = null }
+            Kind.DATA -> synchronized(frameLock) {
+                // The car drops its video stream and reopens it ~20 s later (picture freezes): log what it last saw.
+                logger.w(
+                    TAG,
+                    "car closed video stream: pending=$pendingRequests waitingKey=$waitingForKeyFrame lastFrame=${lastFrameBytes}B " +
+                        "${System.currentTimeMillis() - lastFrameAtMs}ms ago",
+                )
+                if (dataStream === stream) dataStream = null
+            }
             Kind.PXC -> if (stream.pxcChannel == CarbitWire.PXC_P2C_CHANNEL) heartbeat?.cancel(false)
             Kind.CONTROL -> Unit
         }
@@ -438,6 +448,8 @@ class CarbitLink(
             stream.write(CarbitWire.videoFrame(frame))
         }
         framesSent++
+        lastFrameBytes = frame.size
+        lastFrameAtMs = System.currentTimeMillis()
         statSent.incrementAndGet()
         logger.recordCarTxFrame()
     }

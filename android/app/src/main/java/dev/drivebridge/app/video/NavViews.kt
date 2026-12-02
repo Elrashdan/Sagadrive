@@ -122,8 +122,8 @@ class ManeuverView(context: Context) : View(context) {
 @SuppressLint("ViewConstructor")
 class NavBannerView(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
     private val arrow = ManeuverView(context)
-    private val distance = kit.text("", 36f, Color.WHITE, bold = true).apply { includeFontPadding = false; textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR) }
-    private val text = kit.text("", 21f, Color.WHITE, lines = 2)
+    private val distance = kit.text("", 28f, Color.WHITE, bold = true).apply { includeFontPadding = false; textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR) }
+    private val text = kit.text("", 18f, Color.WHITE, lines = 2)
 
     init {
         layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR // the map card itself is always left-to-right
@@ -133,8 +133,8 @@ class NavBannerView(private val kit: CarKit, private val isAr: Boolean) : Linear
         isClickable = true
         background = kit.rounded(Color.parseColor("#F20B5E3C"), 24f, Color.argb(90, 255, 255, 255))
         elevation = kit.dpF(10f)
-        setPadding(kit.dp(14f), kit.dp(8f), kit.dp(16f), kit.dp(8f))
-        addView(arrow, LayoutParams(kit.dp(58f), kit.dp(58f)).apply { marginEnd = kit.dp(12f) })
+        setPadding(kit.dp(12f), kit.dp(6f), kit.dp(14f), kit.dp(6f))
+        addView(arrow, LayoutParams(kit.dp(46f), kit.dp(46f)).apply { marginEnd = kit.dp(10f) })
         addView(LinearLayout(context).apply {
             orientation = VERTICAL
             listOf(distance, text).forEach { it.textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
@@ -158,10 +158,10 @@ class NavBannerView(private val kit: CarKit, private val isAr: Boolean) : Linear
 /** Trip bar along the bottom of the map: route preview (start / cancel), then arrival time and distance left. */
 @SuppressLint("ViewConstructor")
 class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val onStart: () -> Unit, private val onStop: () -> Unit) : LinearLayout(kit.context) {
-    private val big = kit.text("", 24f, Color.WHITE, bold = true)
-    private val small = kit.text("", 18f, Color.parseColor("#C4CBD6"))
-    private val start = kit.pill(if (isAr) "ابدأ" else "Start", filled = true, heightDp = 64f) { onStart() }
-    private val stop = kit.pill("", heightDp = 64f) { onStop() }
+    private val big = kit.text("", 20f, Color.WHITE, bold = true)
+    private val small = kit.text("", 16f, Color.parseColor("#C4CBD6"))
+    private val start = kit.pill(if (isAr) "ابدأ" else "Start", filled = true, heightDp = 52f) { onStart() }
+    private val stop = kit.pill("", heightDp = 52f) { onStop() }
 
     init {
         layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR // the map card itself is always left-to-right
@@ -169,14 +169,14 @@ class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
         isClickable = true
-        background = kit.floatingGlass(this, 24f)
+        background = kit.floatingGlass(this, 32f) // a capsule, like the floating buttons over Android Auto
         elevation = kit.dpF(10f)
-        setPadding(kit.dp(16f), kit.dp(8f), kit.dp(10f), kit.dp(8f))
+        setPadding(kit.dp(18f), kit.dp(5f), kit.dp(5f), kit.dp(5f))
         addView(LinearLayout(context).apply {
             orientation = VERTICAL
             listOf(big, small).forEach { it.textAlignment = View.TEXT_ALIGNMENT_VIEW_START; it.textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR); addView(it) }
-        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(start, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(64f)).apply { marginEnd = kit.dp(8f) })
+        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(12f) }) // weight: only the text shrinks when the bar is full, never the buttons
+        addView(start, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(52f)).apply { marginEnd = kit.dp(6f) })
         listOf(start, stop).forEach { it.minWidth = kit.dp(76f) }
         addView(stop)
     }
@@ -186,17 +186,17 @@ class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val
         val min = (s.remainingS / 60).roundToInt().coerceAtLeast(1)
         val time = if (min < 60) "$min ${if (isAr) "د" else "min"}" else "${min / 60} ${if (isAr) "س" else "h"} ${min % 60} ${if (isAr) "د" else "min"}"
         val km = NavText.distance(s.remainingM, isAr)
+        val eta = SimpleDateFormat(DashboardPrefs.clockPattern, Locale.US).format(Date(System.currentTimeMillis() + (s.remainingS * 1000).toLong()))
+        val trip = "$time · $km · ${if (isAr) "الوصول" else "Arrive"} $eta"
         val (top, bottom) = when (s.phase) {
             NavPhase.LOADING -> s.destination to if (isAr) "جارٍ حساب المسار…" else "Finding the route…"
             NavPhase.FAILED -> s.destination to if (isAr) "تعذر حساب المسار، تحقق من الإنترنت وإشارة GPS" else "No route: check internet and GPS"
-            NavPhase.PREVIEW -> s.destination to "$time · $km"
-            else -> {
-                val eta = SimpleDateFormat(DashboardPrefs.clockPattern, Locale.US).format(Date(System.currentTimeMillis() + (s.remainingS * 1000).toLong()))
-                "$time · $km" to if (isAr) "الوصول $eta" else "Arrive $eta"
-            }
+            NavPhase.PREVIEW -> s.destination to trip
+            else -> trip to "" // driving: one line
         }
         if (big.text.toString() != top) big.text = top
         if (small.text.toString() != bottom) small.text = bottom
+        small.visibility = if (bottom.isEmpty()) View.GONE else View.VISIBLE
         start.visibility = if (s.phase == NavPhase.PREVIEW) View.VISIBLE else View.GONE
         val label = if (s.phase == NavPhase.DRIVING) (if (isAr) "إنهاء" else "End") else (if (isAr) "إلغاء" else "Cancel")
         if (stop.text.toString() != label) stop.text = label

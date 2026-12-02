@@ -144,7 +144,7 @@ class GlassNotificationsPanel(
 
         val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(action(R.drawable.ic_pd_speaker, t("قراءة صوتية", "Read aloud"), true) {
-            RoadSafetyEngine.readAloud(if (isAr) "رسالة من ${n.sender}: ${n.message}" else "${n.sender} says: ${n.message}")
+            RoadSafetyEngine.readAloud(if (RoadSafetyEngine.isArabic(n.message)) "رسالة من ${n.sender}: ${n.message}" else "${n.sender} says: ${n.message}")
         })
         if (n.canDirectReply) {
             actions.addView(action(R.drawable.ic_pd_mic, t("رد صوتي", "Voice"), false) { onVoiceReply(n) })

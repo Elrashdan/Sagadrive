@@ -100,7 +100,11 @@ object Navigator {
             return
         }
         io.launch {
-            val route = runCatching { fetch(lat, lng, to.first, to.second) }.getOrNull()
+            // Moving: start on the side of the road the car drives on (a divided road was routed from the other side, the long way round).
+            val heading = t?.takeIf { it.speedKmh >= 8 }?.bearingDeg?.toInt()
+            val route = runCatching { fetch(lat, lng, to.first, to.second, heading) }
+                .recoverCatching { fetch(lat, lng, to.first, to.second) } // no road that way within 40 m
+                .getOrNull()
             main.post { if (id == request) done(route) }
         }
     }
@@ -135,8 +139,9 @@ object Navigator {
         }
     }
 
-    private fun fetch(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): NavRoute {
-        val query = "driving/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true"
+    private fun fetch(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, heading: Int? = null): NavRoute {
+        val query = "driving/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true" +
+            (heading?.let { "&bearings=${(it % 360 + 360) % 360},60;&radiuses=40;unlimited" } ?: "")
         var last: Exception? = null
         for (base in listOf("https://router.project-osrm.org/route/v1/", "https://routing.openstreetmap.de/routed-car/route/v1/")) {
             try {

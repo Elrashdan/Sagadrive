@@ -238,11 +238,19 @@ class DriveNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
-        val converted = convertNotification(sbn)
-        refreshActiveNotifications(headsUpKey = converted?.first?.key)
+        val item = convertNotification(sbn)?.first
+        // Apps re-post the same notice (WhatsApp live location): pop up only when its text changes.
+        val text = item?.let { "${it.sender}\u0000${it.message}" }
+        val repeat = item != null && (shownText[item.key] == text ||
+            (sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0 && item.key in shownText)
+        if (item != null) shownText[item.key] = text!!
+        refreshActiveNotifications(headsUpKey = item?.key?.takeUnless { repeat })
     }
 
+    private val shownText = HashMap<String, String>()
+
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        sbn?.key?.let { shownText.remove(it) }
         refreshActiveNotifications()
     }
 

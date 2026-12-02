@@ -171,10 +171,13 @@ object AaProtobuf {
     }.toByteArray()
 
     /** aasdk AVInputOpenResponse: session and value are both required; with one missing the phone drops the answer. */
-    fun buildMicResponse(): ByteArray = ProtobufWriter().apply {
-        writeInt32Field(1, 0)
-        writeInt32Field(2, 0)
+    fun buildMicResponse(sessionId: Int = MIC_SESSION): ByteArray = ProtobufWriter().apply {
+        writeInt32Field(1, 0) // status OK
+        writeInt32Field(2, sessionId)
     }.toByteArray()
+
+    /** Working head units number mic sessions from 1; the phone's ACKs carry this id. */
+    const val MIC_SESSION = 1
 
     fun buildPingRequest(timestamp: Long = System.currentTimeMillis()): ByteArray = ProtobufWriter().apply {
         writeVarintField(1, timestamp)

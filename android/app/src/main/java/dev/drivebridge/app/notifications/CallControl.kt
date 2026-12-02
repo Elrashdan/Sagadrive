@@ -59,10 +59,21 @@ object CallControl {
         val name = listOf(person, title, text).firstOrNull { !it.isNullOrBlank() } ?: return null
         val number = listOf(text, title).firstOrNull { it != name && it.count(Char::isDigit) >= 5 }.orEmpty()
         return CarCall(
-            key = sbn.key, packageName = sbn.packageName, name = name, number = number, ringing = answer != null,
+            key = sbn.key, packageName = sbn.packageName, name = name, number = number,
+            ringing = isRinging(x.getInt("android.callType", 0), x.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER), answer != null),
             sinceMs = n.`when`.takeIf { it > 0 } ?: sbn.postTime, icon = icon,
             answer = answer, hangUp = hangUp, speaker = byWord(speakerWords),
         )
+    }
+
+    /**
+     * Android's own call type first (CallStyle: 1 incoming, 2 ongoing), then the running call timer; a found
+     * "Answer" button is only a hint. Field 2026-12-01: a ringing call was shown as answered.
+     */
+    fun isRinging(callType: Int, timerRunning: Boolean, hasAnswer: Boolean): Boolean = when (callType) {
+        1 -> true
+        2 -> false
+        else -> !timerRunning && (hasAnswer || callType == 0) // an answered call shows its running timer
     }
 
     @Suppress("DEPRECATION")
