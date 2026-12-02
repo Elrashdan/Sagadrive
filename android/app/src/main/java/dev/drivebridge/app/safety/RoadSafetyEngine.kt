@@ -79,6 +79,9 @@ internal fun parseCameras(lines: Sequence<String>): List<RadarPoint> = lines.map
     RadarPoint("osm-node-${p[0]}", p.getOrNull(1)?.toDoubleOrNull() ?: return@mapNotNull null, p.getOrNull(2)?.toDoubleOrNull() ?: return@mapNotNull null, p.getOrNull(3)?.toIntOrNull(), user = false)
 }.toList()
 
+/** Beeps near a camera only when the speed is over its limit (3 km/h grace), or the limit is not known. */
+internal fun beepsFor(speedKmh: Int, limitKmh: Int?) = limitKmh == null || speedKmh > limitKmh + 3
+
 internal fun radarAnnouncement(alert: RadarAlert, speedKmh: Int, ar: Boolean): String {
     val d = (alert.distanceM / 50 * 50).coerceAtLeast(50)
     val lim = alert.limitKmh
@@ -173,6 +176,9 @@ object RoadSafetyEngine {
     private var overSince = 0L
     private var tripLat: Double? = null
     private var tripLng: Double? = null
+
+    // Effectiveness lines in the app log (Settings → logs), read after a real drive.
+    private val safetyLog = SafetyLog { line -> (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", line) }
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -291,6 +297,13 @@ object RoadSafetyEngine {
         val alert = demoAlert(prefs.radarLeadMeters)
             ?: if (prefs.radarEnabled && lat != null && lng != null) findRadarAhead(lat, lng, t, prefs.radarLeadMeters) else null
         handleAlertAudio(alert, speed, prefs)
+        if (lat != null && lng != null) runCatching {
+            val near = cameras.mapNotNull { c ->
+                val d = haversine(lat, lng, c.lat, c.lng)
+                if (d > SafetyLog.MISS_M) null else SafetyLog.Near(c, d, RoadMatcher.angleDiff(bearing(lat, lng, c.lat, c.lng), t.bearingDeg.toDouble()))
+            }
+            safetyLog.step(now, speed, road, limit, source, over, alert, near)
+        }
 
         val nearby = if (lat != null && lng != null) cameras.count { haversine(lat, lng, it.lat, it.lng) < 5_000 } else 0
         _state.value = RoadSafetyState(speed, limit, source, road?.name.orEmpty(), over, alert, alert != null && now - announcedAt < RADAR_SHOW_MS, snap, nearby, trip)
@@ -326,38 +339,65 @@ object RoadSafetyEngine {
             announced = alert.point
             announcedAt = now
             AlertBell.ring()
-            if (prefs.radarVoice) radarAnnouncement(alert, speedKmh, arabic()).let { text -> main.postDelayed({ speak(text) }, if (prefs.alertBell) 700L else 0L) }
+            if (prefs.radarVoice) radarAnnouncement(alert, speedKmh, arabic()).let { text -> main.postDelayed({ speak(text, arabic()) }, if (prefs.alertBell) 700L else 0L) }
         }
-        if (prefs.radarChime) beeper?.update(alert.distanceM, RadarBeeper.beepFromM(speedKmh, prefs.radarLeadMeters))
+        // The sentence is said for every camera; the beeps only while too fast for it (or when its limit is unknown).
+        if (prefs.radarChime && beepsFor(speedKmh, alert.limitKmh)) beeper?.update(alert.distanceM, RadarBeeper.beepFromM(speedKmh, prefs.radarLeadMeters))
+        else beeper?.stop()
     }
 
-    private fun speak(text: String) {
+    /** [arabicVoice]: the voice for the whole sentence (null = by the text's own letters, for messages read aloud). */
+    private fun speak(text: String, arabicVoice: Boolean? = null) {
         val ctx = appContext ?: return
         if (tts == null) {
-            tts = TextToSpeech(ctx) { status ->
+            // Google's engine when the phone has it: some phones default to a maker engine whose Arabic sounds robotic.
+            val google = "com.google.android.tts".takeIf { g -> runCatching { ctx.packageManager.getPackageInfo(g, 0) }.isSuccess }
+            tts = TextToSpeech(ctx, { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
                     tts?.setAudioAttributes(AlertDucking.attributes)
                     tts?.setOnUtteranceProgressListener(utterances)
-                    say(text)
+                    say(text, arabicVoice)
                 }
-            }
+            }, google)
             return
         }
-        if (ttsReady) say(text)
+        if (ttsReady) say(text, arabicVoice)
     }
 
     private var utterance = 0
     private val voiceEnd = Runnable { AlertDucking.set(false) }
 
-    private fun say(text: String) {
+    private fun say(text: String, arabicVoice: Boolean? = null) {
         val id = "${++utterance}" // a newer sentence cuts the older one, whose end must not bring the music back
         AlertDucking.set(true)
         main.removeCallbacks(voiceEnd)
         main.postDelayed(voiceEnd, 30_000L) // in case the speech engine dies without saying so
         // The text's own language: an Arabic message was read with the English voice when the app was in English.
-        tts?.language = if (isArabic(text)) Locale("ar", "EG") else Locale.US
+        val locale = if (arabicVoice ?: isArabic(text)) Locale("ar", "EG") else Locale.US
+        tts?.let { e ->
+            e.language = locale
+            bestVoice(e, locale)?.let { v -> if (e.voice?.name != v.name) e.voice = v }
+            e.setSpeechRate(if (locale.language == "ar") 0.95f else 1f) // Arabic street names are easier to catch a little slower
+        }
         if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) voiceEnded(id)
+    }
+
+    private val voiceFor = HashMap<String, android.speech.tts.Voice?>()
+
+    /**
+     * The most natural voice for [locale]'s language: highest quality, Egyptian first, and with internet Google's online
+     * voice (the on-phone Arabic one sounded robotic to the owner, 1.19.1 log: ar-xa-x-arz-local); without it the on-phone one.
+     */
+    private fun bestVoice(e: TextToSpeech, locale: Locale): android.speech.tts.Voice? {
+        val online = telemetry?.invoke()?.isOnline == true
+        return voiceFor.getOrPut("${locale.language}/$online") {
+        val v = runCatching { e.voices }.getOrNull().orEmpty()
+            .filter { it.locale.language == locale.language && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features && (online || !it.isNetworkConnectionRequired) }
+            .maxWithOrNull(compareBy({ it.quality }, { it.locale.country == locale.country }, { it.isNetworkConnectionRequired == online }))
+        (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Voice", "engine ${e.defaultEngine}, ${locale.language} voice ${v?.name ?: "default"} quality ${v?.quality ?: "-"}${if (v?.isNetworkConnectionRequired == true) " online" else ""}")
+        v
+        }
     }
 
     private fun voiceEnded(id: String?) = main.post {
@@ -377,7 +417,7 @@ object RoadSafetyEngine {
     }
 
     /** Reads [text] aloud (used by notifications "Read aloud"). */
-    fun readAloud(text: String) = speak(text)
+    fun readAloud(text: String, arabicVoice: Boolean? = null) = speak(text, arabicVoice)
 
     fun isArabic(text: String) = text.any { it in '؀'..'ۿ' }
 
@@ -418,6 +458,8 @@ object RoadSafetyEngine {
         }
     }
 
+    private val roadHold = RoadHold()
+
     private fun updateRoad(lat: Double, lng: Double, t: TelemetryState) {
         val row = floor(lat / CELL_DEG).toInt()
         val col = floor(lng / CELL_DEG).toInt()
@@ -441,7 +483,7 @@ object RoadSafetyEngine {
         val m = match
         snap = m?.takeIf { it.offM <= t.accuracyMeters.coerceIn(20f, 35f) }?.let { RoadSnap(it.lat, it.lng, it.bearing, t.lastLocationTimeMs) }
         if (m != null) {
-            road = m.way
+            road = roadHold.pick(road, m.way, lat, lng, t.speedKmh, now)
             inCity = RoadMatcher.inCity(ways, lat, lng)
             lastMatchMs = now
         } else if (now - lastMatchMs > 8_000L) {
@@ -451,10 +493,28 @@ object RoadSafetyEngine {
 
     /** [t] as the map should draw it: on the route while navigating, else on the road being driven. */
     fun onRoad(t: TelemetryState): TelemetryState {
+        val shown = placeOnRoad(t)
+        val la = shown.latitude ?: return shown
+        val lo = shown.longitude ?: return shown
+        // Parked or crawling, GPS wanders 5–15 m: keep the arrow where it is until the car really moved.
+        val held = heldAt
+        if (held != null && t.speedKmh < 6 && haversine(held.first, held.second, la, lo) < t.accuracyMeters.toDouble().coerceIn(15.0, 40.0)) {
+            return shown.copy(latitude = held.first, longitude = held.second, bearingDeg = heldBearing)
+        }
+        heldAt = la to lo
+        heldBearing = shown.bearingDeg
+        return shown
+    }
+
+    private var heldAt: Pair<Double, Double>? = null
+    private var heldBearing = 0f
+
+    private fun placeOnRoad(t: TelemetryState): TelemetryState {
         val lat = t.latitude ?: return t
         val lng = t.longitude ?: return t
         dev.drivebridge.app.nav.Navigator.place(lat, lng)?.let { p ->
-            if (p.offM < 35 && RoadMatcher.angleDiff(p.bearing, t.bearingDeg.toDouble()) < 60) return t.copy(latitude = p.lat, longitude = p.lng, bearingDeg = p.bearing.toFloat())
+            // Heading means nothing when stopped: then only the distance decides, so the arrow does not flip route ↔ road.
+            if (p.offM < 35 && (t.speedKmh < 8 || RoadMatcher.angleDiff(p.bearing, t.bearingDeg.toDouble()) < 60)) return t.copy(latitude = p.lat, longitude = p.lng, bearingDeg = p.bearing.toFloat())
         }
         val s = _state.value.snap?.takeIf { t.lastLocationTimeMs - it.fixMs < 1_500L } ?: return t
         return t.copy(latitude = s.lat, longitude = s.lng, bearingDeg = s.bearing.toFloat())

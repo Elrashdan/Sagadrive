@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import dev.drivebridge.app.R
 import dev.drivebridge.app.dashboard.DashboardPrefs
 import dev.drivebridge.app.dashboard.Tokens
+import dev.drivebridge.app.nav.NavFailure
 import dev.drivebridge.app.nav.NavPhase
 import dev.drivebridge.app.nav.NavState
 import dev.drivebridge.app.nav.NavStep
@@ -122,8 +123,8 @@ class ManeuverView(context: Context) : View(context) {
 @SuppressLint("ViewConstructor")
 class NavBannerView(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
     private val arrow = ManeuverView(context)
-    private val distance = kit.text("", 28f, Color.WHITE, bold = true).apply { includeFontPadding = false; textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR) }
-    private val text = kit.text("", 18f, Color.WHITE, lines = 2)
+    private val distance = kit.text("", 22f, Color.WHITE, bold = true).apply { includeFontPadding = false; textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR) }
+    private val text = kit.text("", 16f, Color.WHITE, lines = 2)
 
     init {
         layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR // the map card itself is always left-to-right
@@ -131,10 +132,10 @@ class NavBannerView(private val kit: CarKit, private val isAr: Boolean) : Linear
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
         isClickable = true
-        background = kit.rounded(Color.parseColor("#F20B5E3C"), 24f, Color.argb(90, 255, 255, 255))
+        background = kit.mapGlassBg(this, 18f, tint = Color.argb(175, 11, 94, 60)) // green glass: the map shows through
         elevation = kit.dpF(10f)
-        setPadding(kit.dp(12f), kit.dp(6f), kit.dp(14f), kit.dp(6f))
-        addView(arrow, LayoutParams(kit.dp(46f), kit.dp(46f)).apply { marginEnd = kit.dp(10f) })
+        setPaddingRelative(kit.dp(10f), kit.dp(4f), kit.dp(12f), kit.dp(4f))
+        addView(arrow, LayoutParams(kit.dp(34f), kit.dp(34f)).apply { marginEnd = kit.dp(10f) })
         addView(LinearLayout(context).apply {
             orientation = VERTICAL
             listOf(distance, text).forEach { it.textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
@@ -148,7 +149,11 @@ class NavBannerView(private val kit: CarKit, private val isAr: Boolean) : Linear
         visibility = if (s.phase == NavPhase.DRIVING && step != null) View.VISIBLE else View.GONE
         if (step == null) return
         arrow.step = step
-        val d = if (s.rerouting) (if (isAr) "جارٍ إعادة حساب المسار…" else "Rerouting…") else NavText.distance(s.toStepM, isAr)
+        val d = when {
+            s.rerouteFailed -> if (isAr) "لا يوجد اتصال" else "No connection" // short: this is the big distance line; the old route stays drawn
+            s.rerouting -> if (isAr) "جارٍ إعادة حساب المسار…" else "Rerouting…"
+            else -> NavText.distance(s.toStepM, isAr)
+        }
         if (distance.text.toString() != d) distance.text = d
         val t = NavText.instruction(step, isAr)
         if (text.text.toString() != t) text.text = t
@@ -157,10 +162,12 @@ class NavBannerView(private val kit: CarKit, private val isAr: Boolean) : Linear
 
 /** Trip bar along the bottom of the map: route preview (start / cancel), then arrival time and distance left. */
 @SuppressLint("ViewConstructor")
-class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val onStart: () -> Unit, private val onStop: () -> Unit) : LinearLayout(kit.context) {
+class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val onStart: () -> Unit, private val onStop: () -> Unit, private val onRetry: () -> Unit = {}) : LinearLayout(kit.context) {
     private val big = kit.text("", 20f, Color.WHITE, bold = true)
     private val small = kit.text("", 16f, Color.parseColor("#C4CBD6"))
-    private val start = kit.pill(if (isAr) "ابدأ" else "Start", filled = true, heightDp = 52f) { onStart() }
+    private var phase = NavPhase.IDLE
+    // One button: Start on a preview, Try again after a failure.
+    private val start = kit.pill(if (isAr) "ابدأ" else "Start", filled = true, heightDp = 52f) { if (phase == NavPhase.FAILED) onRetry() else onStart() }
     private val stop = kit.pill("", heightDp = 52f) { onStop() }
 
     init {
@@ -169,37 +176,92 @@ class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
         isClickable = true
-        background = kit.floatingGlass(this, 32f) // a capsule, like the floating buttons over Android Auto
+        background = kit.mapGlassBg(this, 32f) // a capsule, like the floating buttons over Android Auto
         elevation = kit.dpF(10f)
-        setPadding(kit.dp(18f), kit.dp(5f), kit.dp(5f), kit.dp(5f))
+        setPaddingRelative(kit.dp(18f), kit.dp(5f), kit.dp(5f), kit.dp(5f)) // relative: in Arabic the text side is the right one
         addView(LinearLayout(context).apply {
             orientation = VERTICAL
             listOf(big, small).forEach { it.textAlignment = View.TEXT_ALIGNMENT_VIEW_START; it.textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR); addView(it) }
-        }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(12f) }) // weight: only the text shrinks when the bar is full, never the buttons
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(12f) }) // the bar is as wide as the map: text gets all the room the buttons leave
         addView(start, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(52f)).apply { marginEnd = kit.dp(6f) })
         listOf(start, stop).forEach { it.minWidth = kit.dp(76f) }
-        addView(stop)
+        addView(stop, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(52f)))
     }
 
     fun bind(s: NavState) {
+        phase = s.phase
         visibility = if (s.phase == NavPhase.IDLE) View.GONE else View.VISIBLE
-        val min = (s.remainingS / 60).roundToInt().coerceAtLeast(1)
-        val time = if (min < 60) "$min ${if (isAr) "د" else "min"}" else "${min / 60} ${if (isAr) "س" else "h"} ${min % 60} ${if (isAr) "د" else "min"}"
+        val time = NavText.duration(s.remainingS, isAr, short = true)
         val km = NavText.distance(s.remainingM, isAr)
         val eta = SimpleDateFormat(DashboardPrefs.clockPattern, Locale.US).format(Date(System.currentTimeMillis() + (s.remainingS * 1000).toLong()))
         val trip = "$time · $km · ${if (isAr) "الوصول" else "Arrive"} $eta"
         val (top, bottom) = when (s.phase) {
             NavPhase.LOADING -> s.destination to if (isAr) "جارٍ حساب المسار…" else "Finding the route…"
-            NavPhase.FAILED -> s.destination to if (isAr) "تعذر حساب المسار، تحقق من الإنترنت وإشارة GPS" else "No route: check internet and GPS"
-            NavPhase.PREVIEW -> s.destination to trip
+            NavPhase.FAILED -> s.destination to when (s.failure) {
+                NavFailure.NO_GPS -> if (isAr) "لا توجد إشارة GPS بعد" else "No GPS signal yet"
+                NavFailure.OFFLINE -> if (isAr) "لا يوجد اتصال بالإنترنت" else "No internet connection"
+                NavFailure.NO_ROUTE -> if (isAr) "لا يوجد طريق بالسيارة إلى هذا المكان" else "No driving route to this place"
+                else -> if (isAr) "خدمة المسارات لا ترد، أعد المحاولة" else "The route service did not answer, try again"
+            }
+            // With route buttons above, time and distance are on them: only the arrival here, so it fits beside two buttons.
+            NavPhase.PREVIEW -> s.destination to if (s.routes.size > 1) "${if (isAr) "الوصول" else "Arrive"} $eta" else trip
             else -> trip to "" // driving: one line
         }
         if (big.text.toString() != top) big.text = top
         if (small.text.toString() != bottom) small.text = bottom
         small.visibility = if (bottom.isEmpty()) View.GONE else View.VISIBLE
-        start.visibility = if (s.phase == NavPhase.PREVIEW) View.VISIBLE else View.GONE
+        start.visibility = if (s.phase == NavPhase.PREVIEW || s.phase == NavPhase.FAILED) View.VISIBLE else View.GONE
+        val go = if (s.phase == NavPhase.FAILED) (if (isAr) "أعد المحاولة" else "Try again") else (if (isAr) "ابدأ" else "Start")
+        if (start.text.toString() != go) start.text = go
         val label = if (s.phase == NavPhase.DRIVING) (if (isAr) "إنهاء" else "End") else (if (isAr) "إلغاء" else "Cancel")
         if (stop.text.toString() != label) stop.text = label
+    }
+}
+
+/** Route choices on the preview: one button per route (time, distance, fastest/shortest), the chosen one filled. */
+@SuppressLint("ViewConstructor")
+class RouteChoicesView(private val kit: CarKit, private val isAr: Boolean, private val onPick: (Int) -> Unit) : LinearLayout(kit.context) {
+    private var shown: List<Any> = emptyList()
+
+    init {
+        layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        orientation = HORIZONTAL
+        visibility = View.GONE
+        isClickable = true
+        background = kit.mapGlassBg(this, 22f)
+        elevation = kit.dpF(10f)
+        setPadding(kit.dp(4f), kit.dp(4f), kit.dp(4f), kit.dp(4f))
+    }
+
+    fun bind(s: NavState) {
+        val routes = if (s.phase == NavPhase.PREVIEW && s.routes.size > 1) s.routes else emptyList()
+        visibility = if (routes.isEmpty()) View.GONE else View.VISIBLE
+        val key = routes + listOfNotNull(s.route)
+        if (key == shown) return
+        shown = key
+        removeAllViews()
+        val fastest = routes.indices.minByOrNull { routes[it].seconds }
+        val shortest = routes.indices.minByOrNull { routes[it].meters }
+        routes.forEachIndexed { i, r ->
+            val on = r === s.route
+            val color = if (on) kit.onAccent else Color.WHITE
+            val tag = when {
+                i == fastest && i == shortest -> if (isAr) "الأسرع والأقصر" else "Fastest, shortest"
+                i == fastest -> if (isAr) "الأسرع" else "Fastest"
+                i == shortest -> if (isAr) "الأقصر" else "Shortest"
+                else -> if (isAr) "بديل" else "Other"
+            }
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.CENTER
+                background = if (on) kit.rounded(kit.accent, 18f) else kit.rounded(Color.argb(40, 255, 255, 255), 18f)
+                setPadding(kit.dp(6f), kit.dp(5f), kit.dp(6f), kit.dp(5f))
+                addView(kit.text("${NavText.duration(r.seconds, isAr, short = true)} · ${NavText.distance(r.meters, isAr)}", 17f, color, bold = true).apply { textDirection = if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR })
+                addView(kit.text(tag, 14f, color))
+                contentDescription = "$tag ${NavText.duration(r.seconds, isAr)} ${NavText.distance(r.meters, isAr)}"
+                setOnClickListener { onPick(i) }
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(kit.dp(2f), 0, kit.dp(2f), 0) })
+        }
     }
 }
 
@@ -214,7 +276,7 @@ class PlacesListView(private val kit: CarKit, private val isAr: Boolean, private
         orientation = VERTICAL
         visibility = View.GONE
         isClickable = true
-        background = kit.floatingGlass(this, 24f)
+        background = kit.mapGlassBg(this, 24f)
         elevation = kit.dpF(12f)
         setPadding(kit.dp(14f), kit.dp(8f), kit.dp(10f), kit.dp(8f))
         addView(LinearLayout(context).apply {

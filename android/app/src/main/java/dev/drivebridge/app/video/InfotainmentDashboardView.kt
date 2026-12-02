@@ -193,10 +193,13 @@ class InfotainmentDashboardView(
     private lateinit var btnFullscreen: ImageView
     private lateinit var navBanner: NavBannerView
     private lateinit var navBar: NavBarView
+    private lateinit var routeChoices: RouteChoicesView
     private lateinit var placesList: PlacesListView
     private var mapFullscreen = false
     private var driveStatusOver: Boolean? = null
     private var waitingFor: Boolean? = null // Home (true) or Work pressed before GPS was ready
+    private var waitingPlace: Poi? = null // a search result picked before GPS was ready
+    private var searchSeq = 0 // only the newest search may show its results
     private var drawnRoute: dev.drivebridge.app.nav.NavRoute? = null
     private var trimmedSegment = -1
     private var drawnPhase = dev.drivebridge.app.nav.NavPhase.IDLE
@@ -268,7 +271,17 @@ class InfotainmentDashboardView(
         if (System.currentTimeMillis() - nightAt < 60_000L && allowed == nightAllowed) return
         nightAllowed = allowed
         val t = telemetryRepository.state.value
-        applyNight(allowed && dev.drivebridge.app.aa.NightModeCalculator.isNightNow(t.latitude, t.longitude))
+        val dark = dev.drivebridge.app.aa.NightModeCalculator.isNightNow(t.latitude, t.longitude)
+        applyNight(allowed && dark)
+        liveMapView.setNight(dark) // the map follows the sun even when the wallpaper dimming is off
+        if (liveMapView is LibreCockpitMap) {
+            val p = dev.drivebridge.app.dashboard.DashboardPrefs.current
+            val saved = listOfNotNull(
+                p.homeLat?.let { la -> p.homeLng?.let { la to it } },
+                p.workLat?.let { la -> p.workLng?.let { la to it } },
+            )
+            MapOffline.ensure(context, saved, t.isOnline)
+        }
     }
 
     private fun invalidateGlass(v: View) {
@@ -310,9 +323,29 @@ class InfotainmentDashboardView(
         }
     }
 
+    private var glassMapCard: ViewGroup? = null
+
+    /** Twice a second: a 1/8-size grab of the map, blurred, then the cards on it redraw. */
+    private val mapGlassTick = object : Runnable {
+        override fun run() {
+            val card = glassMapCard
+            val map = liveMapView as? LibreCockpitMap
+            val src = kit.mapGlass
+            if (card != null && map != null && src != null && card.isShown && card.width > 0) {
+                map.snapshot(card.width / 8, card.height / 8)?.let { bmp ->
+                    src.prepareSmall(bmp, card.width, card.height)
+                    fun redraw(v: View) { v.invalidate(); (v as? ViewGroup)?.let { g -> for (i in 0 until g.childCount) redraw(g.getChildAt(i)) } }
+                    for (i in 0 until card.childCount) card.getChildAt(i).takeIf { it !== map }?.let(::redraw)
+                }
+            }
+            mainHandler.postDelayed(this, 500L)
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         mainHandler.post(refreshTick)
+        mainHandler.post(mapGlassTick)
         // Wallpaper changed on the phone → repaint the car dashboard right away.
         stopWallpaperListener = DashboardWallpaper.listen(context) { mainHandler.post { loadWallpaper(width, height) } }
     }
@@ -321,6 +354,7 @@ class InfotainmentDashboardView(
         stopWallpaperListener?.invoke()
         stopWallpaperListener = null
         mainHandler.removeCallbacks(refreshTick)
+        mainHandler.removeCallbacks(mapGlassTick)
         cancelReply()
         closeBanner()
         keyboardController.hide()
@@ -625,7 +659,7 @@ class InfotainmentDashboardView(
         val t = telemetryRepository.state.value
         val list = ArrayList<Pair<String, String>>()
         if (!t.locationPermissionGranted) list += if (isAr) "الموقع" to "صلاحية الموقع غير ممنوحة" else "GPS" to "Location permission off"
-        else if (!t.hasGpsFix && !t.isDeadReckoning) list += if (isAr) "GPS" to "في انتظار إشارة GPS" else "GPS" to "Waiting for GPS"
+        else if (!t.hasGpsFix && !t.isDeadReckoning) list += "GPS" to (gpsProblem(isAr) ?: if (isAr) "في انتظار إشارة GPS" else "Waiting for GPS")
         if (!t.isOnline) list += if (isAr) "إنترنت" to "لا يوجد اتصال بالإنترنت (الخريطة والطقس)" else "Offline" to "Offline (map and weather)"
         if (!NotificationBridge.isNotificationAccessEnabled(context)) {
             list += if (isAr) "إشعارات" to "قراءة الإشعارات متوقفة" else "Alerts" to "Notification access off"
@@ -655,15 +689,16 @@ class InfotainmentDashboardView(
                 if (railRight) leftMargin = uiScale.spacingPx else rightMargin = uiScale.spacingPx
             }
         }
-        val mapView: View = if (dev.drivebridge.app.BuildConfig.MAPS_API_KEY.isNotBlank()) {
-            runCatching { GoogleCockpitMap(context) }.getOrNull()
-        } else {
-            null
-        } ?: runCatching { LibreCockpitMap(context) }
+        val mapView: View = runCatching { LibreCockpitMap(context) }
             .onFailure { android.util.Log.e("DB/Map", "Vector map unavailable", it) }
             .getOrNull() ?: LiveOsmMapView(context, tileCache)
         liveMapView = mapView as CockpitMap
         mapCard.addView(mapView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        if (mapView is LibreCockpitMap) {
+            kit.mapGlass = GlassSource()
+            kit.mapRoot = { mapCard }
+            glassMapCard = mapCard
+        }
 
         // Search pill
         val searchRow = LinearLayout(context).apply {
@@ -791,11 +826,14 @@ class InfotainmentDashboardView(
         })
         speedPill = speedOverlay
         mapCard.addView(speedOverlay)
+        // Cards on the map show the map blurred through them (the wallpaper glass looked like solid grey there).
+        searchRow.background = kit.mapGlassBg(searchRow, 29f)
+        speedOverlay.background = kit.mapGlassBg(speedOverlay, 26f)
+        for (g in listOf(controls, chips)) for (i in 0 until g.childCount) g.getChildAt(i).let { it.background = kit.mapGlassBg(it, if (g === chips) 20f else 28f) }
 
         mapCard.addView(TextView(context).apply {
                 typeface = CarType.regular(context)
             text = when (mapView) {
-                is GoogleCockpitMap -> ""
                 is LibreCockpitMap -> "© OpenStreetMap © OpenFreeMap"
                 else -> "© OpenStreetMap"
             }
@@ -815,11 +853,14 @@ class InfotainmentDashboardView(
                 liveMapView.resumeFollow()
             },
             onStop = { dev.drivebridge.app.nav.Navigator.stop() },
+            onRetry = { dev.drivebridge.app.nav.Navigator.retry() },
         )
-        mapCard.addView(navBar, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(10f), 0, dp(10f), dp(10f)) })
+        mapCard.addView(navBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(10f), 0, dp(10f), dp(10f)) })
+        routeChoices = RouteChoicesView(kit, isAr) { dev.drivebridge.app.nav.Navigator.choose(it) }
+        mapCard.addView(routeChoices, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(10f), 0, dp(10f), dp(82f)) }) // above the two-line preview bar
         placesList = PlacesListView(
             kit, isAr,
-            onPick = { if (it.kind != null) driveTo(it) else routeTo(it.lat, it.lng, it.name, settingsProvider().language == AppLanguage.AR) },
+            onPick = { routeTo(it.lat, it.lng, it.name, settingsProvider().language == AppLanguage.AR) }, // a tap shows the routes first, like Google Maps (owner, 1.19.2)
             onClose = { placesList.hide() },
         )
         mapCard.addView(placesList, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(dp(10f), dp(78f), dp(10f), dp(10f)) })
@@ -1071,7 +1112,8 @@ class InfotainmentDashboardView(
     )
 
     /** Home / Work chips: show the saved place on the map with the straight-line distance. */
-    private fun goSaved(home: Boolean) {
+    /** [drive]: start at once (voice, hands on the wheel); a tap on the chip shows the routes first. */
+    private fun goSaved(home: Boolean, drive: Boolean = false) {
         val isAr = settingsProvider().language == AppLanguage.AR
         val p = dev.drivebridge.app.dashboard.DashboardPrefs.current
         val lat = if (home) p.homeLat else p.workLat
@@ -1088,16 +1130,16 @@ class InfotainmentDashboardView(
         if (telemetryRepository.state.value.latitude == null) {
             waitingFor = home // starts by itself with the first GPS fix
             liveMapView.showPin(lat, lng, name)
-            showTransientBanner(if (isAr) "تبدأ الملاحة إلى «$name» فور وصول إشارة GPS" else "Navigation to \"$name\" starts with the first GPS signal")
+            showTransientBanner(gpsProblem(isAr) ?: if (isAr) "تبدأ الملاحة إلى «$name» فور وصول إشارة GPS" else "Navigation to \"$name\" starts with the first GPS signal")
             return
         }
         waitingFor = null
         liveMapView.showPin(lat, lng, name)
-        dev.drivebridge.app.nav.Navigator.preview(lat, lng, name, drive = true)
+        dev.drivebridge.app.nav.Navigator.preview(lat, lng, name, drive)
         syncUi()
     }
 
-    /** A fuel station, garage or café the driver picked: no second tap to start. */
+    /** The nearest fuel station, garage or café asked for by voice: no tap needed to start. */
     private fun driveTo(p: Poi) {
         placesList.hide()
         waitingFor = null
@@ -1109,9 +1151,11 @@ class InfotainmentDashboardView(
     /** Shows the place and loads a route to it; the driver starts it from the bar at the bottom. */
     private fun routeTo(lat: Double, lng: Double, name: String, isAr: Boolean) {
         waitingFor = null
+        waitingPlace = null
         if (telemetryRepository.state.value.latitude == null) {
+            waitingPlace = Poi(name, lat, lng, null) // the route starts by itself with the first fix
             liveMapView.showPin(lat, lng, name)
-            showTransientBanner(if (isAr) "في انتظار إشارة GPS لحساب المسار" else "Waiting for GPS to find a route")
+            showTransientBanner(gpsProblem(isAr) ?: if (isAr) "في انتظار إشارة GPS لحساب المسار" else "Waiting for GPS to find a route")
             return
         }
         liveMapView.showPin(lat, lng, name)
@@ -1125,7 +1169,7 @@ class InfotainmentDashboardView(
         val lat = t.latitude
         val lng = t.longitude
         if (lat == null || lng == null) {
-            showTransientBanner(if (isAr) "في انتظار إشارة GPS أولًا" else "Waiting for a GPS fix first")
+            showTransientBanner(gpsProblem(isAr) ?: if (isAr) "في انتظار إشارة GPS أولًا" else "Waiting for a GPS fix first")
             return
         }
         fun save() {
@@ -1169,6 +1213,16 @@ class InfotainmentDashboardView(
 
     // ------------------------------------------------------------------ map actions
 
+    /** Why there is no GPS fix, when it is not just waiting: permission refused or location turned off on the phone. */
+    private fun gpsProblem(isAr: Boolean): String? {
+        val lm = context.getSystemService(android.content.Context.LOCATION_SERVICE) as? android.location.LocationManager
+        return when {
+            !telemetryRepository.state.value.locationPermissionGranted -> if (isAr) "اسمح للتطبيق بالوصول إلى الموقع من الهاتف" else "Allow location access on the phone"
+            lm != null && !androidx.core.location.LocationManagerCompat.isLocationEnabled(lm) -> if (isAr) "فعّل خدمة الموقع في الهاتف" else "Turn on Location on the phone"
+            else -> null
+        }
+    }
+
     private fun searchDestination(raw: String) {
         val query = raw.trim()
         keyboardController.hide()
@@ -1176,6 +1230,8 @@ class InfotainmentDashboardView(
         val isAr = settingsProvider().language == AppLanguage.AR
         etMapSearch.setText(query)
         selectTab(InfotainmentTab.COCKPIT)
+        val seq = ++searchSeq
+        showTransientBanner(if (isAr) "جارٍ البحث عن «$query»…" else "Searching for \"$query\"…", durationMs = 12_000L)
         Thread {
             val t = telemetryRepository.state.value
             val found = runCatching { dev.drivebridge.app.nav.Places.search(query, t.latitude, t.longitude) }
@@ -1188,6 +1244,8 @@ class InfotainmentDashboardView(
                 }.getOrNull().orEmpty()
             }
             mainHandler.post {
+                if (seq != searchSeq || !isAttachedToWindow) return@post // a newer search, or the dashboard was rebuilt
+                showTransientBanner("", durationMs = 0L)
                 when {
                     hits.size == 1 -> routeTo(hits[0].lat, hits[0].lng, hits[0].name, isAr)
                     hits.isNotEmpty() -> showPlaces(query, hits)
@@ -1204,13 +1262,15 @@ class InfotainmentDashboardView(
         val lat = t.latitude
         val lng = t.longitude
         if (lat == null || lng == null) {
-            showTransientBanner(if (isAr) "في انتظار إشارة GPS أولًا" else "Waiting for a GPS fix first")
+            showTransientBanner(gpsProblem(isAr) ?: if (isAr) "في انتظار إشارة GPS أولًا" else "Waiting for a GPS fix first")
             return
         }
         showTransientBanner(if (isAr) "جارٍ البحث عن ${kind.labelAr}…" else "Looking for ${kind.labelEn}…", durationMs = 12_000L)
+        val seq = ++searchSeq
         Thread {
             val found = runCatching { dev.drivebridge.app.nav.Places.nearby(lat, lng, kind) }
             mainHandler.post {
+                if (seq != searchSeq || !isAttachedToWindow) return@post
                 val list = found.getOrNull()
                 when {
                     list == null -> showTransientBanner(if (isAr) "تعذر البحث، تحقق من الإنترنت" else "Search failed, check the internet")
@@ -1251,6 +1311,8 @@ class InfotainmentDashboardView(
         val nav = dev.drivebridge.app.nav.Navigator.state.value
         navBanner.bind(nav)
         navBar.bind(nav)
+        routeChoices.bind(nav)
+        val choosing = routeChoices.visibility == View.VISIBLE
         val idle = nav.phase == dev.drivebridge.app.nav.NavPhase.IDLE
         val driving = nav.phase == dev.drivebridge.app.nav.NavPhase.DRIVING
         searchPill.visibility = if (driving) View.INVISIBLE else View.VISIBLE
@@ -1267,20 +1329,25 @@ class InfotainmentDashboardView(
             }
         }
         (mapControls.layoutParams as LayoutParams).let { lp ->
-            val bottom = dp(if (idle) 90f else 98f)
+            val bottom = dp(if (idle) 90f else if (choosing) 158f else 98f)
             if (lp.bottomMargin != bottom) {
                 lp.bottomMargin = bottom
                 mapControls.layoutParams = lp
                 for (i in 2 until mapControls.childCount) mapControls.getChildAt(i).visibility = if (idle) View.VISIBLE else View.GONE
             }
         }
+        frameInsets(driving)
         if (nav.route !== drawnRoute) {
             drawnRoute = nav.route
             trimmedSegment = -1
+            liveMapView.showAlternatives(if (nav.phase == dev.drivebridge.app.nav.NavPhase.PREVIEW) nav.routes.filter { it !== nav.route }.map { it.points } else emptyList())
             liveMapView.showRoute(nav.route?.points.orEmpty(), frame = !driving)
             if (nav.route == null && drawnPhase != dev.drivebridge.app.nav.NavPhase.IDLE && idle) liveMapView.recenter()
         }
-        if (driving && drawnPhase != dev.drivebridge.app.nav.NavPhase.DRIVING) liveMapView.resumeFollow()
+        if (driving && drawnPhase != dev.drivebridge.app.nav.NavPhase.DRIVING) {
+            liveMapView.showAlternatives(emptyList()) // the grey routes go once one is driven
+            liveMapView.resumeFollow()
+        }
         // Like Google Maps: the line starts at the car; the part already driven goes.
         val snap = dev.drivebridge.app.safety.RoadSafetyEngine.state.value.snap
         val at = if (driving && snap != null) dev.drivebridge.app.nav.Navigator.place(snap.lat, snap.lng) else null
@@ -1289,6 +1356,23 @@ class InfotainmentDashboardView(
             liveMapView.showRoute(listOf(at.lat to at.lng) + nav.route?.points.orEmpty().drop(at.segment + 1), frame = false)
         }
         drawnPhase = nav.phase
+    }
+
+    /** What the bars and buttons cover on the map card, so a framed route or pin is not hidden under them. */
+    private fun frameInsets(driving: Boolean) {
+        val map = liveMapView as View
+        if (map.height == 0) return
+        val gap = dp(12f)
+        // Sizes from the layout above (a bar just made visible is not measured yet when the route arrives).
+        val top = maxOf(if (searchPill.visibility == View.VISIBLE) dp(70f) else 0, if (navBanner.visibility == View.VISIBLE) navBanner.bottom else 0) + gap
+        val bottom = when {
+            routeChoices.visibility == View.VISIBLE -> dp(150f) // choices (≈60dp) over the preview bar
+            navBar.visibility == View.VISIBLE -> maxOf(dp(72f), if (navBar.height > 0) map.height - navBar.top else 0) // 52dp pill + padding + 10dp margin
+            chipsBar.visibility == View.VISIBLE -> dp(84f) // 68dp chips + 16dp margin
+            else -> 0
+        } + gap
+        val right = if (!driving && mapControls.width > 0) map.width - mapControls.left + gap else gap
+        liveMapView.setFrameInsets(gap, top, right, bottom)
     }
 
     private fun startVoiceSearch() {
@@ -1311,7 +1395,7 @@ class InfotainmentDashboardView(
         val radio = dev.drivebridge.app.radio.RadioEngine
         val stations = (radio.state.value.favorites + radio.presets).distinctBy { it.id }
         when (val c = dev.drivebridge.app.nav.VoiceCommands.parse(said, stations.map { it.name })) {
-            is VoiceCommand.Saved -> goSaved(c.home)
+            is VoiceCommand.Saved -> goSaved(c.home, drive = true)
             is VoiceCommand.Nearest -> showNearby(c.kind, startNearest = true)
             is VoiceCommand.Radio -> if (c.station != null) radio.play(stations[c.station]) else if (!radio.state.value.isPlaying) radio.togglePlay()
             is VoiceCommand.Call -> {
@@ -1782,6 +1866,12 @@ class InfotainmentDashboardView(
             if (telemetry.latitude != null) {
                 waitingFor = null
                 goSaved(home)
+            }
+        }
+        waitingPlace?.let { p ->
+            if (telemetry.latitude != null) {
+                waitingPlace = null
+                routeTo(p.lat, p.lng, p.name, isAr)
             }
         }
 

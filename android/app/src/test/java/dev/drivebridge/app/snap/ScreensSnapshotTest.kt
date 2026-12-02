@@ -284,6 +284,11 @@ class CarSnapshotTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, field<android.view.View>(d, "dockRow").visibility)
     }
 
+    @Test fun routeChoices() {
+        fun r(m: Double, s: Double) = dev.drivebridge.app.nav.NavRoute(listOf(30.0 to 31.0, 30.01 to 31.01), emptyList(), m, s)
+        val routes = listOf(r(14_800.0, 954.0), r(13_900.0, 1_140.0), r(15_300.0, 1_026.0))
+        withNav(driving.copy(phase = dev.drivebridge.app.nav.NavPhase.PREVIEW, step = null, route = routes[0], routes = routes, remainingM = 14_800.0, remainingS = 954.0)) { paparazzi.snapshot(syncAll(dash())) }
+    }
     @Test fun routePreview() = withNav(driving.copy(phase = dev.drivebridge.app.nav.NavPhase.PREVIEW, step = null)) { paparazzi.snapshot(syncAll(dash())) }
 
     @Test fun nearbyList() {

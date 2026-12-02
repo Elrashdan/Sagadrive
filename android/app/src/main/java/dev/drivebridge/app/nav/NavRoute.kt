@@ -57,8 +57,13 @@ class NavRoute(val points: List<Pair<Double, Double>>, val steps: List<NavStep>,
         }
 
         /** OSRM `route/v1` answer with `steps=true&overview=full&geometries=geojson`. */
-        fun parseOsrm(json: JSONObject): NavRoute {
-            val r = json.getJSONArray("routes").getJSONObject(0)
+        fun parseOsrm(json: JSONObject): NavRoute = parseOsrm(json, 0)
+
+        /** Every route in the answer (the first is OSRM's pick; the others come with `alternatives=`). */
+        fun parseOsrmAll(json: JSONObject): List<NavRoute> = (0 until json.getJSONArray("routes").length()).map { parseOsrm(json, it) }
+
+        private fun parseOsrm(json: JSONObject, index: Int): NavRoute {
+            val r = json.getJSONArray("routes").getJSONObject(index)
             val c = r.getJSONObject("geometry").getJSONArray("coordinates")
             val pts = (0 until c.length()).map { c.getJSONArray(it).getDouble(1) to c.getJSONArray(it).getDouble(0) }
             val steps = ArrayList<NavStep>()
@@ -77,6 +82,37 @@ class NavRoute(val points: List<Pair<Double, Double>>, val steps: List<NavStep>,
                 }
             }
             return NavRoute(pts, steps, r.getDouble("distance"), r.getDouble("duration"))
+        }
+
+        /** OpenRouteService `/v2/directions/driving-car/geojson` answer, turned into the same steps as OSRM. */
+        fun parseOrs(json: JSONObject): NavRoute {
+            val f = json.getJSONArray("features").getJSONObject(0)
+            val c = f.getJSONObject("geometry").getJSONArray("coordinates")
+            val pts = (0 until c.length()).map { c.getJSONArray(it).getDouble(1) to c.getJSONArray(it).getDouble(0) }
+            val p = f.getJSONObject("properties")
+            val steps = ArrayList<NavStep>()
+            var along = 0.0
+            val segs = p.optJSONArray("segments")
+            for (g in 0 until (segs?.length() ?: 0)) {
+                val ss = segs!!.getJSONObject(g).optJSONArray("steps") ?: continue
+                for (i in 0 until ss.length()) {
+                    val s = ss.getJSONObject(i)
+                    // ORS instruction types 0..13 → OSRM type/modifier, so NavText and NavTracker need no change.
+                    val (type, modifier) = when (s.optInt("type", 6)) {
+                        0 -> "turn" to "left"; 1 -> "turn" to "right"
+                        2 -> "turn" to "sharp left"; 3 -> "turn" to "sharp right"
+                        4 -> "turn" to "slight left"; 5 -> "turn" to "slight right"
+                        7 -> "roundabout" to ""; 8 -> "exit roundabout" to ""
+                        9 -> "turn" to "uturn"; 10 -> "arrive" to ""; 11 -> "depart" to ""
+                        12 -> "fork" to "slight left"; 13 -> "fork" to "slight right"
+                        else -> "continue" to "straight"
+                    }
+                    steps += NavStep(type, modifier, s.optString("name").takeUnless { it == "-" }.orEmpty(), "", s.optInt("exit_number"), along)
+                    along += s.optDouble("distance", 0.0)
+                }
+            }
+            val sum = p.getJSONObject("summary")
+            return NavRoute(pts, steps, sum.optDouble("distance", along), sum.optDouble("duration", 0.0))
         }
     }
 }
@@ -132,8 +168,29 @@ object NavText {
     }
 
     fun spokenDistance(m: Double, ar: Boolean): String = when {
-        m >= 1_000 -> if (ar) "بعد كيلومتر" else "In one kilometer"
-        else -> ((m / 50).roundToInt() * 50).coerceAtLeast(50).let { if (ar) "بعد $it مترًا" else "In $it meters" }
+        m >= 1_000 -> {
+            val half = (m / 500).roundToInt() / 2.0 // 1, 1.5, 2 …
+            val n = if (half % 1.0 == 0.0) half.toInt().toString() else String.format(java.util.Locale.US, "%.1f", half)
+            when {
+                !ar -> if (half == 1.0) "In one kilometer" else "In $n kilometers"
+                half == 1.0 -> "بعد كيلومتر"
+                half == 2.0 -> "بعد كيلومترين"
+                else -> "بعد $n كيلومتر"
+            }
+        }
+        // Arabic counted noun: 11–99 take "مترًا", hundreds and round numbers take "متر" (200 متر, 150 مترًا).
+        else -> ((m / 50).roundToInt() * 50).coerceAtLeast(50).let { if (ar) "بعد $it " + (if (it % 100 in 11..99) "مترًا" else "متر") else "In $it meters" }
+    }
+
+    /** Trip time for the bar: "12 دقيقة", "1 ساعة 5 دقائق" / "12 min", "1 h 5 min". */
+    /** [short]: the trip bar's "26 د" / "1 س 5 د", so the arrival time still fits at 1024×592. */
+    fun duration(seconds: Double, ar: Boolean, short: Boolean = false): String {
+        val min = (seconds / 60).roundToInt().coerceAtLeast(1)
+        fun mins(n: Int) = if (!ar) "$n min" else if (short) "$n د" else "$n " + (if (n in 3..10) "دقائق" else "دقيقة")
+        if (min < 60) return mins(min)
+        val h = min / 60
+        val hours = if (!ar) "$h h" else if (short) "$h س" else "$h ساعة"
+        return if (min % 60 == 0) hours else "$hours ${mins(min % 60)}"
     }
 }
 

@@ -46,6 +46,14 @@ class CarKit(
     val accentHex: String get() = DashboardPrefs.current.accent.hex
     val onAccent: Int get() = if (DashboardPrefs.current.accent == AccentPreset.CRIMSON) Color.WHITE else Color.parseColor("#0B0C0E")
 
+    /** The live map blurred (set by the dashboard) and the card that holds it; null when the map is the raster fallback. */
+    var mapGlass: GlassSource? = null
+    var mapRoot: () -> View? = { null }
+
+    /** Glass for cards on the map: the map itself shows through blurred, like the rest of the dashboard shows the wallpaper. */
+    fun mapGlassBg(host: View, radiusDp: Float, tint: Int = Color.argb(92, 14, 16, 22)): android.graphics.drawable.Drawable =
+        mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }) } ?: glassBg(host, radiusDp, strong = true)
+
     /** Glass over the wallpaper (dashboard), or dark translucent glass when there is none (over Android Auto). */
     fun glassBg(host: View, radiusDp: Float, strong: Boolean = false): android.graphics.drawable.Drawable {
         val src = glass

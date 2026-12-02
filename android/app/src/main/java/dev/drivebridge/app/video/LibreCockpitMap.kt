@@ -61,17 +61,31 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var started = false
     private var trafficKey = ""
     private var trafficAt = 0L
+    private var styleFailedAt = 0L
+    private val destroyLater = Runnable { destroyMap() }
 
-    // Created after MapLibre is initialised (it refuses earlier), see init.
-    private val car: GeoJsonSource
-    private val places: GeoJsonSource
-    private val route: GeoJsonSource
+    /** Shown only while the map style could not be downloaded (first start without internet). */
+    private val offlineNote = android.widget.TextView(context).apply {
+        typeface = CarType.regular(context)
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        gravity = android.view.Gravity.CENTER
+        setPadding(36, 20, 36, 20)
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 40f; setColor(Color.parseColor("#CC111824")) }
+        visibility = GONE
+    }
+
+    // New sources for every style (day/night swap); the last route and pins are kept to put back.
+    private var car: GeoJsonSource? = null
+    private var places: GeoJsonSource? = null
+    private var route: GeoJsonSource? = null
+    private var placesData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var routeData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var nightStyle = true
+    private var insets = intArrayOf(90, 90, 90, 90) // left, top, right, bottom: what the bars cover
 
     init {
         MapLibre.getInstance(context.applicationContext)
-        car = GeoJsonSource(CAR)
-        places = GeoJsonSource(PLACES)
-        route = GeoJsonSource(ROUTE)
         // TextureView: the map sits under rounded glass cards inside the car window.
         val options = MapLibreMapOptions.createFromAttributes(context)
             .textureMode(true)
@@ -83,7 +97,16 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         mapView = MapView(context, options)
         mapView.setMaximumFps(24) // the car screen shows 30; smoother only heats the phone
         addView(mapView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(offlineNote, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
         mapView.onCreate(null)
+        // No style = an empty dark card and no route layers: say why, and try again (see follow()).
+        mapView.addOnDidFailLoadingMapListener { err ->
+            android.util.Log.w("DB/Map", "Map style failed to load: $err")
+            if (style == null) {
+                styleFailedAt = System.currentTimeMillis()
+                showOfflineNote(arabicLabels != false)
+            }
+        }
         mapView.getMapAsync { m ->
             map = m
             m.addOnCameraMoveStartedListener { reason ->
@@ -92,20 +115,60 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
                     followAgainAt = System.currentTimeMillis() + FOLLOW_AGAIN_MS
                 }
             }
-            m.setStyle(Style.Builder().fromUri(STYLE_URL)) { s ->
-                // A map problem must never take the car screen down with it.
-                runCatching { onStyle(s) }.onFailure { android.util.Log.e("DB/Map", "Style setup failed", it) }
-            }
+            loadStyle(m)
         }
+    }
+
+    // A map problem must never take the car screen down with it.
+    private fun loadStyle(m: MapLibreMap) {
+        style = null
+        m.setStyle(Style.Builder().fromUri(if (nightStyle) STYLE_URL else DAY_STYLE_URL)) { s ->
+            runCatching { onStyle(s) }.onFailure { android.util.Log.e("DB/Map", "Style setup failed", it) }
+        }
+    }
+
+    /** Dark map from sunset to sunrise, the light one by day (readable in sunshine). */
+    override fun setNight(on: Boolean) {
+        if (on == nightStyle) return
+        nightStyle = on
+        map?.let { loadStyle(it) }
+    }
+
+    override fun setFrameInsets(left: Int, top: Int, right: Int, bottom: Int) {
+        insets = intArrayOf(left, top, right, bottom)
+    }
+
+    /** A small picture of what the map shows now, for the glass of the cards over it. */
+    fun snapshot(w: Int, h: Int): Bitmap? {
+        if (destroyed || w < 4 || h < 4) return null
+        fun find(v: android.view.View): android.view.TextureView? =
+            v as? android.view.TextureView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        return runCatching { find(mapView)?.takeIf { it.isAvailable }?.getBitmap(w, h) }.getOrNull()
+    }
+
+    private fun setRoute(fc: FeatureCollection) { routeData = fc; route?.setGeoJson(fc) }
+    private var alts: GeoJsonSource? = null
+    private var altData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var altPoints: List<LatLng> = emptyList()
+    private fun setPlaces(fc: FeatureCollection) { placesData = fc; places?.setGeoJson(fc) }
+
+    private fun showOfflineNote(arabic: Boolean) {
+        offlineNote.text = if (arabic) "تحتاج الخريطة إلى الإنترنت في أول تشغيل" else "The map needs internet the first time"
+        offlineNote.visibility = VISIBLE
     }
 
     private fun onStyle(s: Style) {
         style = s
-        s.addSource(route)
-        s.addSource(places)
-        s.addSource(car)
-        night(s)
-        runCatching { bridges(s) }.onFailure { android.util.Log.e("DB/Map", "Bridge layers failed", it) }
+        styleFailedAt = 0L
+        offlineNote.visibility = GONE
+        route = GeoJsonSource(ROUTE, routeData).also { s.addSource(it) }
+        alts = GeoJsonSource(ALTS, altData).also { s.addSource(it) }
+        places = GeoJsonSource(PLACES, placesData).also { s.addSource(it) }
+        car = GeoJsonSource(CAR).also { s.addSource(it) }
+        if (nightStyle) {
+            night(s)
+            runCatching { bridges(s) }.onFailure { android.util.Log.e("DB/Map", "Bridge layers failed", it) }
+        }
         // Own prefix: the style's sprite already has a "car" icon.
         trafficKey = ""
         s.addImage("pdd-arrow", arrow())
@@ -115,8 +178,11 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )
-        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#053B8C"), PropertyFactory.lineWidth(11f)))
-        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#3B9DFF"), PropertyFactory.lineWidth(7f)))
+        // Thin when zoomed out (the preview), full width while following the car.
+        fun width(vararg w: Pair<Int, Float>) = PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), *w.map { Expression.stop(it.first, it.second) }.toTypedArray()))
+        s.addLayer(LineLayer("route-alt", ALTS).withProperties(*round, PropertyFactory.lineColor("#8A96AA"), PropertyFactory.lineOpacity(0.85f), width(10 to 3f, 16 to 7f, 19 to 11f)))
+        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#053B8C"), width(10 to 5f, 16 to 11f, 19 to 18f)))
+        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#3B9DFF"), width(10 to 3f, 16 to 7f, 19 to 12f)))
         s.addLayer(
             SymbolLayer("places", PLACES).withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")),
@@ -134,7 +200,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         s.addLayer(
             SymbolLayer("car", CAR).withProperties(
                 PropertyFactory.iconImage("pdd-arrow"),
-                PropertyFactory.iconSize(1.5f), // was easy to lose on the tilted map
+                PropertyFactory.iconSize(1.15f), // owner: 1.5 covered a junction, 0.85 was too small
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
@@ -198,7 +264,8 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         s.removeSource(TRAFFIC)
         if (key.isEmpty()) return
         s.addSource(RasterSource(TRAFFIC, TileSet("2.2.0", Traffic.tiles(key)).apply { maxZoom = 16f; minZoom = 7f }, 256))
-        s.addLayerBelow(RasterLayer(TRAFFIC, TRAFFIC).withProperties(PropertyFactory.rasterOpacity(0.9f), PropertyFactory.rasterFadeDuration(0f)), "places")
+        // Under the route: the blue line must stay readable where there is traffic.
+        s.addLayerBelow(RasterLayer(TRAFFIC, TRAFFIC).withProperties(PropertyFactory.rasterOpacity(0.9f), PropertyFactory.rasterFadeDuration(0f)), "route-casing")
     }
 
     /** Place and street names in the interface language when the map has them. */
@@ -208,29 +275,40 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         arabicLabels = arabic
         val wanted = Expression.get(if (arabic) "name:ar" else "name:en")
         // By layer id (place_city, highway_name_other, water_name…): reading textField back crashes in MapLibre.
-        s.layers.filterIsInstance<SymbolLayer>().filter { it.id.startsWith("place_") || it.id.contains("name") }.forEach { layer ->
+        s.layers.filterIsInstance<SymbolLayer>().filter { it.id.startsWith("place") || it.id.startsWith("label") || it.id.contains("name") }.forEach { layer ->
             layer.setProperties(PropertyFactory.textField(Expression.coalesce(wanted, Expression.get("name"))))
         }
     }
 
+    private var destroyed = false
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!started) {
+        removeCallbacks(destroyLater)
+        if (!started && !destroyed) {
             started = true
             mapView.onStart()
             mapView.onResume()
         }
     }
 
+    // Pause now, destroy a little later: a view that is only moved (re-attached at once) must not
+    // come back as a destroyed MapView (black map or crash).
     override fun onDetachedFromWindow() {
         glide?.cancel()
         if (started) {
             started = false
             runCatching { mapView.onPause() }
             runCatching { mapView.onStop() }
-            runCatching { mapView.onDestroy() }
+            postDelayed(destroyLater, DESTROY_AFTER_MS)
         }
         super.onDetachedFromWindow()
+    }
+
+    private fun destroyMap() {
+        if (started || destroyed) return
+        destroyed = true
+        runCatching { mapView.onDestroy() }
     }
 
     override fun updateLocation(state: TelemetryState, arabic: Boolean) {
@@ -240,6 +318,13 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private fun follow(state: TelemetryState, arabic: Boolean) {
         last = state
         val m = map ?: return
+        if (style == null && styleFailedAt > 0L) {
+            showOfflineNote(arabic)
+            if (System.currentTimeMillis() - styleFailedAt > STYLE_RETRY_MS) {
+                styleFailedAt = 0L // set again by the listener if this try fails too
+                loadStyle(m)
+            }
+        }
         val s = style ?: return
         setLabels(arabic)
         traffic(s, System.currentTimeMillis())
@@ -284,7 +369,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
                 val at = LatLng(from.latitude + (to.latitude - from.latitude) * f, from.longitude + (to.longitude - from.longitude) * f)
                 drawn = at
                 drawnBearing = (fromBearing + turn * f + 360f) % 360f
-                runCatching { car.setGeoJson(Feature.fromGeometry(Point.fromLngLat(at.longitude, at.latitude)).apply { addNumberProperty("bearing", drawnBearing) }) }
+                runCatching { car?.setGeoJson(Feature.fromGeometry(Point.fromLngLat(at.longitude, at.latitude)).apply { addNumberProperty("bearing", drawnBearing) }) }
             }
             start()
         }
@@ -301,18 +386,18 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         zoom = 16.2
         lastKey = 0L
         lastCameraMs = 0L
-        places.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
-        route.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+        setPlaces(FeatureCollection.fromFeatures(emptyList<Feature>()))
+        setRoute(FeatureCollection.fromFeatures(emptyList<Feature>()))
         last?.let { updateLocation(it, arabicLabels != false) }
     }
 
     override fun showPin(lat: Double, lng: Double, label: String) {
-        places.setGeoJson(place(lat, lng, label, "pdd-pin"))
+        setPlaces(FeatureCollection.fromFeature(place(lat, lng, label, "pdd-pin")))
         look(listOf(LatLng(lat, lng)))
     }
 
     override fun setPois(list: List<Poi>) {
-        places.setGeoJson(FeatureCollection.fromFeatures(list.map { place(it.lat, it.lng, it.name, "pdd-" + (it.kind?.name ?: "pin")) }))
+        setPlaces(FeatureCollection.fromFeatures(list.map { place(it.lat, it.lng, it.name, "pdd-" + (it.kind?.name ?: "pin")) }))
         if (list.isNotEmpty()) look(list.map { LatLng(it.lat, it.lng) })
     }
 
@@ -326,11 +411,17 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
 
     override fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean) {
         if (points.isEmpty()) {
-            route.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+            setRoute(FeatureCollection.fromFeatures(emptyList<Feature>()))
             return
         }
-        route.setGeoJson(LineString.fromLngLats(points.map { (lat, lng) -> Point.fromLngLat(lng, lat) }))
-        if (frame) look(points.map { (lat, lng) -> LatLng(lat, lng) }, resumeAfterMs = 60_000L)
+        setRoute(FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(points.map { (lat, lng) -> Point.fromLngLat(lng, lat) }))))
+        if (frame) look(points.map { (lat, lng) -> LatLng(lat, lng) } + altPoints, resumeAfterMs = 60_000L)
+    }
+
+    override fun showAlternatives(routes: List<List<Pair<Double, Double>>>) {
+        altPoints = routes.flatten().map { (lat, lng) -> LatLng(lat, lng) }
+        altData = FeatureCollection.fromFeatures(routes.map { r -> Feature.fromGeometry(LineString.fromLngLats(r.map { (lat, lng) -> Point.fromLngLat(lng, lat) })) })
+        alts?.setGeoJson(altData)
     }
 
     private fun place(lat: Double, lng: Double, name: String, icon: String): Feature =
@@ -344,10 +435,12 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         follow = false
         followAgainAt = System.currentTimeMillis() + resumeAfterMs
         val all = points + listOfNotNull(last?.let { s -> s.latitude?.let { la -> s.longitude?.let { LatLng(la, it) } } })
+        val (l, t, r, b) = insets
         if (all.distinct().size < 2) {
-            map?.animateCamera(CameraUpdateFactory.newLatLngZoom(all.first(), 15.0))
+            // Padding replaces the follow camera's (car low on the card), so the pin lands in the free middle.
+            map?.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(all.first()).zoom(15.0).tilt(0.0).bearing(0.0).padding(l.toDouble(), t.toDouble(), r.toDouble(), b.toDouble()).build()))
         } else {
-            map?.animateCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(all).build(), 0.0, 0.0, 90), 900)
+            map?.animateCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(all).build(), 0.0, 0.0, l, t, r, b), 900)
         }
     }
 
@@ -381,14 +474,20 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private fun draw(size: Int, block: (Canvas, Int) -> Unit): Bitmap =
         Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { block(Canvas(it), size) }
 
-    private companion object {
-        const val STYLE_URL = "https://tiles.openfreemap.org/styles/fiord"
-        const val CAR = "pdd-car"
-        const val PLACES = "pdd-places"
-        const val ROUTE = "pdd-route"
-        const val GLIDE_MS = 1_000
-        const val TRAFFIC = "pdd-traffic"
-        const val TRAFFIC_MS = 4 * 60_000L
-        const val FOLLOW_AGAIN_MS = 15_000L
+    companion object {
+        const val NIGHT_STYLE = "https://tiles.openfreemap.org/styles/fiord"
+        const val DAY_STYLE = "https://tiles.openfreemap.org/styles/liberty"
+        private const val STYLE_URL = NIGHT_STYLE
+        private const val DAY_STYLE_URL = DAY_STYLE
+        private const val CAR = "pdd-car"
+        private const val PLACES = "pdd-places"
+        private const val ROUTE = "pdd-route"
+        private const val ALTS = "pdd-route-alts"
+        private const val GLIDE_MS = 1_000
+        private const val TRAFFIC = "pdd-traffic"
+        private const val TRAFFIC_MS = 4 * 60_000L
+        private const val FOLLOW_AGAIN_MS = 15_000L
+        private const val STYLE_RETRY_MS = 15_000L
+        private const val DESTROY_AFTER_MS = 3_000L
     }
 }

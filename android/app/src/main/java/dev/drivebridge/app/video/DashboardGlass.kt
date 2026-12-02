@@ -184,6 +184,18 @@ class GlassSource {
         blurred = small
     }
 
+    /** A small grab of the live map ([small], about 1/10 size) blurred, standing for a [fullWidth]×[fullHeight] view. */
+    fun prepareSmall(small: Bitmap, fullWidth: Int, fullHeight: Int) {
+        val b = if (small.isMutable) small else small.copy(Bitmap.Config.ARGB_8888, true)
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        repeat(2) { boxBlur(px, b.width, b.height, 2) }
+        b.setPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        width = fullWidth
+        height = fullHeight
+        blurred = b
+    }
+
     private fun boxBlur(px: IntArray, w: Int, h: Int, r: Int) {
         val tmp = IntArray(px.size)
         for (pass in 0..1) {

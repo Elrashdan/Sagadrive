@@ -18,19 +18,39 @@ import java.net.URL
 
 enum class NavPhase { IDLE, LOADING, PREVIEW, DRIVING, FAILED }
 
+/** Why no route came back, so the driver is told what to fix. */
+enum class NavFailure { NO_GPS, OFFLINE, NO_ROUTE, SERVER }
+
+/** No connection at all, a place no road reaches (the answer had no route), or a server that refused. */
+internal fun routeFailure(e: Throwable?): NavFailure {
+    val chain = generateSequence(e) { it.cause }.toList()
+    return when {
+        chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException || it is java.net.SocketTimeoutException || it is java.net.NoRouteToHostException } -> NavFailure.OFFLINE
+        chain.any { it is org.json.JSONException } -> NavFailure.NO_ROUTE
+        else -> NavFailure.SERVER
+    }
+}
+
+
 data class NavState(
     val phase: NavPhase = NavPhase.IDLE,
     val destination: String = "",
     val route: NavRoute? = null,
+    /** Every route found for the preview ([route] is the chosen one); empty once driving. */
+    val routes: List<NavRoute> = emptyList(),
     val step: NavStep? = null,
     val toStepM: Double = 0.0,
     val remainingM: Double = 0.0,
     val remainingS: Double = 0.0,
     val rerouting: Boolean = false,
+    /** The last reroute could not reach any routing server: the old route is still followed. */
+    val rerouteFailed: Boolean = false,
+    val failure: NavFailure? = null,
 )
 
 /**
- * Turn-by-turn navigation on free OpenStreetMap routing (OSRM, no key): preview, live instructions,
+ * Turn-by-turn navigation on free OpenStreetMap routing (FOSSGIS OSRM, no key; OpenRouteService as backup
+ * when ORS_API_KEY is set in local.properties): preview, live instructions,
  * spoken prompts and automatic rerouting. App-wide, so it keeps going while Android Auto is shown.
  * shortcut: no live traffic (OSRM has none); use Android Auto's maps when traffic matters.
  */
@@ -46,6 +66,7 @@ object Navigator {
     private var target: Pair<Double, Double>? = null
     private var request = 0
     private var rerouteAt = 0L
+    private var driveWanted = false
 
     fun start(telemetryProvider: () -> TelemetryState, isArabic: () -> Boolean) {
         telemetry = telemetryProvider
@@ -63,19 +84,35 @@ object Navigator {
     /** Loads the route to show it; driving starts with [go], or at once with [drive]. */
     fun preview(lat: Double, lng: Double, name: String, drive: Boolean = false) {
         target = lat to lng
+        driveWanted = drive
         tracker = null
         _state.value = NavState(NavPhase.LOADING, name)
-        load { route ->
-            _state.value = if (route == null) _state.value.copy(phase = NavPhase.FAILED)
-            else _state.value.copy(phase = NavPhase.PREVIEW, route = route, remainingM = route.meters, remainingS = route.seconds)
+        load(alternatives = true) { routes, failure ->
+            val route = routes.firstOrNull()
+            _state.value = if (route == null) _state.value.copy(phase = NavPhase.FAILED, failure = failure)
+            else _state.value.copy(phase = NavPhase.PREVIEW, route = route, routes = routes, remainingM = route.meters, remainingS = route.seconds)
             if (drive && route != null) go()
         }
+    }
+
+    /** The driver picked another of the previewed routes. */
+    fun choose(index: Int) {
+        val s = _state.value
+        val r = s.routes.getOrNull(index) ?: return
+        if (s.phase != NavPhase.PREVIEW || r === s.route) return
+        _state.value = s.copy(route = r, remainingM = r.meters, remainingS = r.seconds)
+    }
+
+    /** Same destination again after a failure (the "Try again" button). */
+    fun retry() {
+        val to = target ?: return
+        preview(to.first, to.second, _state.value.destination, driveWanted)
     }
 
     fun go() {
         val route = _state.value.route ?: return
         tracker = NavTracker(route)
-        _state.value = _state.value.copy(phase = NavPhase.DRIVING)
+        _state.value = _state.value.copy(phase = NavPhase.DRIVING, routes = emptyList())
         step()
     }
 
@@ -89,23 +126,23 @@ object Navigator {
     /** Where the car is on the route being driven; null when not navigating. */
     fun place(lat: Double, lng: Double): NavRoute.Position? = tracker?.place(lat, lng)
 
-    private fun load(done: (NavRoute?) -> Unit) {
+    private fun load(alternatives: Boolean = false, done: (List<NavRoute>, NavFailure?) -> Unit) {
         val to = target ?: return
         val t = telemetry?.invoke()
         val lat = t?.latitude
         val lng = t?.longitude
         val id = ++request
         if (lat == null || lng == null) {
-            done(null)
+            done(emptyList(), NavFailure.NO_GPS)
             return
         }
         io.launch {
             // Moving: start on the side of the road the car drives on (a divided road was routed from the other side, the long way round).
             val heading = t?.takeIf { it.speedKmh >= 8 }?.bearingDeg?.toInt()
-            val route = runCatching { fetch(lat, lng, to.first, to.second, heading) }
-                .recoverCatching { fetch(lat, lng, to.first, to.second) } // no road that way within 40 m
-                .getOrNull()
-            main.post { if (id == request) done(route) }
+            val result = runCatching { fetch(lat, lng, to.first, to.second, heading, alternatives) }
+                .recoverCatching { fetch(lat, lng, to.first, to.second, alternatives = alternatives) } // no road that way within 40 m
+            val routes = result.getOrNull().orEmpty()
+            main.post { if (id == request) done(routes, if (routes.isEmpty()) routeFailure(result.exceptionOrNull()) else null) }
         }
     }
 
@@ -119,47 +156,66 @@ object Navigator {
         val now = System.currentTimeMillis()
         val u = tr.update(lat, lng, t.speedKmh, now)
         if (u.arrived) {
-            RoadSafetyEngine.readAloud(if (ar) "لقد وصلت إلى وجهتك" else "You have arrived")
+            RoadSafetyEngine.readAloud(if (ar) "لقد وصلت إلى وجهتك" else "You have arrived", ar)
             stop()
             return
         }
-        _state.value = _state.value.copy(step = u.step, toStepM = u.toStepM, remainingM = u.remainingM, remainingS = u.remainingS, rerouting = u.offRoute)
+        _state.value = _state.value.copy(step = u.step, toStepM = u.toStepM, remainingM = u.remainingM, remainingS = u.remainingS, rerouting = u.offRoute, rerouteFailed = u.offRoute && _state.value.rerouteFailed)
         if (u.say) {
-            val what = NavText.instruction(u.step, ar)
-            RoadSafetyEngine.readAloud(if (u.toStepM > 60) NavText.spokenDistance(u.toStepM, ar) + (if (ar) "، " else ", ") + what else what)
+            // One language per sentence, like Google's voice: the English voice cannot say an Arabic-script street name, so it is left out.
+            val what = NavText.instruction(if (ar) u.step else u.step.copy(name = u.step.name.takeUnless(RoadSafetyEngine::isArabic).orEmpty(), towards = u.step.towards.takeUnless(RoadSafetyEngine::isArabic).orEmpty()), ar)
+            RoadSafetyEngine.readAloud(if (u.toStepM > 60) NavText.spokenDistance(u.toStepM, ar) + (if (ar) "، " else ", ") + what else what, ar)
         }
-        if (u.offRoute && now - rerouteAt > 8_000L) {
+        // After a failed try (no internet) wait longer, so a dead connection is not hammered every 8 s.
+        if (u.offRoute && now - rerouteAt > (if (_state.value.rerouteFailed) 20_000L else 8_000L)) {
             rerouteAt = now
-            load { route ->
-                if (route != null && _state.value.phase == NavPhase.DRIVING) {
+            load { routes, _ ->
+                val route = routes.firstOrNull()
+                if (_state.value.phase != NavPhase.DRIVING) return@load
+                if (route != null) {
                     tracker = NavTracker(route)
-                    _state.value = _state.value.copy(route = route, rerouting = false)
+                    _state.value = _state.value.copy(route = route, rerouting = false, rerouteFailed = false)
+                } else {
+                    _state.value = _state.value.copy(rerouteFailed = true)
                 }
             }
         }
     }
 
-    private fun fetch(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, heading: Int? = null): NavRoute {
+    /** [alternatives]: up to 3 routes (OSRM's pick first); a reroute asks for one. */
+    private fun fetch(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, heading: Int? = null, alternatives: Boolean = false): List<NavRoute> {
         val query = "driving/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true" +
+            (if (alternatives) "&alternatives=3" else "") +
             (heading?.let { "&bearings=${(it % 360 + 360) % 360},60;&radiuses=40;unlimited" } ?: "")
-        var last: Exception? = null
-        for (base in listOf("https://router.project-osrm.org/route/v1/", "https://routing.openstreetmap.de/routed-car/route/v1/")) {
-            try {
-                val conn = (URL(base + query).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6_000
-                    readTimeout = 10_000
-                    setRequestProperty("User-Agent", "ProtonDirectDrive/1.8")
-                }
-                try {
-                    if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
-                    return NavRoute.parseOsrm(JSONObject(conn.inputStream.bufferedReader().use { it.readText() }))
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (err: Exception) {
-                last = err
+        // The public OSRM demo (router.project-osrm.org) is not for apps; FOSSGIS gives the same OSRM answer and heading support.
+        val first = runCatching { NavRoute.parseOsrmAll(JSONObject(http("https://routing.openstreetmap.de/routed-car/route/v1/$query"))).ifEmpty { throw org.json.JSONException("No routes") } }
+        first.getOrNull()?.let { return it }
+        val key = dev.drivebridge.app.BuildConfig.ORS_API_KEY
+        if (key.isBlank()) throw IOException("No routing server answered", first.exceptionOrNull())
+        val body = "{\"coordinates\":[[$fromLng,$fromLat],[$toLng,$toLat]]}"
+        return runCatching { listOf(NavRoute.parseOrs(JSONObject(http("https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson", key, body)))) }
+            .getOrElse { throw IOException("No routing server answered", it) }
+    }
+
+    /** GET, or POST of a JSON [body] with an Authorization [key]. Throws on anything but HTTP 200. */
+    private fun http(url: String, key: String? = null, body: String? = null): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6_000
+            readTimeout = 10_000
+            setRequestProperty("User-Agent", "ProtonDirectDrive/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
+            if (key != null) setRequestProperty("Authorization", key)
+            if (body != null) {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                outputStream.use { it.write(body.toByteArray()) }
             }
         }
-        throw IOException("No routing server answered", last)
+        try {
+            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 }

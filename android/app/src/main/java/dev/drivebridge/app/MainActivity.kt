@@ -64,6 +64,7 @@ import dev.drivebridge.app.ui.theme.DriveBridgeColors
 import dev.drivebridge.app.ui.theme.DriveBridgeTheme
 import dev.drivebridge.app.update.UpdateCheckResult
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 
 enum class Screen {
     SETUP,
@@ -86,7 +87,23 @@ class MainActivity : ComponentActivity() {
     ) { results ->
         app.logger.i("Permissions", "Runtime permissions result: $results")
         app.telemetryRepository.refreshLocationPermissionAndStartIfNeeded()
+        // Denied for good ("Don't ask again"): Android answers at once without a dialog, and only the
+        // app's settings page can fix it. Once per run, so the guided setup cannot loop into settings.
+        val located = listOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+            .any { androidx.core.content.ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (!located && System.currentTimeMillis() - permissionAskedAt < 400L && !sentToLocationSettings) {
+            sentToLocationSettings = true
+            lifecycleScope.launch {
+                val ar = app.settingsRepository.currentSettings().language == AppLanguage.AR
+                android.widget.Toast.makeText(this@MainActivity, if (ar) "فعّل إذن الموقع للتطبيق من الإعدادات" else "Turn on Location for this app in Settings", android.widget.Toast.LENGTH_LONG).show()
+                runCatching {
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+                }
+            }
+        }
     }
+    private var permissionAskedAt = 0L
+    private var sentToLocationSettings = false
 
     /** Photo picker (no storage permission needed) → becomes the car dashboard wallpaper. */
     private val wallpaperPicker = registerForActivityResult(
@@ -237,7 +254,10 @@ class MainActivity : ComponentActivity() {
             androidx.core.content.ContextCompat.checkSelfPermission(this, it) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+        if (missing.isNotEmpty()) {
+            permissionAskedAt = System.currentTimeMillis()
+            permissionLauncher.launch(missing.toTypedArray())
+        }
     }
 
     /** Opens the Android Auto app (its settings); the Play Store only if AA is not installed. */

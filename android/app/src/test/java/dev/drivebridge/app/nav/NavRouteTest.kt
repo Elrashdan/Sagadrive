@@ -81,6 +81,72 @@ class NavRouteTest {
     }
 
     @Test
+    fun readsOpenRouteServiceRoute() {
+        val json = org.json.JSONObject(
+            """{"type":"FeatureCollection","features":[{"type":"Feature",
+            "geometry":{"type":"LineString","coordinates":[[31.0,30.0],[31.0,30.01],[31.01,30.01]]},
+            "properties":{"summary":{"distance":2077.0,"duration":208.0},"segments":[{"distance":2077.0,"duration":208.0,"steps":[
+              {"distance":1113.2,"duration":100,"type":11,"instruction":"Head north","name":"شارع أ","way_points":[0,1]},
+              {"distance":963.8,"duration":108,"type":1,"instruction":"Turn right","name":"-","way_points":[1,2]},
+              {"distance":0,"duration":0,"type":10,"instruction":"Arrive","name":"-","way_points":[2,2]}]}]}}]}""",
+        )
+        val r = NavRoute.parseOrs(json)
+        assertEquals(30.0 to 31.0, r.points.first()) // GeoJSON is lng,lat: must come out lat,lng
+        assertEquals(2077.0, r.meters, 0.1)
+        assertEquals(listOf("depart", "turn", "arrive"), r.steps.map { it.type })
+        assertEquals("right", r.steps[1].modifier)
+        assertEquals("", r.steps[1].name) // ORS writes "-" for an unnamed road
+        assertEquals(1113.2, r.steps[1].alongM, 0.1)
+        assertEquals("انعطف إلى اليمين", NavText.instruction(r.steps[1], true))
+    }
+
+    private fun fixture(name: String) = org.json.JSONObject(javaClass.getResource("/nav/$name")!!.readText())
+
+    @Test
+    fun readsARealOsrmAnswer() {
+        // FOSSGIS, Tahrir Square → Downtown, saved 2026-12-02.
+        val r = NavRoute.parseOsrm(fixture("osrm_cairo.json"))
+        assertEquals(30.0444, r.points.first().first, 0.001) // lat first, not the GeoJSON lng
+        assertEquals(1771.0, r.meters, 1.0)
+        assertEquals("exit rotary", r.steps[1].type)
+        assertEquals("اخرج من الدوار إلى شارع التحرير", NavText.instruction(r.steps[1], true))
+        assertEquals("arrive", r.steps.last().type)
+        assertEquals(listOf(r.meters), NavRoute.parseOsrmAll(fixture("osrm_cairo.json")).map { it.meters }) // one route asked, one back
+        assertEquals(r.meters, r.steps.last().alongM, 5.0)
+    }
+
+    @Test
+    fun readsARealPhotonAnswerWithoutDuplicates() {
+        val list = Places.parse(fixture("photon_cairo.json"), null)
+        assertEquals(1, list.size) // three copies of the square in OSM, one row for the driver
+        assertEquals("ميدان التحرير", list[0].name)
+        assertEquals(30.0444, list[0].lat, 0.001)
+    }
+
+    @Test
+    fun spokenArabicNumbersAndTimes() {
+        assertEquals("بعد 200 متر", NavText.spokenDistance(210.0, true))
+        assertEquals("بعد 150 مترًا", NavText.spokenDistance(160.0, true))
+        assertEquals("بعد 50 مترًا", NavText.spokenDistance(20.0, true))
+        assertEquals("بعد كيلومتر", NavText.spokenDistance(1_100.0, true))
+        assertEquals("بعد كيلومترين", NavText.spokenDistance(2_100.0, true))
+        assertEquals("بعد 1.5 كيلومتر", NavText.spokenDistance(1_400.0, true))
+        assertEquals("In 3 kilometers", NavText.spokenDistance(2_900.0, false))
+        assertEquals("5 دقائق", NavText.duration(300.0, true))
+        assertEquals("12 دقيقة", NavText.duration(720.0, true))
+        assertEquals("1 ساعة 5 دقائق", NavText.duration(3_900.0, true))
+        assertEquals("2 h", NavText.duration(7_200.0, false))
+        assertEquals("1 س 5 د", NavText.duration(3_900.0, true, short = true))
+    }
+
+    @Test
+    fun failureReasons() {
+        assertEquals(NavFailure.OFFLINE, routeFailure(java.io.IOException("No routing server answered", java.net.UnknownHostException("routing.openstreetmap.de"))))
+        assertEquals(NavFailure.NO_ROUTE, routeFailure(org.json.JSONException("No value for routes")))
+        assertEquals(NavFailure.SERVER, routeFailure(java.io.IOException("HTTP 503")))
+    }
+
+    @Test
     fun distances() {
         assertEquals("2.4 كم", NavText.distance(2_410.0, true))
         assertEquals("350 m", NavText.distance(361.0, false))

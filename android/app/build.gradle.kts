@@ -15,18 +15,18 @@ android {
         applicationId = "dev.drivebridge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.16.0"
+        versionCode = 34
+        versionName = "1.19.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Google Maps key: put MAPS_API_KEY=... in android/local.properties (never commit it).
+        // Optional backup routing: a free OpenRouteService key (email sign-up) as ORS_API_KEY=... in
+        // android/local.properties (never commit it). Without it routing uses the keyless FOSSGIS server only.
         val localProps = Properties().apply {
             val f = rootProject.file("local.properties")
             if (f.exists()) f.inputStream().use { load(it) }
         }
-        val mapsKey = (localProps.getProperty("MAPS_API_KEY") ?: System.getenv("MAPS_API_KEY") ?: "").trim()
-        manifestPlaceholders["MAPS_API_KEY"] = mapsKey
-        buildConfigField("String", "MAPS_API_KEY", "\"$mapsKey\"")
+        val orsKey = (localProps.getProperty("ORS_API_KEY") ?: System.getenv("ORS_API_KEY") ?: "").trim()
+        buildConfigField("String", "ORS_API_KEY", "\"$orsKey\"")
 
         // -Pemulator: adds the PC emulator CPU to the map library and installs next to the real app, never over it.
         if (project.hasProperty("emulator")) applicationIdSuffix = ".test"
@@ -88,7 +88,6 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
-    implementation("com.google.android.gms:play-services-maps:19.0.0")
     implementation("org.maplibre.gl:android-sdk:11.11.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
