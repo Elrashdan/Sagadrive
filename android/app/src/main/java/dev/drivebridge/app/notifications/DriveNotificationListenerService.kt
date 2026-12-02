@@ -336,16 +336,10 @@ class DriveNotificationListenerService : NotificationListenerService() {
         return item to handle
     }
 
-    private fun extractSender(extras: Bundle): String {
-        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-        return when {
-            !convTitle.isNullOrBlank() && !title.isNullOrBlank() && convTitle != title -> "$convTitle · $title"
-            !title.isNullOrBlank() -> title
-            !convTitle.isNullOrBlank() -> convTitle
-            else -> ""
-        }
-    }
+    private fun extractSender(extras: Bundle): String = MessageSpeech.sender(
+        extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString(),
+        extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+    )
 
     private fun extractBody(extras: Bundle): String {
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()

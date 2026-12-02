@@ -87,7 +87,7 @@ internal fun radarAnnouncement(alert: RadarAlert, speedKmh: Int, ar: Boolean): S
     val lim = alert.limitKmh
     val over = lim != null && speedKmh > lim + 3
     return if (ar) {
-        "انتبه، ${alert.point.kind.ar} بعد $d متر" + (lim?.let { "، السرعة القصوى $it" } ?: "") + if (over) "، خفّف السرعة" else ""
+        "انتبه، ${alert.point.kind.ar} ${dev.drivebridge.app.nav.NavText.spokenDistance(d.toDouble(), true)}" + (lim?.let { "، السرعة القصوى $it" } ?: "") + if (over) "، خفّف السرعة" else ""
     } else {
         "${alert.point.kind.en} in $d meters" + (lim?.let { ", limit $it" } ?: "") + if (over) ", slow down" else ""
     }
@@ -349,6 +349,17 @@ object RoadSafetyEngine {
     /** [arabicVoice]: the voice for the whole sentence (null = by the text's own letters, for messages read aloud). */
     private fun speak(text: String, arabicVoice: Boolean? = null) {
         val ctx = appContext ?: return
+        // Nav and camera sentences in Arabic: the recorded voice when every piece is recorded.
+        if (arabicVoice == true) VoicePack.clips(text, VoicePack.load(ctx))?.let { files ->
+            val id = "${++utterance}"
+            AlertDucking.set(true)
+            main.removeCallbacks(voiceEnd)
+            main.postDelayed(voiceEnd, 30_000L)
+            tts?.stop()
+            VoicePack.play(ctx, files) { voiceEnded(id) }
+            return
+        }
+        VoicePack.stop() // a newer sentence cuts the older one
         if (tts == null) {
             // Google's engine when the phone has it: some phones default to a maker engine whose Arabic sounds robotic.
             val google = "com.google.android.tts".takeIf { g -> runCatching { ctx.packageManager.getPackageInfo(g, 0) }.isSuccess }
@@ -418,6 +429,9 @@ object RoadSafetyEngine {
 
     /** Reads [text] aloud (used by notifications "Read aloud"). */
     fun readAloud(text: String, arabicVoice: Boolean? = null) = speak(text, arabicVoice)
+
+    /** True when [text] can be said by the recorded Arabic voice. */
+    fun recorded(text: String) = appContext?.let { VoicePack.clips(text, VoicePack.load(it)) } != null
 
     fun isArabic(text: String) = text.any { it in '؀'..'ۿ' }
 

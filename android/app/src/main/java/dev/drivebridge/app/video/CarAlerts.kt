@@ -260,7 +260,7 @@ class MessageHeadsUpView(
         add(R.drawable.ic_pd_speaker, if (isAr) "قراءة صوتية" else "Read aloud", Color.WHITE, Color.argb(50, 255, 255, 255)) {
             hideAt = System.currentTimeMillis() + SHOW_MS
             RoadSafetyEngine.readAloud(
-                if (RoadSafetyEngine.isArabic(n.message)) "رسالة من ${n.sender}: ${n.message}" else "Message from ${n.sender}: ${n.message}",
+                dev.drivebridge.app.notifications.MessageSpeech.spoken(n.sender, n.message, RoadSafetyEngine.isArabic(n.message)),
             )
         }
     }

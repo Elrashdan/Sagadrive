@@ -163,8 +163,11 @@ object Navigator {
         _state.value = _state.value.copy(step = u.step, toStepM = u.toStepM, remainingM = u.remainingM, remainingS = u.remainingS, rerouting = u.offRoute, rerouteFailed = u.offRoute && _state.value.rerouteFailed)
         if (u.say) {
             // One language per sentence, like Google's voice: the English voice cannot say an Arabic-script street name, so it is left out.
-            val what = NavText.instruction(if (ar) u.step else u.step.copy(name = u.step.name.takeUnless(RoadSafetyEngine::isArabic).orEmpty(), towards = u.step.towards.takeUnless(RoadSafetyEngine::isArabic).orEmpty()), ar)
-            RoadSafetyEngine.readAloud(if (u.toStepM > 60) NavText.spokenDistance(u.toStepM, ar) + (if (ar) "، " else ", ") + what else what, ar)
+            fun sentence(step: NavStep) = NavText.instruction(step, ar).let { what -> if (u.toStepM > 60) NavText.spokenDistance(u.toStepM, ar) + (if (ar) "، " else ", ") + what else what }
+            val full = sentence(if (ar) u.step else u.step.copy(name = u.step.name.takeUnless(RoadSafetyEngine::isArabic).orEmpty(), towards = u.step.towards.takeUnless(RoadSafetyEngine::isArabic).orEmpty()))
+            // In Arabic the recorded voice wins over saying the street name (it is on the banner); TTS only when a piece is not recorded.
+            val plain = if (ar) sentence(u.step.copy(name = "", towards = "")) else full
+            RoadSafetyEngine.readAloud(if (ar && RoadSafetyEngine.recorded(plain)) plain else full, ar)
         }
         // After a failed try (no internet) wait longer, so a dead connection is not hammered every 8 s.
         if (u.offRoute && now - rerouteAt > (if (_state.value.rerouteFailed) 20_000L else 8_000L)) {

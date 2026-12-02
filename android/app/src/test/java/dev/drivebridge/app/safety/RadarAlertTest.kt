@@ -19,8 +19,8 @@ class RadarAlertTest {
     @Test fun announcementSaysKindDistanceAndSlowDown() {
         fun say(kind: RadarKind, d: Int, limit: Int?, speed: Int) =
             radarAnnouncement(RadarAlert(RadarPoint("a", 30.0, 31.0, limit, false, kind), d, limit), speed, true)
-        assertEquals("انتبه، رادار سرعة ثابت بعد 450 متر، السرعة القصوى 60، خفّف السرعة", say(RadarKind.FIXED, 480, 60, 80))
-        assertEquals("انتبه، كاميرا إشارة مرور بعد 50 متر", say(RadarKind.SIGNAL, 20, null, 80))
+        assertEquals("انتبه، رادار سرعة ثابت بعد 450 مترًا، السرعة القصوى 60، خفّف السرعة", say(RadarKind.FIXED, 480, 60, 80))
+        assertEquals("انتبه، كاميرا إشارة مرور بعد 50 مترًا", say(RadarKind.SIGNAL, 20, null, 80))
     }
 
     @Test fun osmKinds() {

@@ -24,7 +24,7 @@ Read this first. It is the hand-off from the sessions that built v1.1 → v1.15.
 ## Build, test, sign (Windows, Git Bash)
 ```bash
 cd android
-./gradlew :app:testReleaseUnitTest          # all unit + screenshot + loopback tests (118)
+./gradlew :app:testReleaseUnitTest          # all unit + screenshot + loopback tests (123)
 ./gradlew :app:recordPaparazziRelease       # re-render screenshots → app/src/test/snapshots/images/
 ./gradlew :app:assembleRelease              # → app/build/outputs/apk/release/app-release-unsigned.apk
 ```
@@ -37,7 +37,7 @@ STOREPW=... KEYPW=... java -jar "$BT/lib/apksigner.jar" sign --ks ../signing/pro
 ```
 Read the values from `signing/keystore.properties` into env vars; don't echo them.
 - Use the **debug** variant only if `ui-tooling` is downloaded; release is what we ship and test.
-- Bump `versionCode` / `versionName` in `android/app/build.gradle.kts` every release (now 34 / 1.19.4).
+- Bump `versionCode` / `versionName` in `android/app/build.gradle.kts` every release (now 36 / 1.20.0).
 - Windows gotchas: keep the clone at a **short path** (e.g. `C:\dev\Sagadrive`) — long paths broke
   git/python before (`git config core.longpaths true` helps). Python needs `< /dev/null` in Git Bash.
 - JDK 17–21, Android SDK 35, build-tools 35.0.0. Gradle 8.9 via the wrapper.
@@ -122,6 +122,8 @@ Read the values from `signing/keystore.properties` into env vars; don't echo the
 - Paparazzi can't render WebView (browser is built lazily) or run animations (keyboard sheet).
 
 ## Status (2026-12-02)
+- **v1.20.0** (PC tests only, **not in the car**): recorded Arabic voice pack (`safety/VoicePack.kt`, `assets/voice/` 79 clips, ElevenLabs voice Hanafi, MSA with full tashkeel, made with `tools/voicepack/` via Creative Claw). Nav, distance and camera sentences in Arabic play from clips when every piece is recorded (street names are then dropped); anything else falls back to TTS. `VoicePackTest` checks every fixed sentence is covered.
+- **v1.19.5** (PC tests only, **not in the car**): message read-aloud cleaned (`notifications/MessageSpeech.kt`): WhatsApp group titles gave "(2 messages)", flags/emoji and the group name twice to the voice (owner recording 2026-12-02); now one name, no counts, no emoji. Sender on screen is cleaned too.
 - **v1.19.4** (PC tests only, **not in the car**): limit sign no longer flickers at junctions — `safety/RoadHold.kt` takes a new road only after 3 s while moving or 25 m (stopped: distance only); over-speed still uses every plausible road. Camera beeps only when over the camera's limit +3 (`beepsFor`; unknown limit still beeps); the spoken sentence stays for every camera.
 - **v1.19.3** (emulator, **not in the car**): map glass — cards on the map (search pill, map buttons, chips, speed pill, nav banner/bar, route choices, places list) blur the **map** under them, not the wallpaper (`CarKit.mapGlassBg`, `GlassSource.prepareSmall`, `LibreCockpitMap.snapshot` = TextureView 1/8 grab, `mapGlassTick` every 500 ms in the dashboard); nav banner is green glass. Voice: one language per sentence — nav and radar use the app language (`readAloud(text, arabicVoice)`), in English an Arabic-script street name is left out of the spoken sentence; messages read aloud still pick the voice from their letters.
 - **v1.19.2** (PC tests only, **not in the car**): owner wants Google-Maps-style confirm: tapping Home/Work chips or a place in the list now shows the routes + Start (`goSaved(drive=false)`, list → `routeTo`); voice commands still start at once (`goSaved(drive = true)`, `driveTo` for "nearest"). Voice: with internet Google's online voice is preferred (1.19.1 log: on-phone `ar-xa-x-arz-local` q400 sounded robotic to the owner); `Voice` log line says "online". Samsung SM-A346E, Android 16. Same log: limit flipped every few seconds between Mostafa El-Nahas (primary, estimate 60) and residential osm 32690591 — matching near a junction, not fixed yet.
