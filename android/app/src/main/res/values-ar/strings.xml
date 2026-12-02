@@ -18,12 +18,12 @@
     <!-- Connection phases -->
     <string name="phase_idle_title">جاهز للاتصال</string>
     <string name="phase_idle_sub">وصّل كابل USB للبيانات أو اختر شاشة سيارة قريبة عبر Wi-Fi.</string>
-    <string name="phase_searching_title">جاري البحث…</string>
-    <string name="phase_searching_sub">جاري البحث عن وصلة USB أو شاشة سيارة قريبة.</string>
+    <string name="phase_searching_title">جارٍ البحث…</string>
+    <string name="phase_searching_sub">جارٍ البحث عن وصلة USB أو شاشة سيارة قريبة.</string>
     <string name="phase_found_title">تم العثور على سيارة قريبة</string>
     <string name="phase_found_sub">اضغط للبدء في عرض Android Auto على شاشة السيارة.</string>
-    <string name="phase_connecting_title">جاري الاتصال…</string>
-    <string name="phase_connecting_sub">جاري تأسيس جلسة Android Auto TLS وبث الفيديو.</string>
+    <string name="phase_connecting_title">جارٍ الاتصال…</string>
+    <string name="phase_connecting_sub">جارٍ تأسيس جلسة Android Auto TLS وبث الفيديو.</string>
     <string name="phase_needs_tap_title">مطلوب ضغطة على الهاتف</string>
     <string name="phase_needs_tap_sub">افتح Android Auto وشغّل Head Unit Server أو وافق على نافذة USB.</string>
     <string name="phase_connected_title">متصل</string>
@@ -51,13 +51,13 @@
 
     <!-- Cable guide -->
     <string name="cable_guide_title">دليل توصيل كابل USB</string>
-    <string name="cable_guide_body">1. استخدم كابل USB أصلي لنقل البيانات (وليس للشحن فقط).\n2. افتح تطبيق الربط على شاشة السيارة.\n3. عند سؤال أندرويد عن التطبيق، اختر Proton : Direct Drive ثم «دائماً».</string>
+    <string name="cable_guide_body">1. استخدم كابل USB أصلي لنقل البيانات (وليس للشحن فقط).\n2. افتح تطبيق الربط على شاشة السيارة.\n3. عند سؤال أندرويد عن التطبيق، اختر Proton : Direct Drive ثم «دائمًا».</string>
 
     <!-- Setup Wizard -->
     <string name="setup_title">إعداد Proton : Direct Drive</string>
     <string name="setup_step_progress">الخطوة %1$d من 3</string>
     <string name="setup_step1_title">1. منح الصلاحيات</string>
-    <string name="setup_step1_desc">مطلوبة لإبقاء الربط عبر USB نشطاً، والوضع الليلي التلقائي، والأوامر الصوتية، والبحث عن الشاشات القريبة.</string>
+    <string name="setup_step1_desc">مطلوبة لإبقاء الربط عبر USB نشطًا، والوضع الليلي التلقائي، والأوامر الصوتية، والبحث عن الشاشات القريبة.</string>
     <string name="setup_perm_notifications">الإشعارات — للحفاظ على استقرار الربط أثناء القيادة.</string>
     <string name="setup_perm_location">الموقع — لحساب الشروق والغروب للوضع الليلي والسرعة.</string>
     <string name="setup_perm_mic">الميكروفون — لنقل الأوامر الصوتية إلى Android Auto.</string>
@@ -65,10 +65,10 @@
     <string name="setup_grant_btn">منح الصلاحيات</string>
     <string name="setup_step2_title">2. تفعيل خادم Android Auto</string>
     <string name="setup_step2_desc">افتح إعدادات Android Auto، انزل لرقم الإصدار واضغط عليه 10 مرات لتفعيل وضع المطورين، ثم من القائمة العلوية اختر «بدء خادم وحدة التحكم» (Start head unit server).</string>
-    <string name="setup_cert_missing">سيتم تحميل الشهادة تلقائياً عند أول اتصال (يحتاج إنترنت مرة واحدة). مجلد اختياري لملفاتك الخاصة:\n%1$s</string>
+    <string name="setup_cert_missing">سيتم تحميل الشهادة تلقائيًا عند أول اتصال (يحتاج إنترنت مرة واحدة). مجلد اختياري لملفاتك الخاصة:\n%1$s</string>
     <string name="setup_cert_ready">شهادة وحدة التحكم جاهزة: %1$s</string>
     <string name="setup_step3_title">3. توصيل السيارة</string>
-    <string name="setup_step3_desc">وصّل كابل البيانات بمنفذ شاشة السيارة واختر DriveBridge (دائماً)، أو ابحث عن السيارة لاسلكياً.</string>
+    <string name="setup_step3_desc">وصّل كابل البيانات بمنفذ شاشة السيارة واختر DriveBridge (دائمًا)، أو ابحث عن السيارة لاسلكياً.</string>
     <string name="setup_next">التالي</string>
     <string name="setup_back">السابق</string>
     <string name="setup_finish">إنهاء والانتقال للرئيسية</string>
@@ -78,11 +78,12 @@
     <string name="notif_channel_desc">يحافظ على استقرار ربط USB وبث Android Auto في الخلفية</string>
     <string name="notif_title">Proton : Direct Drive يعمل الآن</string>
     <string name="notif_text_connected">متصل بشاشة السيارة</string>
-    <string name="notif_text_connecting">جاري الاتصال بشاشة السيارة…</string>
+    <string name="notif_text_mic">الميكروفون متوقف. المس هنا لتفعيله للسيارة.</string>
+    <string name="notif_text_connecting">جارٍ الاتصال بشاشة السيارة…</string>
 
     <!-- Nearby -->
     <string name="nearby_title">شاشات السيارات القريبة</string>
-    <string name="nearby_scanning">جاري البحث في شبكة Wi-Fi عن شاشات متوافقة…</string>
+    <string name="nearby_scanning">جارٍ البحث في شبكة Wi-Fi عن شاشات متوافقة…</string>
     <string name="nearby_perm_notice">يحتاج أندرويد إلى صلاحيات الأجهزة القريبة والموقع لاكتشاف شاشات السيارات عبر الشبكة المحلية.</string>
     <string name="nearby_your_car">سيارتك</string>
     <string name="nearby_remembered">السيارات المحفوظة</string>
@@ -102,12 +103,12 @@
 
     <!-- Help & FAQ -->
     <string name="help_title">المساعدة وحل المشكلات</string>
-    <string name="faq_q1">شاشة السيارة لا تعرض شيئاً بعد توصيل الكابل؟</string>
+    <string name="faq_q1">شاشة السيارة لا تعرض شيئًا بعد توصيل الكابل؟</string>
     <string name="faq_a1">تأكد من استخدام كابل بيانات في منفذ USB الرئيسي للشاشة، وافتح وضع الربط على الشاشة، وتأكد من مطابقة الدقة 800x480 أو 1280x720 في الإعدادات.</string>
     <string name="faq_q2">لماذا يطلب Android Auto ضغطة على الهاتف؟</string>
-    <string name="faq_a2">يجب تشغيل خادم وحدة التحكم (Start head unit server) يدوياً من إعدادات مطوري Android Auto مرة في بداية الجلسة.</string>
-    <string name="faq_q3">الهاتف يسأل دائماً أي تطبيق يفتح عند توصيل USB؟</string>
-    <string name="faq_a3">اختر DriveBridge ثم «دائماً»، أو امسح الإعدادات الافتراضية لأي تطبيق ربط سابق من إعدادات تطبيقات أندرويد.</string>
+    <string name="faq_a2">يجب تشغيل خادم وحدة التحكم (Start head unit server) يدويًا من إعدادات مطوري Android Auto مرة في بداية الجلسة.</string>
+    <string name="faq_q3">الهاتف يسأل دائمًا أي تطبيق يفتح عند توصيل USB؟</string>
+    <string name="faq_a3">اختر DriveBridge ثم «دائمًا»، أو امسح الإعدادات الافتراضية لأي تطبيق ربط سابق من إعدادات تطبيقات أندرويد.</string>
     <string name="faq_q4">كيف أعيد تشغيل معالج الإعداد؟</string>
     <string name="faq_a4">اضغط الزر أدناه لمراجعة الصلاحيات وخطوات خادم Android Auto وفحص ملفات الشهادة.</string>
 
@@ -128,7 +129,7 @@
     <string name="car_switch_to_dashboard">العدادات</string>
     <string name="car_switch_to_aa">Android Auto</string>
     <string name="action_mode_app_host">تشغيل التطبيقات</string>
-    <string name="notification_listener_label">إشعارات وميديا السيارة DriveBridge</string>
+    <string name="notification_listener_label">إشعارات ووسائط السيارة DriveBridge</string>
     <string name="car_dock_home">لوحة القيادة</string>
     <string name="car_dock_browser">المتصفح</string>
     <string name="car_dock_apps">التطبيقات</string>

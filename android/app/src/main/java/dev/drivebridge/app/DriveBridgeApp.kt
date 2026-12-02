@@ -35,7 +35,8 @@ class DriveBridgeApp : Application() {
     lateinit var installedAppsRepository: InstalledAppsRepository
         private set
 
-    @Volatile private var arabicUi: Boolean = true
+    @Volatile var arabicUi: Boolean = true
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -58,6 +59,7 @@ class DriveBridgeApp : Application() {
             settingsRepository.settingsFlow.collect { arabicUi = it.language == dev.drivebridge.app.settings.AppLanguage.AR }
         }
         dev.drivebridge.app.safety.RoadSafetyEngine.start(this, { telemetryRepository.state.value }, { arabicUi })
+        dev.drivebridge.app.nav.Navigator.start({ telemetryRepository.state.value }, { arabicUi })
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->

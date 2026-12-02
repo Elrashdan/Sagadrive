@@ -26,6 +26,8 @@ import dev.drivebridge.app.care.LiveCarState
 import dev.drivebridge.app.link.CarbitLink
 import dev.drivebridge.app.link.CarbitWire
 import dev.drivebridge.app.video.CarScreenGeometry
+import dev.drivebridge.app.video.CarTouchFilter
+import dev.drivebridge.app.video.CarTouchOwner
 import org.json.JSONObject
 import java.io.IOException
 import dev.drivebridge.app.settings.FillMode
@@ -57,7 +59,12 @@ import kotlinx.coroutines.launch
 
 class UsbLinkForegroundService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** One failing background task is logged; it never takes the whole app (and the car screen) down. */
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, err ->
+            app.logger.e("UsbLinkService", "Background task failed", err)
+        },
+    )
     private lateinit var app: DriveBridgeApp
     private lateinit var aaServer: AndroidAutoServer
     private lateinit var carVideoEncoder: CarVideoEncoder
@@ -83,12 +90,13 @@ class UsbLinkForegroundService : Service() {
     @Volatile private var carTouchWidth = 0
     @Volatile private var carTouchHeight = 0
 
-    // A touch that started on the mode-switch button is not forwarded to Android Auto.
-    private var swallowingTouch = false
-    // A touch that started on an overlay (radio capsule, radar banner) over Android Auto.
-    private var overlayTouch = false
+    /** What the driver last picked in this car session; null until they pick. */
+    @Volatile private var chosenMode: DisplayMode? = null
+    private val touchFilter = CarTouchFilter()
 
-    // Car-link auto-reconnect (like the original app: keep trying for 120 s).
+    private val touchOwner = CarTouchOwner()
+
+    // Car-link auto-reconnect: long enough for the car to re-enumerate USB, short enough not to drain the phone.
     @Volatile private var carLinkWanted = false
     @Volatile private var carLinkLostSinceMs: Long? = null
 
@@ -99,6 +107,7 @@ class UsbLinkForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         app = application as DriveBridgeApp
+        running = true
         aaServer = AndroidAutoServer(
             context = this,
             identity = app.aaIdentity,
@@ -109,8 +118,9 @@ class UsbLinkForegroundService : Service() {
         // dashboard up instead of an empty black Android Auto surface.
         aaServer.onSessionLiveChanged = { live ->
             val mode = app.connectionState.snapshot.value.displayMode
-            if (live && mode == DisplayMode.DASHBOARD) applyDisplayMode(DisplayMode.ANDROID_AUTO)
-            if (!live && mode == DisplayMode.ANDROID_AUTO) applyDisplayMode(DisplayMode.DASHBOARD)
+            // A driver who chose the dashboard stays on it, even if Android Auto drops and returns.
+            if (live && mode == DisplayMode.DASHBOARD && chosenMode != DisplayMode.DASHBOARD) showDisplayMode(DisplayMode.ANDROID_AUTO)
+            if (!live && mode == DisplayMode.ANDROID_AUTO) showDisplayMode(DisplayMode.DASHBOARD)
         }
         carVideoEncoder = CarVideoEncoder(app.logger)
         carDisplay = CarDisplay(this, app.logger)
@@ -138,7 +148,7 @@ class UsbLinkForegroundService : Service() {
                         dev.drivebridge.app.media.MediaSessionController.isVideoPackage(activeHosted) &&
                         app.connectionState.snapshot.value.displayMode == DisplayMode.APP_HOST
                     ) {
-                        applyDisplayMode(DisplayMode.DASHBOARD)
+                        showDisplayMode(DisplayMode.DASHBOARD)
                     }
                 }
             }
@@ -146,12 +156,26 @@ class UsbLinkForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action ?: ACTION_START_USB
+        // Android restarting a killed service delivers no intent. Going foreground from there is
+        // forbidden (Android 12+) and crashed the app in a loop; the next cable attach starts us again.
+        val action = intent?.action
+        if (action == null) {
+            if (activeTransport == null) stopSelf(startId)
+            return START_NOT_STICKY
+        }
 
         when (action) {
             ACTION_STOP -> {
-                stopBridgeSession()
-                stopSelf()
+                // Off the main thread: saying goodbye to Android Auto waits for the phone.
+                serviceScope.launch {
+                    stopBridgeSession()
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_REFRESH_TYPES -> {
+                if (activeTransport != null) runCatching { goForeground(buildNotification()) }
                 return START_NOT_STICKY
             }
 
@@ -160,7 +184,7 @@ class UsbLinkForegroundService : Service() {
                 val mode = runCatching { DisplayMode.valueOf(rawMode ?: "") }
                     .getOrDefault(DisplayMode.ANDROID_AUTO)
                 applyDisplayMode(mode)
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             ACTION_LAUNCH_CAR_APP -> {
@@ -169,7 +193,7 @@ class UsbLinkForegroundService : Service() {
                 if (pkg.isNotBlank()) {
                     launchAppForCar(pkg, allowFallback)
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             UsbAccessoryReceiver.ACTION_INTERNAL_DETACHED -> {
@@ -177,19 +201,18 @@ class UsbLinkForegroundService : Service() {
                 app.connectionState.update {
                     it.copy(
                         usbCableAttached = false,
-                        detailAr = "انفصل الكابل — جاري الانتظار 30 ثانية لإعادة التوصيل…",
-                        detailEn = "USB cable detached — waiting 30s for reconnect…",
+                        detailAr = "انفصل الكابل — في انتظار إعادة التوصيل…",
+                        detailEn = "USB cable detached — waiting for it to come back…",
                     )
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             UsbAccessoryReceiver.ACTION_INTERNAL_PERMISSION_RESULT -> {
                 val granted = intent?.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) == true
                 val acc = extractAccessory(intent)
                 if (granted && acc != null) {
-                    startAsForeground()
-                    startUsbBridge(acc)
+                    if (startAsForeground()) startUsbBridge(acc)
                 } else {
                     app.connectionState.setPhase(
                         phase = ConnectionPhase.NEEDS_TAP,
@@ -197,58 +220,75 @@ class UsbLinkForegroundService : Service() {
                         detailEn = "USB permission was denied. Replug the cable and tap Allow.",
                     )
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             ACTION_START_WIRELESS -> {
                 val host = intent?.getStringExtra(EXTRA_HOST).orEmpty()
                 val port = intent?.getIntExtra(EXTRA_PORT, 5555) ?: 5555
                 val name = intent?.getStringExtra(EXTRA_CAR_NAME).orEmpty().ifBlank { host }
-                if (host.isNotBlank()) {
-                    startAsForeground()
+                if (host.isNotBlank() && startAsForeground()) {
                     startWirelessBridge(host, port, name)
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             ACTION_START_USB -> {
-                startAsForeground()
+                if (!startAsForeground()) return START_NOT_STICKY
                 val acc = extractAccessory(intent) ?: findAttachedAccessory()
                 if (acc != null) {
                     requestPermissionOrStartUsb(acc)
                 } else {
+                    if (activeTransport == null) {
+                        releaseWakeLock()
+                        stopSelf(startId)
+                    }
                     app.connectionState.setPhase(
                         phase = ConnectionPhase.NOT_FOUND,
                         detailAr = "لم يتم اكتشاف شاشة سيارة عبر USB. وصّل كابل البيانات.",
                         detailEn = "No USB car screen detected. Plug in your USB data cable.",
                     )
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
-    private fun startAsForeground() {
-        acquireWakeLock()
+    /** False when Android refuses (e.g. started from the background): the service then stops itself. */
+    private fun startAsForeground(): Boolean {
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            var serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                serviceTypes = serviceTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                serviceTypes = serviceTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            }
-            startForeground(NOTIFICATION_ID, notification, serviceTypes)
-        } else {
+        val ok = runCatching { goForeground(notification) }
+            .onFailure { app.logger.w("UsbLinkService", "Foreground start refused: ${it.javaClass.simpleName}: ${it.message}") }
+            .isSuccess
+        if (ok) acquireWakeLock() else stopSelf()
+        return ok
+    }
+
+    /** The microphone and location types need the app on screen when asked; [ACTION_REFRESH_TYPES] asks again then. */
+    private fun goForeground(notification: Notification) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification)
+            return
+        }
+        fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+        val link = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val located = if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) link or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else link
+        val mic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && granted(Manifest.permission.RECORD_AUDIO)) located or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else located
+        val wanted = listOf(mic, located, link).distinct()
+        for ((i, types) in wanted.withIndex()) {
+            try {
+                startForeground(NOTIFICATION_ID, notification, types)
+            } catch (err: SecurityException) {
+                if (i == wanted.lastIndex) throw err
+                continue
+            }
+            val had = micReady
+            micReady = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0
+            app.logger.i("Microphone", "Service types: location=${types != link} microphone=$micReady")
+            if (had != micReady) getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+            return
         }
     }
 
@@ -326,6 +366,7 @@ class UsbLinkForegroundService : Service() {
         carLinkWanted = true
         carLinkLostSinceMs = null
         aaStartedForLink = false
+        chosenMode = null
         app.connectionState.update { it.copy(displayMode = DisplayMode.DASHBOARD, activeHostedAppPackage = null) }
 
         serviceScope.launch {
@@ -335,7 +376,6 @@ class UsbLinkForegroundService : Service() {
             fillMode = settings.fillMode
             densityDpi = settings.densityDpi
             settingsFps = settings.fps
-            aaServer.setVideoProjected(app.connectionState.snapshot.value.displayMode == DisplayMode.ANDROID_AUTO)
 
             if (carbit) {
                 // A Carbit screen reports its size in CONFIG_CAPTURE; the encoder starts then.
@@ -551,13 +591,13 @@ class UsbLinkForegroundService : Service() {
         val now = System.currentTimeMillis()
         val lostSince = carLinkLostSinceMs ?: now.also { carLinkLostSinceMs = it }
         if (now - lostSince >= CAR_RECONNECT_WINDOW_MS) {
-            app.connectionState.setPhase(
-                phase = ConnectionPhase.FAILED,
-                detailAr = "انقطع الاتصال بشاشة السيارة: ${err?.message ?: "-"}",
-                detailEn = "Car screen link closed: ${err?.message ?: "-"}",
-                errorAr = err?.message,
-                errorEn = err?.message,
-            )
+            // The car is off or unplugged: release GPS, microphone, wake lock and the notification.
+            // Plugging the cable back in starts everything again.
+            app.logger.i("UsbLinkService", "Car gone for ${(now - lostSince) / 1000}s (${err?.message}) — stopping")
+            serviceScope.launch {
+                stopBridgeSession()
+                stopSelf()
+            }
             return
         }
         // The car is gone: end the Android Auto session cleanly now (it restarts with the next car link)
@@ -569,8 +609,8 @@ class UsbLinkForegroundService : Service() {
         val elapsedS = (now - lostSince) / 1000
         app.connectionState.setPhase(
             phase = ConnectionPhase.CONNECTING,
-            detailAr = "انقطع الاتصال بشاشة السيارة — إعادة المحاولة (${elapsedS}ث / 120ث)",
-            detailEn = "Car screen link lost — reconnecting (${elapsedS}s / 120s)",
+            detailAr = "انقطع الاتصال بشاشة السيارة — إعادة المحاولة (${elapsedS} ث)",
+            detailEn = "Car screen link lost — reconnecting (${elapsedS}s)",
         )
         serviceScope.launch {
             delay(3_000L)
@@ -582,38 +622,28 @@ class UsbLinkForegroundService : Service() {
     }
 
     /** Touch from the car screen, in car-display pixels. Actions: 0 = DOWN, 1 = UP, 2 = MOVE. */
-    private fun routeCarTouch(x: Int, y: Int, action: Int) {
-        val mode = app.connectionState.snapshot.value.displayMode
-
-        // In DASHBOARD mode, forward all touch events directly to InfotainmentDashboardView
-        // so every button, app icon, quick reply, voice button, and dock control responds natively.
-        if (mode == DisplayMode.DASHBOARD) {
-            carDisplay.dispatchCarTouch(x, y, action)
-            return
+    private fun routeCarTouch(rawX: Int, rawY: Int, action: Int) {
+        val owner = touchOwner.of(action) {
+            when {
+                // Every button, app icon, quick reply and dock control of the dashboard responds natively.
+                app.connectionState.snapshot.value.displayMode == DisplayMode.DASHBOARD -> CarTouchOwner.Owner.DASHBOARD
+                CarScreenGeometry.switchButton(displayWidth, displayHeight).contains(rawX, rawY) -> CarTouchOwner.Owner.SWITCH
+                app.connectionState.snapshot.value.displayMode != DisplayMode.ANDROID_AUTO -> CarTouchOwner.Owner.NOBODY
+                carDisplay.aaOverlayHit(rawX, rawY) -> CarTouchOwner.Owner.OVERLAY
+                else -> CarTouchOwner.Owner.ANDROID_AUTO
+            }
         }
-
-        // In ANDROID_AUTO and APP_HOST modes, reserve the top-corner switch button to return to Infotainment.
-        if (action == 0 && CarScreenGeometry.switchButton(displayWidth, displayHeight).contains(x, y)) {
-            swallowingTouch = true
-            applyDisplayMode(DisplayMode.DASHBOARD)
-            return
+        // Android Auto's screens are almost all lists: a tap that slides a little must not become a scroll.
+        val (x, y) = touchFilter.accept(action, rawX, rawY, if (owner == CarTouchOwner.Owner.ANDROID_AUTO) AA_TAP_SLOP_PX else 18) ?: return
+        when (owner) {
+            CarTouchOwner.Owner.DASHBOARD, CarTouchOwner.Owner.OVERLAY -> carDisplay.dispatchCarTouch(x, y, action)
+            CarTouchOwner.Owner.SWITCH -> if (action == 0) applyDisplayMode(DisplayMode.DASHBOARD)
+            CarTouchOwner.Owner.ANDROID_AUTO -> {
+                val point = CarScreenGeometry.displayToVideo(x, y, displayWidth, displayHeight, aaWidth, aaHeight, fillMode)
+                aaServer.sendTouch(point.x, point.y, action)
+            }
+            CarTouchOwner.Owner.NOBODY -> Unit
         }
-        if (swallowingTouch) {
-            if (action == 1) swallowingTouch = false
-            return
-        }
-
-        if (mode != DisplayMode.ANDROID_AUTO) return
-        // Radio capsule / radar banner / notification pill over Android Auto: a gesture that STARTS
-        // on one of them is handled by the overlay; everything else still goes to Android Auto.
-        if (action == 0) overlayTouch = carDisplay.aaOverlayHit(x, y)
-        if (overlayTouch) {
-            carDisplay.dispatchCarTouch(x, y, action)
-            if (action == 1) overlayTouch = false
-            return
-        }
-        val point =CarScreenGeometry.displayToVideo(x, y, displayWidth, displayHeight, aaWidth, aaHeight, fillMode)
-        aaServer.sendTouch(point.x, point.y, action)
     }
 
     private fun launchAppForCar(
@@ -631,19 +661,34 @@ class UsbLinkForegroundService : Service() {
         )
         if (result is dev.drivebridge.app.apps.AppLaunchResult.LaunchedOnCarDisplay) {
             app.connectionState.update { it.copy(activeHostedAppPackage = packageName) }
-            applyDisplayMode(DisplayMode.APP_HOST)
+            showDisplayMode(DisplayMode.APP_HOST)
         }
         return result
     }
 
+    /** The driver asked for [mode] (dock, switch button, car key, phone). */
     private fun applyDisplayMode(mode: DisplayMode) {
+        chosenMode = mode
+        if (mode == DisplayMode.ANDROID_AUTO && !aaServer.isLive) {
+            // Never show an empty black screen: connect first, the switch happens when the session is live.
+            app.connectionState.update { it.copy(displayMode = DisplayMode.DASHBOARD) }
+            carDisplay.showDashboardBanner(
+                if (cachedSettings.language == dev.drivebridge.app.settings.AppLanguage.AR) "جارٍ الاتصال بـ Android Auto… تأكد من تشغيل خادم الوحدة الرئيسية على الهاتف"
+                else "Connecting to Android Auto… make sure its head unit server is running on the phone",
+            )
+            if (activeTransport != null && !aaServer.isRunning) startAndroidAuto()
+            return
+        }
+        showDisplayMode(mode)
+    }
+
+    private fun showDisplayMode(mode: DisplayMode) {
         app.connectionState.update {
             it.copy(
                 displayMode = mode,
                 activeHostedAppPackage = if (mode == DisplayMode.APP_HOST) it.activeHostedAppPackage else null,
             )
         }
-        aaServer.setVideoProjected(mode == DisplayMode.ANDROID_AUTO)
         serviceScope.launch {
             val s = app.settingsRepository.currentSettings()
             cachedSettings = s
@@ -790,7 +835,7 @@ class UsbLinkForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_drivebridge)
             .setContentTitle(getString(R.string.notif_title))
-            .setContentText(getString(R.string.notif_text_connecting))
+            .setContentText(getString(if (micReady) R.string.notif_text_connecting else R.string.notif_text_mic))
             .setOngoing(true)
             .setContentIntent(openHomePi)
             .addAction(0, getString(R.string.action_open_aa), openAaPi)
@@ -814,6 +859,8 @@ class UsbLinkForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
+        micReady = true
         stopBridgeSession()
         serviceScope.cancel()
         super.onDestroy()
@@ -824,11 +871,24 @@ class UsbLinkForegroundService : Service() {
     companion object {
         const val CHANNEL_ID = "drivebridge_link_channel"
         const val NOTIFICATION_ID = 2025
+        const val ACTION_REFRESH_TYPES = "dev.drivebridge.app.ACTION_REFRESH_TYPES"
+
+        /** False = started in the background, where Android gives the service a silent microphone. */
+        @Volatile var micReady = true
+            private set
+        @Volatile private var running = false
+
+        /** The app is on screen: the car service may get the microphone and location now. */
+        fun onAppVisible(context: Context) {
+            if (running) runCatching { context.startService(Intent(context, UsbLinkForegroundService::class.java).setAction(ACTION_REFRESH_TYPES)) }
+        }
+
         const val ACTION_START_USB = "dev.drivebridge.app.ACTION_START_USB"
         const val ACTION_START_WIRELESS = "dev.drivebridge.app.ACTION_START_WIRELESS"
         const val ACTION_SWITCH_DISPLAY_MODE = "dev.drivebridge.app.ACTION_SWITCH_DISPLAY_MODE"
         const val ACTION_LAUNCH_CAR_APP = "dev.drivebridge.app.ACTION_LAUNCH_CAR_APP"
-        private const val CAR_RECONNECT_WINDOW_MS = 120_000L
+        private const val AA_TAP_SLOP_PX = 30
+        private const val CAR_RECONNECT_WINDOW_MS = 20_000L
         private const val QDLINK_MANUFACTURER = "Neusoft"
         private const val DEFAULT_BITRATE_BPS = 3_500_000
         const val ACTION_STOP = "dev.drivebridge.app.ACTION_STOP"

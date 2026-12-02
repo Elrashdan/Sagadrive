@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -19,7 +18,6 @@ import dev.drivebridge.app.safety.RoadSafetyEngine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * iOS-style "liquid glass" notification centre: grouped by app, translucent layered cards with a
@@ -61,30 +59,30 @@ class GlassNotificationsPanel(
         list.removeAllViews()
 
         if (!accessEnabled) {
-            showEmpty(R.drawable.ic_pd_warning, t("قراءة الإشعارات مقفولة", "Notification access is off"),
-                t("من الموبايل: الإعداد ← اسمح بقراءة الإشعارات، عشان رسايل واتساب وتليجرام تظهر هنا.",
+            showEmpty(R.drawable.ic_pd_warning, t("قراءة الإشعارات متوقفة", "Notification access is off"),
+                t("من الهاتف: الإعداد ← اسمح بقراءة الإشعارات لتظهر هنا رسائل واتساب وتليجرام.",
                     "On the phone: Setup → allow notification access, so WhatsApp and Telegram messages show here."))
             return
         }
         if (items.isEmpty() && dictation == null) {
-            showEmpty(R.drawable.ic_pd_bell, t("لا توجد رسائل جديدة حالياً", "No new messages"),
-                t("الرسايل الجديدة هتظهر هنا وفوق الشاشة.", "New messages appear here and at the top of the screen."))
+            showEmpty(R.drawable.ic_pd_bell, t("لا توجد رسائل جديدة حاليًا", "No new messages"),
+                t("تظهر الرسائل الجديدة هنا وفي أعلى الشاشة.", "New messages appear here and at the top of the screen."))
             return
         }
         empty.visibility = View.GONE
         scroll.visibility = View.VISIBLE
 
-        list.addView(kit.text(t("الإشعارات", "Notifications"), 22f, bold = true).apply {
+        list.addView(kit.text(t("الرسائل", "Messages"), 26f, bold = true).apply {
             setPadding(kit.dp(6f), 0, kit.dp(6f), kit.dp(10f))
         })
         if (dictation != null) {
-            list.addView(kit.text("🎙 " + dictation.ifBlank { t("بسمعك…", "Listening…") }, 15f, kit.accent).apply {
+            list.addView(kit.text("🎙 " + dictation.ifBlank { t("جارٍ الاستماع…", "Listening…") }, 15f, kit.accent).apply {
                 setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
                 background = glassCard(this)
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = kit.dp(10f) })
         }
 
-        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val timeFmt = SimpleDateFormat(dev.drivebridge.app.dashboard.DashboardPrefs.clockPattern, Locale.US)
         items.groupBy { it.appName }.forEach { (appName, group) ->
             // Group header: app icon badge + name + count
             list.addView(LinearLayout(context).apply {
@@ -92,11 +90,11 @@ class GlassNotificationsPanel(
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(kit.dp(6f), kit.dp(6f), kit.dp(6f), kit.dp(6f))
                 group.first().appIcon?.let { icon ->
-                    addView(ImageView(context).apply { setImageBitmap(icon) }, LinearLayout.LayoutParams(kit.dp(20f), kit.dp(20f)).apply { marginEnd = kit.dp(8f) })
+                    addView(ImageView(context).apply { setImageBitmap(icon) }, LinearLayout.LayoutParams(kit.dp(28f), kit.dp(28f)).apply { marginEnd = kit.dp(10f) })
                 }
-                addView(kit.text(appName.uppercase(Locale.getDefault()), 12f, Color.parseColor(Tokens.TEXT_2), bold = true).apply { letterSpacing = 0.06f },
+                addView(kit.text(appName, 16f, Color.parseColor(Tokens.TEXT_2), bold = true),
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                if (group.size > 1) addView(kit.text("${group.size}", 12f, Color.parseColor(Tokens.TEXT_2)))
+                if (group.size > 1) addView(kit.text("${group.size}", 16f, Color.parseColor(Tokens.TEXT_2)))
             })
             group.forEach { n -> list.addView(card(n, quickReplies, timeFmt)) }
         }
@@ -127,7 +125,6 @@ class GlassNotificationsPanel(
         return LayerDrawable(arrayOf(kit.glassBg(host, 20f), sheen))
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun card(n: CarNotification, quickReplies: List<String>, fmt: SimpleDateFormat): View {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -140,57 +137,42 @@ class GlassNotificationsPanel(
             }
         }
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(kit.text(n.sender, 16f, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(kit.text(fmt.format(Date(n.timestampMs)), 13f, Color.parseColor(Tokens.TEXT_2)))
+        top.addView(kit.text(n.sender, 21f, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(kit.text(fmt.format(Date(n.timestampMs)), 16f, Color.parseColor(Tokens.TEXT_2)))
         card.addView(top)
-        card.addView(kit.text(n.message, 15f, Color.parseColor(Tokens.TEXT), lines = 3).apply { setPadding(0, kit.dp(4f), 0, kit.dp(10f)) })
+        card.addView(kit.text(n.message, 19f, Color.parseColor(Tokens.TEXT), lines = 4).apply { setPadding(0, kit.dp(4f), 0, kit.dp(10f)) })
 
         val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(action(R.drawable.ic_pd_speaker, t("قراءة صوتية", "Read aloud"), true) {
-            RoadSafetyEngine.readAloud(if (isAr) "${n.sender} بيقول: ${n.message}" else "${n.sender} says: ${n.message}")
+            RoadSafetyEngine.readAloud(if (isAr) "رسالة من ${n.sender}: ${n.message}" else "${n.sender} says: ${n.message}")
         })
         if (n.canDirectReply) {
             actions.addView(action(R.drawable.ic_pd_mic, t("رد صوتي", "Voice"), false) { onVoiceReply(n) })
             actions.addView(action(R.drawable.ic_pd_message, t("كتابة", "Type"), false) { onTypeReply(n) })
+        } else {
+            actions.addView(kit.secondary(t("هذا الإشعار لا يسمح بالرد", "This notification can't be replied to"), 15f, 1))
         }
         actions.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        actions.addView(kit.iconButton(R.drawable.ic_pd_close, 36f) { NotificationBridge.dismiss(n.key) })
+        actions.addView(kit.iconButton(R.drawable.ic_pd_close, 50f) { NotificationBridge.dismiss(n.key) }.apply { contentDescription = if (isAr) "إخفاء الإشعار" else "Dismiss" })
         card.addView(actions)
 
         if (n.canDirectReply && quickReplies.isNotEmpty()) {
             val quick = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, kit.dp(8f), 0, 0) }
             quickReplies.take(3).forEach { qr ->
-                quick.addView(kit.text(qr, 13f).apply {
+                quick.addView(kit.text(qr, 16f).apply {
                     gravity = Gravity.CENTER
                     setPadding(kit.dp(10f), 0, kit.dp(10f), 0)
-                    background = kit.rounded(Color.argb(30, 255, 255, 255), 16f)
+                    background = kit.rounded(Color.argb(30, 255, 255, 255), 24f)
                     setOnClickListener {
                         val ok = NotificationBridge.sendDirectReply(context, n.key, qr)
-                        onBanner(if (ok) t("اتبعت الرد", "Reply sent") else t("مقدرتش أبعت الرد", "Couldn't send"))
+                        onBanner(if (ok) t("تم إرسال الرد", "Reply sent") else t("تعذر إرسال الرد", "Couldn't send"))
                     }
-                }, LinearLayout.LayoutParams(0, kit.dp(36f), 1f).apply { marginEnd = kit.dp(6f) })
+                }, LinearLayout.LayoutParams(0, kit.dp(48f), 1f).apply { marginEnd = kit.dp(8f) })
             }
             card.addView(quick)
         }
 
-        // Swipe sideways to dismiss.
-        var downX = 0f
-        card.setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; true }
-                MotionEvent.ACTION_MOVE -> { v.translationX = e.rawX - downX; v.alpha = 1f - (abs(v.translationX) / v.width).coerceIn(0f, 0.7f); true }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (abs(v.translationX) > v.width * 0.33f) {
-                        v.animate().translationX(if (v.translationX > 0) v.width.toFloat() else -v.width.toFloat()).alpha(0f).setDuration(160)
-                            .withEndAction { NotificationBridge.dismiss(n.key) }.start()
-                    } else {
-                        v.animate().translationX(0f).alpha(1f).setDuration(160).start()
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
+        card.swipeToDismiss { NotificationBridge.dismiss(n.key) }
         return card
     }
 
@@ -198,11 +180,11 @@ class GlassNotificationsPanel(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(kit.dp(12f), 0, kit.dp(14f), 0)
-        background = if (primary) kit.rounded(kit.accent, 18f) else kit.rounded(Color.argb(40, 255, 255, 255), 18f)
+        background = if (primary) kit.rounded(kit.accent, 25f) else kit.rounded(Color.argb(40, 255, 255, 255), 25f)
         val tint = if (primary) kit.onAccent else Color.WHITE
-        addView(ImageView(context).apply { setImageResource(icon); setColorFilter(tint) }, LinearLayout.LayoutParams(kit.dp(18f), kit.dp(18f)).apply { marginEnd = kit.dp(6f) })
-        addView(kit.text(label, 13f, tint, bold = true))
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, kit.dp(38f)).apply { marginEnd = kit.dp(8f) }
+        addView(ImageView(context).apply { setImageResource(icon); setColorFilter(tint) }, LinearLayout.LayoutParams(kit.dp(22f), kit.dp(22f)).apply { marginEnd = kit.dp(8f) })
+        addView(kit.text(label, 17f, tint, bold = true))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, kit.dp(50f)).apply { marginEnd = kit.dp(8f) }
         setOnClickListener { onClick() }
     }
 }

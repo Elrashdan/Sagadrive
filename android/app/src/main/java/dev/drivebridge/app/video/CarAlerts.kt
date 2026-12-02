@@ -1,0 +1,346 @@
+package dev.drivebridge.app.video
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import dev.drivebridge.app.R
+import dev.drivebridge.app.dashboard.Tokens
+import dev.drivebridge.app.notifications.CallControl
+import dev.drivebridge.app.notifications.CarCall
+import dev.drivebridge.app.notifications.CarNotification
+import dev.drivebridge.app.notifications.NotificationBridge
+import kotlin.math.abs
+import kotlin.math.exp
+
+internal fun callClock(ms: Long): String = "%d:%02d".format(java.util.Locale.US, ms / 60_000, ms / 1000 % 60)
+
+/** Red glow around the whole dashboard, beating like a heart while the car is over the limit. */
+class OverspeedFrameView(context: Context) : View(context) {
+    private val paint = Paint()
+    private var startMs = 0L
+    private var shaders: List<Pair<LinearGradient, FloatArray>> = emptyList()
+
+    var active = false
+        set(value) {
+            if (field == value) return
+            field = value
+            startMs = System.currentTimeMillis()
+            visibility = if (value) VISIBLE else GONE
+            invalidate()
+        }
+
+    init {
+        visibility = GONE
+        isClickable = false
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val d = h * 0.06f // thin: it must not wash out the warning text
+        val on = Color.parseColor(Tokens.DANGER)
+        val off = Color.argb(0, 255, 69, 58)
+        fun g(x0: Float, y0: Float, x1: Float, y1: Float) = LinearGradient(x0, y0, x1, y1, on, off, Shader.TileMode.CLAMP)
+        val fw = w.toFloat()
+        val fh = h.toFloat()
+        shaders = listOf(
+            g(0f, 0f, 0f, d) to floatArrayOf(0f, 0f, fw, d),
+            g(0f, fh, 0f, fh - d) to floatArrayOf(0f, fh - d, fw, fh),
+            g(0f, 0f, d, 0f) to floatArrayOf(0f, 0f, d, fh),
+            g(fw, 0f, fw - d, 0f) to floatArrayOf(fw - d, 0f, fw, fh),
+        )
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (!active) return
+        paint.alpha = (255 * beat(((System.currentTimeMillis() - startMs) % PERIOD_MS) / PERIOD_MS.toFloat())).toInt()
+        for ((shader, r) in shaders) {
+            paint.shader = shader
+            canvas.drawRect(r[0], r[1], r[2], r[3], paint)
+        }
+        postInvalidateDelayed(40L)
+    }
+
+    /** lub-dub: a strong pulse, a softer one right after, then rest. */
+    private fun beat(t: Float): Float {
+        fun pulse(at: Float, size: Float) = size * exp(-((t - at) * (t - at)) / 0.0045f)
+        return (0.10f + pulse(0.12f, 0.9f) + pulse(0.36f, 0.6f)).coerceAtMost(1f)
+    }
+
+    private companion object {
+        const val PERIOD_MS = 2_000L
+    }
+}
+
+/** Liquid-glass surface shared by the floating cards (readable over the map and any wallpaper). */
+internal fun CarKit.floatingGlass(host: View, radiusDp: Float): android.graphics.drawable.Drawable {
+    val sheen = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(150, 24, 27, 34), Color.argb(185, 12, 14, 18))).apply {
+        cornerRadius = dpF(radiusDp)
+        setStroke(dp(1f), Color.argb(70, 255, 255, 255))
+    }
+    return LayerDrawable(arrayOf(glassBg(host, radiusDp, strong = true), sheen))
+}
+
+/** Sideways swipe to throw a card away; a short drag springs back, a tap calls [onTap]. */
+@SuppressLint("ClickableViewAccessibility")
+internal fun View.swipeToDismiss(onTap: () -> Unit = {}, onDismiss: () -> Unit) {
+    var downX = 0f
+    var moved = false
+    setOnTouchListener { v, e ->
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; moved = false; true }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - downX
+                if (abs(dx) > v.width * 0.03f) {
+                    moved = true
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                v.translationX = if (moved) dx else 0f
+                v.alpha = 1f - (abs(v.translationX) / v.width).coerceIn(0f, 0.7f)
+                true
+            }
+            MotionEvent.ACTION_UP -> {
+                when {
+                    abs(v.translationX) > v.width * 0.25f ->
+                        v.animate().translationX(if (v.translationX > 0) v.width.toFloat() else -v.width.toFloat()).alpha(0f).setDuration(160)
+                            .withEndAction { v.translationX = 0f; v.alpha = 1f; onDismiss() }.start()
+                    moved -> v.animate().translationX(0f).alpha(1f).setDuration(160).start()
+                    else -> onTap()
+                }
+                true
+            }
+            MotionEvent.ACTION_CANCEL -> { v.animate().translationX(0f).alpha(1f).setDuration(160).start(); true }
+            else -> false
+        }
+    }
+}
+
+/** A dictated reply: [text] is what was heard so far; once [sendAtMs] is set it waits there for Cancel. */
+class ReplyState(val to: String, val text: String, val sendAtMs: Long = 0L, val waitMs: Long = 0L)
+
+/** New message in the drive card's place: ten seconds, swipes away, replies by voice or typing, and shows the reply being sent. */
+@SuppressLint("ViewConstructor")
+class MessageHeadsUpView(
+    private val kit: CarKit,
+    private val isAr: Boolean,
+    private val onVoiceReply: (CarNotification) -> Unit,
+    private val onTypeReply: (CarNotification) -> Unit,
+    private val onOpen: () -> Unit,
+    private val onCancelReply: () -> Unit,
+) : LinearLayout(kit.context) {
+    private val icon = ImageView(context)
+    private val sender = kit.text("", 20f, Color.WHITE, bold = true, lines = 2)
+    private val body = kit.text("", 18f, Color.parseColor(Tokens.TEXT), lines = 4)
+    private val left = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 1000
+        progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(50, 255, 255, 255))
+    }
+    private val actions = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    private var shownKey: String? = null
+    private var renderedKey: String? = null
+    private var hideAt = 0L
+    private var pausedAt = 0L
+
+    init {
+        orientation = VERTICAL
+        visibility = View.GONE
+        background = kit.floatingGlass(this, 24f)
+        setPadding(kit.dp(14f), kit.dp(12f), kit.dp(14f), kit.dp(12f))
+        addView(LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(icon, LayoutParams(kit.dp(40f), kit.dp(40f)).apply { marginEnd = kit.dp(10f) })
+            addView(sender.apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(8f) })
+            addView(kit.iconButton(R.drawable.ic_pd_close, 44f) { close() }.apply { contentDescription = if (isAr) "إغلاق" else "Close" })
+        })
+        addView(body.apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPadding(0, kit.dp(6f), 0, 0) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(left, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(4f)).apply { topMargin = kit.dp(6f); bottomMargin = kit.dp(8f) })
+        addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(64f)))
+        swipeToDismiss(onTap = { if (renderedKey?.startsWith(REPLY) != true) { NotificationBridge.clearHeadsUp(); onOpen() } }) { close() }
+    }
+
+    private fun close() {
+        if (renderedKey?.startsWith(REPLY) == true) onCancelReply()
+        NotificationBridge.clearHeadsUp()
+    }
+
+    /** [reply] keeps the card up: the driver is dictating, or the reply is about to go. */
+    fun bind(n: CarNotification?, reply: ReplyState?) {
+        val now = System.currentTimeMillis()
+        val key = n?.let { it.key + it.timestampMs }
+        if (pausedAt > 0) hideAt += now - pausedAt
+        pausedAt = 0L
+        if (n != null && key != shownKey) {
+            shownKey = key
+            hideAt = now + SHOW_MS
+            dev.drivebridge.app.safety.AlertBell.ring()
+        }
+        if (reply != null) {
+            hideAt = 0L // the message has been dealt with
+            val k = REPLY + reply.to + (reply.sendAtMs > 0)
+            if (renderedKey != k) renderReply(reply, k)
+            body.text = reply.text
+            left.progress = if (reply.waitMs > 0) ((reply.sendAtMs - now) * 1000 / reply.waitMs).toInt().coerceIn(0, 1000) else 1000
+            show()
+            return
+        }
+        if (n != null && now >= hideAt) NotificationBridge.clearHeadsUp()
+        if (n == null || now >= hideAt) {
+            visibility = View.GONE
+            renderedKey = null
+            return
+        }
+        if (renderedKey != key) renderMessage(n, key)
+        left.progress = ((hideAt - now) * 1000 / SHOW_MS).toInt()
+        show()
+    }
+
+    /** [keepTime]: covered for a moment; the message still gets its full ten seconds. */
+    fun hide(keepTime: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (keepTime && visibility == View.VISIBLE) pausedAt = now
+        if (!keepTime) pausedAt = 0L
+        visibility = View.GONE
+        renderedKey = null
+    }
+
+    private fun show() {
+        if (visibility == View.VISIBLE) return
+        visibility = View.VISIBLE
+        translationX = 0f
+        alpha = 0f
+        animate().alpha(1f).setDuration(180).start()
+    }
+
+    private fun renderReply(r: ReplyState, key: String) {
+        renderedKey = key
+        icon.setImageResource(R.drawable.ic_pd_mic)
+        icon.setColorFilter(kit.accent)
+        val sending = r.sendAtMs > 0
+        sender.text = when {
+            sending -> if (isAr) "سيُرسل إلى ${r.to}" else "Sending to ${r.to}"
+            else -> if (isAr) "تحدّث للرد على ${r.to}" else "Speak to reply to ${r.to}"
+        }
+        actions.removeAllViews()
+        actions.addView(kit.pill(if (isAr) "إلغاء" else "Cancel", filled = true, heightDp = 64f) { onCancelReply() }.apply { textSize = 20f }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+    }
+
+    private fun renderMessage(n: CarNotification, key: String?) {
+        renderedKey = key
+        if (n.appIcon != null) { icon.clearColorFilter(); icon.setImageBitmap(n.appIcon) } else {
+            icon.setImageResource(R.drawable.ic_pd_message)
+            icon.setColorFilter(Color.WHITE)
+        }
+        sender.text = n.sender
+        body.text = n.message
+        actions.removeAllViews()
+        fun add(res: Int, label: String, tint: Int, fill: Int, onClick: () -> Unit) =
+            actions.addView(kit.iconButton(res, 64f, tint, fill, onClick).apply { contentDescription = label }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                if (actions.childCount > 0) marginStart = kit.dp(8f)
+            })
+        if (n.canDirectReply) {
+            add(R.drawable.ic_pd_mic, if (isAr) "رد صوتي" else "Voice reply", kit.onAccent, kit.accent) { onVoiceReply(n) }
+            add(R.drawable.ic_pd_message, if (isAr) "رد بالكتابة" else "Type a reply", Color.WHITE, Color.argb(50, 255, 255, 255)) {
+                NotificationBridge.clearHeadsUp()
+                onTypeReply(n)
+            }
+        }
+        add(R.drawable.ic_pd_speaker, if (isAr) "قراءة صوتية" else "Read aloud", Color.WHITE, Color.argb(50, 255, 255, 255)) {
+            hideAt = System.currentTimeMillis() + SHOW_MS
+            dev.drivebridge.app.safety.RoadSafetyEngine.readAloud(
+                if (isAr) "رسالة من ${n.sender}: ${n.message}" else "Message from ${n.sender}: ${n.message}",
+            )
+        }
+    }
+
+    private companion object {
+        const val SHOW_MS = 10_000L
+        const val REPLY = "reply:"
+    }
+}
+
+/** Phone call in the drive card's place: stays until answered or declined, with big buttons. */
+@SuppressLint("ViewConstructor")
+class CallCardView(private val kit: CarKit, private val isAr: Boolean, private val onBanner: (String) -> Unit) : LinearLayout(kit.context) {
+    private val icon = ImageView(context)
+    private val title = kit.text("", 24f, Color.WHITE, bold = true, lines = 2).apply { gravity = Gravity.CENTER }
+    private val sub = kit.text("", 17f, Color.parseColor(Tokens.TEXT), lines = 2).apply { gravity = Gravity.CENTER }
+    private val actions = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
+    private var shown: CarCall? = null
+
+    private fun t(ar: String, en: String) = if (isAr) ar else en
+
+    init {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        isClickable = true // touches on the card never reach what is under it
+        background = kit.floatingGlass(this, 24f)
+        setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
+        addView(icon, LayoutParams(kit.dp(36f), kit.dp(36f)))
+        addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(sub.apply { textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(10f) })
+    }
+
+    fun bind(call: CarCall?) {
+        if (call == null) {
+            shown = null
+            visibility = View.GONE
+            return
+        }
+        visibility = View.VISIBLE
+        sub.text = listOf(
+            call.number,
+            if (call.ringing) t("مكالمة واردة", "Incoming call") else clock(System.currentTimeMillis() - call.sinceMs),
+        ).filter { it.isNotBlank() }.joinToString("  ·  ") { "⁨$it⁩" }
+        if (shown?.key == call.key && shown?.ringing == call.ringing && shown?.name == call.name) return
+        shown = call
+        title.text = call.name
+        if (call.icon != null) { icon.clearColorFilter(); icon.setImageBitmap(call.icon) } else {
+            icon.setImageResource(R.drawable.ic_pd_phone)
+            icon.setColorFilter(Color.parseColor(Tokens.OK))
+        }
+        actions.removeAllViews()
+        if (call.ringing) {
+            button(R.drawable.ic_pd_phone, t("رد", "Answer"), "#16803C", 0f) { report(CallControl.answer(context, call)) }
+            button(R.drawable.ic_pd_phone, t("رفض", "Decline"), "#D92D20", 135f) { report(CallControl.hangUp(context, call)) }
+        } else {
+            if (call.speaker != null) button(R.drawable.ic_pd_speaker, t("مكبر الصوت", "Speaker"), "#5E5E63", 0f) { report(CallControl.send(context, call.speaker)) }
+            button(R.drawable.ic_pd_phone, t("إنهاء", "End"), "#D92D20", 135f) { report(CallControl.hangUp(context, call)) }
+        }
+    }
+
+    private fun report(ok: Boolean) {
+        if (!ok) onBanner(t("تعذر تنفيذ الأمر. اسمح للتطبيق بالتحكم في المكالمات من إعدادات الهاتف.", "Couldn't do that. Allow the app to manage calls in phone settings."))
+    }
+
+    private fun clock(ms: Long): String = callClock(ms)
+
+    private fun button(res: Int, label: String, color: String, rotationDeg: Float, onClick: () -> Unit) {
+        // Picture and word in one wide pill: the whole pill is the target.
+        actions.addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            contentDescription = label
+            background = kit.rounded(Color.parseColor(color), 32f)
+            addView(ImageView(context).apply {
+                setImageResource(res)
+                setColorFilter(Color.WHITE)
+                rotation = rotationDeg
+            }, LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(8f) })
+            addView(kit.text(label, 19f, Color.WHITE, bold = true))
+            setOnClickListener { onClick() }
+        }, LayoutParams(0, kit.dp(64f), 1f).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
+    }
+}

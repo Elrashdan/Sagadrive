@@ -2,205 +2,145 @@ package dev.drivebridge.app.video
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.SweepGradient
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.drivebridge.app.R
-import dev.drivebridge.app.dashboard.DashboardPrefs
 import dev.drivebridge.app.dashboard.Tokens
-import dev.drivebridge.app.notifications.NotificationBridge
 import dev.drivebridge.app.radio.RadioEngine
-import dev.drivebridge.app.radio.RadioState
 import dev.drivebridge.app.safety.RoadSafetyState
 import kotlin.math.sin
 
-/**
- * Radarbot-style camera warning: radar icon, live distance countdown, the road's limit sign and
- * the car's speed (pulsing red when over the limit). Used on the dashboard and over Android Auto.
- */
+/** A light that runs around a rounded border and breathes about once a second. */
+internal class EdgeGlow(private val stroke: Float) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val turn = Matrix()
+    private val box = RectF()
+    private var shader: SweepGradient? = null
+    private var cx = 0f
+    private var cy = 0f
+
+    /** [inset] = room for the glow outside the border. */
+    fun draw(canvas: Canvas, w: Int, h: Int, inset: Float, radius: Float) {
+        if (shader == null || cx != w / 2f || cy != h / 2f) {
+            cx = w / 2f
+            cy = h / 2f
+            val red = Color.parseColor(Tokens.DANGER)
+            shader = SweepGradient(cx, cy, intArrayOf(red, Color.parseColor("#FFD60A"), red, Color.argb(70, 255, 69, 58), red), null)
+        }
+        val t = System.currentTimeMillis() % 4_000L / 1_000f
+        turn.setRotate(t * 180f, cx, cy)
+        shader?.setLocalMatrix(turn)
+        paint.shader = shader
+        val breath = 0.6f + 0.4f * (0.5f + 0.5f * sin(t * 2 * Math.PI)).toFloat()
+        box.set(inset, inset, w - inset, h - inset)
+        for (i in 3 downTo 0) {
+            paint.strokeWidth = stroke * (1 + i * 1.6f)
+            paint.alpha = ((if (i == 0) 255 else 80 - i * 18) * breath).toInt()
+            canvas.drawRoundRect(box, radius, radius, paint)
+        }
+    }
+}
+
+/** Speed camera on the dashboard, in the drive card's place: what it is, how far, its limit and the car's speed. */
 @SuppressLint("ViewConstructor")
-class RadarBannerView(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
-    private val distance = kit.text("", 26f, Color.WHITE, bold = true).apply { textDirection = View.TEXT_DIRECTION_LOCALE }
-    private val label = kit.text(if (isAr) "رادار ثابت" else "Speed camera", 13f, Color.parseColor("#FFD7D4"), bold = true)
+class RadarCardView(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
+    private val label = kit.text("", 22f, Color.WHITE, bold = true, lines = 2).apply { gravity = Gravity.CENTER }
+    private val distance = kit.text("", 46f, Color.WHITE, bold = true).apply {
+        gravity = Gravity.CENTER
+        textDirection = if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+    }
     private val sign = SpeedLimitBadgeView(context)
-    private val speed = kit.text("", 26f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
-    private val start = System.currentTimeMillis()
+    private val speed = kit.text("", 34f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
+    private val glow = EdgeGlow(kit.dpF(3f))
 
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+        orientation = VERTICAL
+        gravity = Gravity.CENTER
         visibility = View.GONE
-        background = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.argb(240, 120, 14, 18), Color.argb(235, 40, 10, 12)),
-        ).apply { cornerRadius = kit.dpF(22f); setStroke(kit.dp(2f), Color.parseColor(Tokens.DANGER)) }
-        elevation = kit.dpF(10f)
-        setPadding(kit.dp(14f), kit.dp(8f), kit.dp(16f), kit.dp(8f))
-        addView(FrameLayout(context).apply {
-            background = kit.rounded(Color.parseColor(Tokens.DANGER), 22f)
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.WHITE) },
-                FrameLayout.LayoutParams(kit.dp(24f), kit.dp(24f), Gravity.CENTER))
-        }, LayoutParams(kit.dp(44f), kit.dp(44f)).apply { marginEnd = kit.dp(12f) })
+        background = kit.floatingGlass(this, 24f)
+        setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
         addView(LinearLayout(context).apply {
-            orientation = VERTICAL
-            addView(label)
-            addView(distance)
-        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(sign, LayoutParams(kit.dp(48f), kit.dp(48f)).apply { marginEnd = kit.dp(12f) })
-        addView(LinearLayout(context).apply {
-            orientation = VERTICAL
             gravity = Gravity.CENTER
-            addView(speed)
-            addView(kit.text(if (isAr) "كم/س" else "km/h", 11f, Color.parseColor("#FFD7D4")).apply { gravity = Gravity.CENTER })
-        }, LayoutParams(kit.dp(64f), LayoutParams.WRAP_CONTENT))
-    }
-
-    fun bind(s: RoadSafetyState) {
-        val r = s.radar
-        if (r == null) { visibility = View.GONE; return }
-        visibility = View.VISIBLE
-        val d = (r.distanceM / 10) * 10
-        distance.text = if (isAr) "بعد $d م" else "$d m"
-        sign.limitKmh = r.limitKmh ?: s.limitKmh
-        val over = (r.limitKmh ?: s.limitKmh)?.let { s.speedKmh > it + 3 } ?: false
-        sign.overLimit = over
-        speed.text = "${s.speedKmh}"
-        if (over) {
-            val phase = (0.5 + 0.5 * sin((System.currentTimeMillis() - start) / 160.0)).toFloat()
-            speed.setTextColor(Color.rgb(255, (80 + 175 * (1 - phase)).toInt(), (80 + 175 * (1 - phase)).toInt()))
-        } else speed.setTextColor(Color.WHITE)
-    }
-}
-
-/**
- * Dynamic-Island-style radio capsule shown over Android Auto: equaliser + station, previous,
- * play/pause, next, minimise. Drag it by the station name to move it off the turn-by-turn card.
- */
-@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
-class RadioCapsuleView(private val kit: CarKit, private val isAr: Boolean, private val onMoved: () -> Unit) : LinearLayout(kit.context) {
-    private val eq = EqualizerBarsView(context)
-    private val title = kit.text("", 14f, Color.WHITE, bold = true)
-    private val play: ImageView
-
-    init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        layoutDirection = View.LAYOUT_DIRECTION_LTR
-        background = kit.rounded(Color.argb(242, 10, 10, 12), 26f, Color.argb(60, 255, 255, 255))
-        elevation = kit.dpF(12f)
-        setPadding(kit.dp(14f), kit.dp(4f), kit.dp(6f), kit.dp(4f))
-        val handle = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(eq, LayoutParams(kit.dp(22f), kit.dp(18f)).apply { marginEnd = kit.dp(10f) })
-            addView(title.apply { gravity = Gravity.LEFT; maxWidth = kit.dp(170f) }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = kit.dp(10f) })
-        }
-        addView(handle)
-        addView(kit.iconButton(R.drawable.ic_pd_prev, 44f) { RadioEngine.previous() })
-        play = kit.iconButton(R.drawable.ic_pd_play, 44f, Color.BLACK, Color.WHITE) { RadioEngine.togglePlay() }
-        addView(play, LayoutParams(kit.dp(44f), kit.dp(44f)).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
-        addView(kit.iconButton(R.drawable.ic_pd_next, 44f) { RadioEngine.next() })
-        addView(kit.iconButton(R.drawable.ic_pd_close, 36f, Color.parseColor(Tokens.TEXT_2)) { RadioEngine.close() }.apply {
-            (layoutParams as LayoutParams).marginStart = kit.dp(4f)
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.parseColor(Tokens.DANGER)) },
+                LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(8f) })
+            addView(label)
         })
+        listOf(distance, speed).forEach { it.includeFontPadding = false }
+        addView(distance, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            addView(sign, LayoutParams(kit.dp(66f), kit.dp(66f)).apply { marginEnd = kit.dp(20f) })
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.CENTER
+                addView(speed)
+                addView(kit.text(if (isAr) "كم/س" else "km/h", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER })
+            })
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(6f) })
+    }
 
-        // Drag by the equaliser/title area.
-        var dx = 0f
-        var dy = 0f
-        handle.setOnTouchListener { _, e ->
-            val parentView = parent as? View ?: return@setOnTouchListener false
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { dx = e.rawX - translationX; dy = e.rawY - translationY; true }
-                MotionEvent.ACTION_MOVE -> {
-                    translationX = (e.rawX - dx).coerceIn(0f, (parentView.width - width).toFloat().coerceAtLeast(0f))
-                    translationY = (e.rawY - dy).coerceIn(0f, (parentView.height - height).toFloat().coerceAtLeast(0f))
-                    onMoved()
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val fx = translationX / (parentView.width - width).coerceAtLeast(1)
-                    val fy = translationY / (parentView.height - height).coerceAtLeast(1)
-                    DashboardPrefs.update { it.copy(capsuleX = fx, capsuleY = fy) }
-                    onMoved()
-                    true
-                }
-                else -> false
-            }
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        glow.draw(canvas, width, height, kit.dpF(3f), kit.dpF(22f))
+        if (visibility == View.VISIBLE) postInvalidateDelayed(50L)
+    }
+
+    /** Null = nothing to warn about. */
+    fun bind(s: RoadSafetyState?) {
+        val r = s?.radar?.takeIf { s.radarShown }
+        if (r == null) {
+            visibility = View.GONE
+            return
         }
-    }
-
-    fun bind(s: RadioState) {
-        title.text = s.station?.name ?: (if (isAr) "الراديو" else "Radio")
-        eq.color = kit.accent
-        eq.playing = s.isPlaying
-        play.setImageResource(if (s.isPlaying) R.drawable.ic_pd_pause else R.drawable.ic_pd_play)
-    }
-
-    /** Places the capsule at the saved fraction of the free area (top-centre by default). */
-    fun place(parentW: Int, parentH: Int, topInset: Int) {
-        if (width == 0) return
-        val p = DashboardPrefs.current
-        translationX = p.capsuleX * (parentW - width).coerceAtLeast(0)
-        translationY = (topInset + p.capsuleY * (parentH - height - topInset).coerceAtLeast(0))
+        visibility = View.VISIBLE
+        label.text = if (isAr) r.point.kind.ar else r.point.kind.en
+        val d = (r.distanceM / 10) * 10
+        distance.text = if (isAr) "$d م" else "$d m"
+        sign.visibility = if (r.limitKmh == null) View.GONE else View.VISIBLE
+        sign.limitKmh = r.limitKmh
+        sign.overLimit = r.limitKmh != null && s.speedKmh > r.limitKmh + 3
+        speed.text = "${s.speedKmh}"
+        speed.setTextColor(if (sign.overLimit) Color.parseColor("#FF6961") else Color.WHITE)
     }
 }
 
 /**
- * Everything drawn on top of the Android Auto video: radio capsule, radar warning and a short
- * notification pill. Touches are routed here ONLY when they land inside one of these views
- * ([hitTest]); every other touch still goes to Android Auto.
+ * Everything drawn on top of the Android Auto video: two bubbles at the top right, over the media card's picture,
+ * that open downwards (media beside the dashboard button, speed camera under it). Messages, calls and the rest are
+ * left to Android Auto itself. Only touches on a bubble are routed here ([hitTest]).
  */
 class AaOverlayLayer(context: Context, isAr: Boolean, scale: CarScreenGeometry.DashboardUiScale) : FrameLayout(context) {
     private val kit = CarKit(context, { scale }, null, { this })
     private val main = Handler(Looper.getMainLooper())
-    private val capsule = RadioCapsuleView(kit, isAr) { updateRects() }
-    private val radar = RadarBannerView(kit, isAr)
-    private val toast = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        background = kit.rounded(Color.argb(238, 22, 24, 28), 24f, Color.argb(70, 255, 255, 255))
-        elevation = kit.dpF(10f)
-        setPadding(kit.dp(10f), kit.dp(6f), kit.dp(16f), kit.dp(6f))
-        visibility = View.GONE
-    }
-    private val toastIcon = ImageView(context)
-    private val toastText = TextView(context).apply {
-        setTextColor(Color.WHITE)
-        textSize = 14f
-        maxLines = 1
-        ellipsize = android.text.TextUtils.TruncateAt.END
-    }
-    private var toastKey: String? = null
-    private var toastUntil = 0L
-    private var placedCapsule = false
+    private val app = context.applicationContext as? dev.drivebridge.app.DriveBridgeApp
+    private val media: MediaBubbleView = MediaBubbleView(kit, isAr, app?.mediaController) { updateRects() }
+    private val radar: RadarBubbleView = RadarBubbleView(kit, isAr) { updateRects() }
 
     @Volatile private var rects: List<Rect> = emptyList()
 
     init {
         layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-        capsule.visibility = View.GONE
-        addView(capsule, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(52f), Gravity.TOP or Gravity.LEFT))
-        addView(radar, LayoutParams(kit.dp(440f), LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = kit.dp(14f)
-        })
-        toast.addView(toastIcon, LinearLayout.LayoutParams(kit.dp(28f), kit.dp(28f)).apply { marginEnd = kit.dp(10f) })
-        toast.addView(toastText, LinearLayout.LayoutParams(kit.dp(380f), LinearLayout.LayoutParams.WRAP_CONTENT))
-        toast.setOnClickListener { NotificationBridge.clearHeadsUp(); toast.visibility = View.GONE; updateRects() }
-        addView(toast, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = kit.dp(64f)
-        })
+        addView(media, LayoutParams(media.size, media.size, Gravity.TOP or Gravity.LEFT))
+        // Under the dashboard button: the middle top is Android Auto's search and next turn.
+        addView(radar, LayoutParams(radar.size, radar.size, Gravity.TOP or Gravity.RIGHT).apply { setMargins(0, kit.dp(66f), kit.dp(3f), 0) })
     }
 
     private val tick = object : Runnable {
         override fun run() {
-            sync()
+            if (isShown) sync()
             main.postDelayed(this, 250L)
         }
     }
@@ -217,42 +157,14 @@ class AaOverlayLayer(context: Context, isAr: Boolean, scale: CarScreenGeometry.D
     }
 
     private fun sync() {
-        val r = RadioEngine.state.value
-        val showCapsule = r.sessionActive
-        if (showCapsule != (capsule.visibility == View.VISIBLE)) {
-            capsule.visibility = if (showCapsule) View.VISIBLE else View.GONE
-            placedCapsule = false
-        }
-        if (showCapsule) {
-            capsule.bind(r)
-            if (!placedCapsule && capsule.width > 0) { capsule.place(width, height, kit.dp(8f)); placedCapsule = true }
-        }
-
+        media.bind(RadioEngine.state.value, app?.mediaController?.state?.value)
         radar.bind(dev.drivebridge.app.safety.RoadSafetyEngine.state.value)
-
-        val hu = NotificationBridge.latestHeadsUp.value
-        val now = System.currentTimeMillis()
-        if (hu != null && hu.key != toastKey) {
-            toastKey = hu.key
-            toastUntil = now + 5_000L
-            toastText.text = "${hu.sender}: ${hu.message}"
-            if (hu.appIcon != null) toastIcon.setImageBitmap(hu.appIcon) else toastIcon.setImageResource(R.drawable.ic_pd_message)
-        }
-        toast.visibility = if (hu != null && now < toastUntil) View.VISIBLE else View.GONE
-        updateRects()
+        dev.drivebridge.app.notifications.NotificationBridge.clearHeadsUp() // Android Auto shows messages itself
+                updateRects()
     }
 
     private fun updateRects() {
-        val list = ArrayList<Rect>(3)
-        listOf<View>(capsule, radar, toast).forEach { v ->
-            if (v.visibility == View.VISIBLE && v.width > 0) {
-                // Explicit layout + translation (getHitRect may ignore the drag translation).
-                val l = (v.left + v.translationX).toInt()
-                val t = (v.top + v.translationY).toInt()
-                list += Rect(l, t, l + v.width, t + v.height)
-            }
-        }
-        rects = list
+        rects = listOfNotNull(media.bounds(), radar.bounds())
     }
 
     /** True when a car touch at display pixel ([x], [y]) belongs to an overlay, not to Android Auto. */

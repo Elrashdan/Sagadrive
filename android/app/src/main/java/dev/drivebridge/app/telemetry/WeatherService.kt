@@ -63,7 +63,7 @@ data class WeatherSnapshot(
                 en = "Clear",
                 iconKey = if (isDay) "SUN" else "MOON",
             )
-            1, 2 -> WmoCondition("غائم جزئياً", "Partly Cloudy", if (isDay) "PARTLY" else "CLOUD")
+            1, 2 -> WmoCondition("غائم جزئيًا", "Partly Cloudy", if (isDay) "PARTLY" else "CLOUD")
             3 -> WmoCondition("غائم", "Overcast", "CLOUD")
             45, 48 -> WmoCondition("ضباب", "Fog", "FOG")
             51, 53, 55, 56, 57 -> WmoCondition("رذاذ", "Drizzle", "RAIN")

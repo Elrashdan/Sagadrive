@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+data class QueueEntry(val id: Long, val title: String, val subtitle: String)
+
 data class ActiveMediaSessionSummary(
     val packageName: String,
     val appName: String,
@@ -45,6 +47,13 @@ data class MediaPlaybackState(
     val activeIndex: Int = 0,
     val sessions: List<ActiveMediaSessionSummary> = emptyList(),
     val lastSafetyPausedApp: String? = null,
+    val queue: List<QueueEntry> = emptyList(),
+    val activeQueueId: Long = -1L,
+    /** What played last, kept between drives; shown when nothing is running. */
+    val lastPackage: String = "",
+    val lastApp: String = "",
+    val lastTitle: String = "",
+    val lastArtist: String = "",
 ) {
     /** Computes smooth real-time playback progress without polling the MediaController every frame. */
     fun estimatedPositionMs(): Long {
@@ -66,7 +75,10 @@ class MediaSessionController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listenerComponent = ComponentName(appContext, DriveNotificationListenerService::class.java)
 
-    private val _state = MutableStateFlow(MediaPlaybackState())
+    val library by lazy { MediaLibrary(appContext) }
+    private val memory = appContext.getSharedPreferences("last_media", Context.MODE_PRIVATE)
+    private var remembered = ""
+    private val _state = MutableStateFlow(withLast(MediaPlaybackState()))
     val state: StateFlow<MediaPlaybackState> = _state.asStateFlow()
 
     private val lock = Any()
@@ -106,10 +118,7 @@ class MediaSessionController(
     fun refreshSessions() {
         if (!NotificationBridge.isNotificationAccessEnabled(appContext)) {
             clearControllerCallbacks()
-            _state.value = MediaPlaybackState(
-                hasActiveSession = false,
-                needsNotificationAccess = true,
-            )
+            _state.value = withLast(MediaPlaybackState(needsNotificationAccess = true))
             return
         }
 
@@ -162,6 +171,7 @@ class MediaSessionController(
                 val cb = object : MediaController.Callback() {
                     override fun onPlaybackStateChanged(state: PlaybackState?) = publishSelectedState()
                     override fun onMetadataChanged(metadata: MediaMetadata?) = publishSelectedState()
+                    override fun onQueueChanged(queue: MutableList<android.media.session.MediaSession.QueueItem>?) = publishSelectedState()
                     override fun onSessionDestroyed() = refreshSessions()
                 }
                 registeredCallbacks[controller] = cb
@@ -236,22 +246,69 @@ class MediaSessionController(
                     activeIndex = idx,
                     sessions = summaries,
                     lastSafetyPausedApp = _state.value.lastSafetyPausedApp,
+                    queue = runCatching { active.queue }.getOrNull().orEmpty().mapNotNull { q ->
+                        q.description.title?.toString()?.let { QueueEntry(q.queueId, it, q.description.subtitle?.toString().orEmpty()) }
+                    },
+                    activeQueueId = pb?.activeQueueItemId ?: -1L,
                 )
             }
         }
-        _state.value = snapshot
+        if (snapshot.isPlaying) remember(snapshot)
+        _state.value = withLast(snapshot)
     }
 
-    fun playPause() {
-        val ctrl = activeController() ?: return
-        runCatching {
-            if (isControllerPlaying(ctrl)) {
-                ctrl.transportControls.pause()
-            } else {
-                ctrl.transportControls.play()
-            }
+    private fun remember(s: MediaPlaybackState) {
+        val key = s.packageName + s.title + s.artist
+        if (s.title.isBlank() || key == remembered) return
+        remembered = key
+        memory.edit().putString("pkg", s.packageName).putString("title", s.title).putString("artist", s.artist).apply()
+    }
+
+    private fun withLast(s: MediaPlaybackState): MediaPlaybackState {
+        val pkg = memory.getString("pkg", null).orEmpty()
+        return s.copy(
+            lastPackage = pkg, lastApp = appLabel(pkg),
+            lastTitle = memory.getString("title", null).orEmpty(), lastArtist = memory.getString("artist", null).orEmpty(),
+        )
+    }
+
+    fun appLabel(pkg: String): String = resolveAppLabel(pkg)
+
+    fun pause() {
+        activeController()?.let { c -> runCatching { c.transportControls.pause() } }
+    }
+
+    /** Plays what is loaded, or wakes the app that played last. [open] shows that app when it cannot be woken. */
+    fun play(open: (String) -> Unit) {
+        val running = activeController()
+        if (running != null) {
+            runCatching { running.transportControls.play() }
+            return
+        }
+        val pkg = _state.value.lastPackage
+        if (pkg.isBlank()) return
+        library.connect(pkg) { c ->
+            if (c != null) c.transportControls.play() else mediaKeyPlay()
+            mainHandler.postDelayed({
+                refreshSessions()
+                if (!_state.value.isPlaying) open(pkg)
+            }, 4_000L)
         }
     }
+
+    /** Android itself remembers which app played last and hands it the key. */
+    private fun mediaKeyPlay() {
+        val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP).forEach {
+            runCatching { audio.dispatchMediaKeyEvent(android.view.KeyEvent(it, android.view.KeyEvent.KEYCODE_MEDIA_PLAY)) }
+        }
+    }
+
+    fun skipTo(queueId: Long) {
+        activeController()?.let { c -> runCatching { c.transportControls.skipToQueueItem(queueId) } }
+    }
+
+    fun playFrom(pkg: String, mediaId: String) = library.connect(pkg) { c -> runCatching { c?.transportControls?.playFromMediaId(mediaId, null) } }
 
     fun next() {
         val ctrl = activeController() ?: return

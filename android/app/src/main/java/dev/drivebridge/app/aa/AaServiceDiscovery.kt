@@ -26,13 +26,14 @@ object AaServiceDiscovery {
     fun buildResponse(settings: AppSettings): ByteArray {
         val width = settings.effectiveWidth
         val height = settings.effectiveHeight
-        val density = settings.densityDpi.coerceIn(100, 320)
-        val fpsEnum = if (settings.fps >= 60) 1 else 2 // 1=60fps, 2=30fps in AA proto
         val resolutionEnum = when {
             width >= 1920 && height >= 1080 -> 3 // VIDEO_1920x1080
             width >= 1280 && height >= 720 -> 2 // 720p
             else -> 1 // 480p
         }
+        // 160 dpi on a 1280x720 picture drew everything tiny; 240 dpi is the normal 853x480 dp car layout.
+        val density = if (resolutionEnum == 2) dev.drivebridge.app.dashboard.DashboardPrefs.current.aaDpi else settings.effectiveDensityDpi(width, height)
+        val fpsEnum = if (settings.fps >= 60) 1 else 2 // 1=60fps, 2=30fps in AA proto
 
         return ProtobufWriter().apply {
             // Service 1: Input Source (Touchscreen)

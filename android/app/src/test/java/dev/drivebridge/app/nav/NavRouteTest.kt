@@ -1,0 +1,89 @@
+package dev.drivebridge.app.nav
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NavRouteTest {
+    // North 1112 m, then east ~964 m: a right turn at the corner.
+    private val corner = 30.01 to 31.0
+    private val route = NavRoute(
+        points = listOf(30.0 to 31.0, 30.005 to 31.0, corner, 30.01 to 31.005, 30.01 to 31.01),
+        steps = listOf(
+            NavStep("depart", "", "شارع أ", "", 0, 0.0),
+            NavStep("turn", "right", "شارع ب", "", 0, 1113.2),
+            NavStep("arrive", "", "", "", 0, 2077.0),
+        ),
+        meters = 2077.0, seconds = 208.0,
+    )
+
+    @Test
+    fun measuresAlongTheRoute() {
+        val p = route.locate(30.005, 31.0001)
+        assertEquals(556.0, p.alongM, 8.0)
+        assertEquals(9.6, p.offM, 1.0)
+        assertEquals(2077.0, route.locate(30.01, 31.01, 2).alongM, 2.0)
+    }
+
+    @Test
+    fun announcesTwiceThenMovesToTheNextStep() {
+        val t = NavTracker(route)
+        assertFalse("too early", t.update(30.002, 31.0, 60, 0).say)
+        val early = t.update(30.0082, 31.0, 60, 1_000)
+        assertTrue(early.say)
+        assertEquals("turn", early.step.type)
+        assertEquals(200.0, early.toStepM, 8.0)
+        assertFalse("not repeated", t.update(30.0085, 31.0, 60, 2_000).say)
+        assertTrue("final call", t.update(30.0095, 31.0, 60, 3_000).say)
+        assertEquals("arrive", t.update(30.01, 31.001, 60, 4_000).step.type)
+    }
+
+    @Test
+    fun offRouteOnlyAfterFourSeconds() {
+        val t = NavTracker(route)
+        t.update(30.004, 31.0, 40, 0)
+        assertFalse(t.update(30.004, 31.001, 40, 1_000).offRoute)
+        assertFalse(t.update(30.004, 31.001, 40, 4_500).offRoute)
+        assertTrue(t.update(30.004, 31.001, 40, 5_600).offRoute)
+        assertFalse("back on route", t.update(30.0045, 31.0, 40, 6_000).offRoute)
+    }
+
+    @Test
+    fun arrives() {
+        val t = NavTracker(route)
+        t.update(30.01, 31.005, 30, 0)
+        val u = t.update(30.01, 31.0099, 20, 1_000)
+        assertTrue(u.arrived)
+    }
+
+    @Test
+    fun arabicInstructions() {
+        assertEquals("انعطف إلى اليمين إلى شارع ب", NavText.instruction(route.steps[1], true))
+        assertEquals("Turn right onto شارع ب", NavText.instruction(route.steps[1], false))
+        assertEquals("الزم اليسار إلى كوبري 6 أكتوبر", NavText.instruction(NavStep("fork", "slight left", "كوبري 6 أكتوبر", "", 0, 0.0), true))
+        assertEquals("ادخل الدوار واخرج من المخرج 2", NavText.instruction(NavStep("roundabout", "right", "", "", 2, 0.0), true))
+        assertEquals("اخرج إلى اليمين إلى ميدان العباسية", NavText.instruction(NavStep("off ramp", "slight right", "", "ميدان العباسية", 0, 0.0), true))
+        assertEquals("قم بالدوران للخلف", NavText.instruction(NavStep("turn", "uturn", "x", "", 0, 0.0), true))
+    }
+
+    @Test
+    fun placesFromGoogleMapsLinksAndCoordinates() {
+        assertEquals(30.0561 to 31.2394, Places.coordinates("30.0561, 31.2394"))
+        assertEquals(30.0561 to 31.2394, Places.coordinates("٣٠٫٠٥٦١، ٣١٫٢٣٩٤"))
+        assertEquals("the pin, not the view", 30.06 to 31.24, Places.coordinates("https://www.google.com/maps/place/X/@30.01,31.02,17z/data=!3m1!4b1!4m6!3m5!8m2!3d30.06!4d31.24!16s"))
+        assertEquals(30.06 to 31.24, Places.coordinates("https://maps.google.com/?q=30.06,31.24"))
+        assertEquals(30.06 to 31.24, Places.coordinates("https://www.google.com/maps/search/30.06,+31.24?entry=tts"))
+        assertEquals(null, Places.coordinates("شارع 26 يوليو"))
+        assertEquals(null, Places.coordinates("130.5, 31.2"))
+        assertTrue(Places.isMapLink("https://maps.app.goo.gl/abc") && Places.isMapLink("https://www.google.com.eg/maps"))
+        assertTrue(!Places.isMapLink("https://google.com.evil.example/maps") && !Places.isMapLink("http://maps.app.goo.gl/abc"))
+    }
+
+    @Test
+    fun distances() {
+        assertEquals("2.4 كم", NavText.distance(2_410.0, true))
+        assertEquals("350 m", NavText.distance(361.0, false))
+        assertEquals("40 م", NavText.distance(43.0, true))
+    }
+}

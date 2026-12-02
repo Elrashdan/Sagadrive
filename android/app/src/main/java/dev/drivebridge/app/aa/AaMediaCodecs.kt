@@ -13,6 +13,7 @@ import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.view.Surface
 import dev.drivebridge.app.diagnostics.DiagnosticLogger
+import dev.drivebridge.app.service.UsbLinkForegroundService
 import dev.drivebridge.app.settings.AudioRoute
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,24 +29,45 @@ import kotlin.math.tan
 
 class AaVideoDecoder(private val logger: DiagnosticLogger) {
     private var codec: MediaCodec? = null
-    private val bufferInfo = MediaCodec.BufferInfo()
+    @Volatile private var drainThread: Thread? = null
     private var configured = false
 
     @Synchronized
     fun start(surface: Surface, width: Int, height: Int) {
         stop()
         runCatching {
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+            }
             val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             decoder.configure(format, surface, null, 0)
             decoder.start()
             codec = decoder
             configured = true
+            startDrain(decoder)
             logger.i("AaVideoDecoder", "Started H.264 decoder ${width}x${height}")
         }.onFailure { err ->
             logger.e("AaVideoDecoder", "Failed to start H.264 decoder", err)
             stop()
         }
+    }
+
+    /**
+     * Shows each picture as soon as it is decoded. Draining only when the next frame arrived left a
+     * tap's result off the screen until Android Auto happened to send something else.
+     */
+    private fun startDrain(decoder: MediaCodec) {
+        drainThread = Thread({
+            val info = MediaCodec.BufferInfo()
+            while (drainThread === Thread.currentThread()) {
+                val index = runCatching { decoder.dequeueOutputBuffer(info, 20_000L) }.getOrElse { return@Thread }
+                if (index >= 0) {
+                    runCatching { decoder.releaseOutputBuffer(index, true) }.onFailure { return@Thread }
+                    logger.recordDecodedVideoFrame()
+                }
+            }
+        }, "aa-video-drain").apply { priority = Thread.MAX_PRIORITY; start() }
     }
 
     @Synchronized
@@ -65,13 +87,6 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
                     decoder.queueInputBuffer(inputIndex, 0, count, presentationTimeUs, flags)
                 }
             }
-
-            var outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
-            while (outIndex >= 0) {
-                decoder.releaseOutputBuffer(outIndex, true)
-                logger.recordDecodedVideoFrame()
-                outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
-            }
         }.onFailure { err ->
             logger.w("AaVideoDecoder", "Decode frame error: ${err.message}")
         }
@@ -80,6 +95,10 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
     @Synchronized
     fun stop() {
         configured = false
+        drainThread?.let { t ->
+            drainThread = null
+            runCatching { t.join(200) } // never release a codec the drain thread is still inside
+        }
         val decoder = codec
         codec = null
         if (decoder != null) {
@@ -110,6 +129,7 @@ class AaAudioPlayer(
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 track.play()
             }
+            if (channelId == AaChannels.MEDIA_AUDIO) track.setVolume(if (dev.drivebridge.app.safety.AlertDucking.active) dev.drivebridge.app.safety.AlertDucking.VOLUME else 1f)
             track.write(pcmData, 0, pcmData.size, AudioTrack.WRITE_NON_BLOCKING)
         }.onFailure { err ->
             logger.w("AaAudioPlayer", "PCM write failed on channel $channelId: ${err.message}")
@@ -147,7 +167,8 @@ class AaAudioPlayer(
                         .setChannelMask(channelMask)
                         .build()
                 )
-                .setBufferSizeInBytes(minBuf * 2)
+                // Music arrives in bursts and a full buffer drops sound: room for 400 ms of it.
+                .setBufferSizeInBytes(if (isMedia) maxOf(minBuf * 2, 48_000 * 4 * 2 / 5) else minBuf * 2)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
                 .also { applyRouting(it) }
@@ -187,7 +208,7 @@ class AaAudioPlayer(
 }
 
 class AaMicCapture(private val logger: DiagnosticLogger) {
-    private var recorder: AudioRecord? = null
+    @Volatile private var recorder: AudioRecord? = null
     private var captureJob: Job? = null
 
     @SuppressLint("MissingPermission")
@@ -222,26 +243,36 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
         audioRecord.startRecording()
         captureJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(minBuf)
-            logger.i("AaMicCapture", "Microphone capture started (16kHz mono)")
-            while (isActive) {
-                val read = audioRecord.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    onPcmChunk(buffer.copyOf(read))
+            logger.i("Microphone", "Android Auto: recording, allowed=${UsbLinkForegroundService.micReady}")
+            var peak = 0
+            var reportAt = System.currentTimeMillis() + 2_000L
+            try {
+                while (isActive && recorder === audioRecord) {
+                    val read = audioRecord.read(buffer, 0, buffer.size)
+                    if (read < 0) break
+                    if (read > 0) onPcmChunk(buffer.copyOf(read))
+                    for (i in 0 until read - 1 step 2) peak = maxOf(peak, kotlin.math.abs((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)))
+                    if (System.currentTimeMillis() >= reportAt) {
+                        reportAt = System.currentTimeMillis() + 5_000L
+                        val silenced = android.os.Build.VERSION.SDK_INT >= 29 && audioRecord.activeRecordingConfiguration?.isClientSilenced == true
+                        // Loudness only, so a log can tell "no sound reached us" from "Android Auto did not listen".
+                        logger.i("Microphone", "Android Auto: peak=$peak of 32767, silencedByAndroid=$silenced")
+                        peak = 0
+                    }
                 }
+            } finally {
+                // Released here, never under a read in progress.
+                runCatching { audioRecord.stop() }
+                runCatching { audioRecord.release() }
+                logger.i("Microphone", "Android Auto: recording ended")
             }
         }
     }
 
     fun stop() {
+        recorder = null
         captureJob?.cancel()
         captureJob = null
-        val rec = recorder
-        recorder = null
-        if (rec != null) {
-            runCatching { rec.stop() }
-            runCatching { rec.release() }
-            logger.i("AaMicCapture", "Microphone capture stopped")
-        }
     }
 }
 

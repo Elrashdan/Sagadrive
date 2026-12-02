@@ -14,13 +14,13 @@ import kotlinx.coroutines.flow.asStateFlow
  * - Surfaces: wallpaper → frosted glass (tint alpha = [DashPrefs.glassOpacity]) → content.
  * - Accent: one user-chosen preset; semantic colours (danger / warn / ok) never change with it,
  *   so an over-speed or radar warning never looks like a normal accent.
- * - Type (car, sp): 11 caption · 13 label · 15 body · 17 title · 22 headline · 44 speed numerals.
+ * - Type (car, sp, Readex Pro via CarType): 14 smallest · 16 label · 18 body · 20 title · 22+ headline. Nothing the driver reads is under 14.
  * - Radii: 24 cards · 18 inner tiles · pills fully rounded. Spacing on a 4/8 grid.
  */
 object Tokens {
     const val TEXT = "#F5F7FA"
-    const val TEXT_2 = "#9BA3AF"
-    const val TEXT_3 = "#6B7280"
+    const val TEXT_2 = "#B9C0CC"
+    const val TEXT_3 = "#8A93A1"
     const val DANGER = "#FF453A"
     const val WARN = "#FF9F0A"
     const val OK = "#30D158"
@@ -41,6 +41,9 @@ enum class AccentPreset(val hex: String, val labelAr: String, val labelEn: Strin
 
 enum class DockSide { AUTO, LEFT, RIGHT }
 
+/** Radio dot over Android Auto: top edge, just left of the dashboard button. */
+private const val CAPSULE_X = 0.91f
+
 data class DashPrefs(
     val glassOpacity: Float = 0.45f,
     val accent: AccentPreset = AccentPreset.CYAN,
@@ -52,13 +55,24 @@ data class DashPrefs(
     val radarVoice: Boolean = true,
     val radarChime: Boolean = true,
     val overspeedChime: Boolean = true,
-    val fallbackLimitKmh: Int = 80,
+    /** The soft bell with messages, cameras and over-speed. */
+    val alertBell: Boolean = true,
+    val clock24h: Boolean = false,
+    /** Darker dashboard after sunset. */
+    val nightDim: Boolean = true,
+    /** Android Auto's density on its 1280x720 picture: higher = bigger buttons and text. */
+    val aaDpi: Int = 240,
     val homeLat: Double? = null,
     val homeLng: Double? = null,
+    val homeName: String = "",
     val workLat: Double? = null,
     val workLng: Double? = null,
+    val workName: String = "",
     val mediaSourceRadio: Boolean = false,
-    val capsuleX: Float = 0.5f,
+    /** Road congestion on the map; needs the owner's own free TomTom key. */
+    val traffic: Boolean = true,
+    val trafficKey: String = "",
+    val capsuleX: Float = CAPSULE_X,
     val capsuleY: Float = 0.0f,
     /** In-memory only: bumped after a car-side language change so the car screen rebuilds. */
     val uiRevision: Int = 0,
@@ -66,6 +80,12 @@ data class DashPrefs(
     /** Glass tint alpha 0..255 from the translucency slider (more opacity = darker, more legible). */
     val glassTintAlpha: Int get() = (60 + glassOpacity.coerceIn(0f, 1f) * 170).toInt().coerceIn(40, 235)
 }
+
+fun DashPrefs.withPlace(home: Boolean, lat: Double?, lng: Double?, name: String) =
+    if (home) copy(homeLat = lat, homeLng = lng, homeName = name) else copy(workLat = lat, workLng = lng, workName = name)
+
+/** Where [value] is in the list; [default] only when it is not there (coerceAtLeast(1) hid the first choice). */
+internal fun <T> List<T>.indexOr(value: T, default: Int): Int = indexOf(value).let { if (it < 0) default else it }
 
 /** Dashboard look & driving-aid preferences, editable from the car Settings and from the phone. */
 object DashboardPrefs {
@@ -85,6 +105,8 @@ object DashboardPrefs {
 
     val current: DashPrefs get() = _state.value
 
+    val clockPattern: String get() = if (current.clock24h) "HH:mm" else "h:mm"
+
     fun update(transform: (DashPrefs) -> DashPrefs) {
         val p = prefs ?: return
         val n = transform(current)
@@ -99,12 +121,18 @@ object DashboardPrefs {
             putBoolean("radar_voice", n.radarVoice)
             putBoolean("radar_chime", n.radarChime)
             putBoolean("overspeed_chime", n.overspeedChime)
-            putInt("fallback_limit", n.fallbackLimitKmh)
+            putBoolean("alert_bell", n.alertBell)
+            putBoolean("clock_24h", n.clock24h)
+            putBoolean("night_dim", n.nightDim)
+            putInt("aa_dpi", n.aaDpi)
+            putString("home_name", n.homeName); putString("work_name", n.workName)
             putCoord("home_lat", n.homeLat); putCoord("home_lng", n.homeLng)
             putCoord("work_lat", n.workLat); putCoord("work_lng", n.workLng)
             putBoolean("media_radio", n.mediaSourceRadio)
-            putFloat("capsule_x", n.capsuleX)
-            putFloat("capsule_y", n.capsuleY)
+            putBoolean("traffic", n.traffic)
+            putString("traffic_key", n.trafficKey)
+            putFloat("radio_dot_x", n.capsuleX)
+            putFloat("radio_dot_y", n.capsuleY)
         }.apply()
         _state.value = n
     }
@@ -122,20 +150,27 @@ object DashboardPrefs {
         glassOpacity = p.getFloat("glass", 0.45f).coerceIn(0f, 1f),
         accent = runCatching { AccentPreset.valueOf(p.getString("accent", null) ?: "") }.getOrDefault(AccentPreset.CYAN),
         dockSide = runCatching { DockSide.valueOf(p.getString("dock", null) ?: "") }.getOrDefault(DockSide.AUTO),
-        textScale = p.getFloat("text_scale", 1f).coerceIn(0.9f, 1.2f),
+        textScale = p.getFloat("text_scale", 1f).coerceIn(0.9f, 1.25f),
         youtubeUnlock = p.getBoolean("yt_unlock", false),
         radarEnabled = p.getBoolean("radar", true),
         radarLeadMeters = p.getInt("radar_lead", 500),
         radarVoice = p.getBoolean("radar_voice", true),
         radarChime = p.getBoolean("radar_chime", true),
         overspeedChime = p.getBoolean("overspeed_chime", true),
-        fallbackLimitKmh = p.getInt("fallback_limit", 80).coerceIn(30, 140),
+        alertBell = p.getBoolean("alert_bell", true),
+        clock24h = p.getBoolean("clock_24h", false),
+        nightDim = p.getBoolean("night_dim", true),
+        aaDpi = p.getInt("aa_dpi", 240).coerceIn(160, 320),
         homeLat = p.getString("home_lat", null)?.toDoubleOrNull(),
         homeLng = p.getString("home_lng", null)?.toDoubleOrNull(),
+        homeName = p.getString("home_name", null).orEmpty(),
+        workName = p.getString("work_name", null).orEmpty(),
         workLat = p.getString("work_lat", null)?.toDoubleOrNull(),
         workLng = p.getString("work_lng", null)?.toDoubleOrNull(),
         mediaSourceRadio = p.getBoolean("media_radio", false),
-        capsuleX = p.getFloat("capsule_x", 0.5f).coerceIn(0f, 1f),
-        capsuleY = p.getFloat("capsule_y", 0f).coerceIn(0f, 1f),
+        traffic = p.getBoolean("traffic", true),
+        trafficKey = p.getString("traffic_key", null).orEmpty(),
+        capsuleX = p.getFloat("radio_dot_x", CAPSULE_X).coerceIn(0f, 1f),
+        capsuleY = p.getFloat("radio_dot_y", 0f).coerceIn(0f, 1f),
     )
 }

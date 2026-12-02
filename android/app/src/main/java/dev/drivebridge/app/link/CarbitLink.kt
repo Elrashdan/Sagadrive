@@ -489,7 +489,7 @@ class CarbitLink(
                 ),
             )
             else -> {
-                logger.d(TAG, "PXC C2P 0x${msg.command.toString(16)} len=${msg.body.size}")
+                if (msg.command != CarbitWire.PXC_HEARTBEAT) logger.d(TAG, "PXC C2P 0x${msg.command.toString(16)} len=${msg.body.size}")
                 if (CarbitWire.pxcNeedsReply(msg.command)) stream.write(CarbitWire.pxcMessage(msg.command + 1))
             }
         }

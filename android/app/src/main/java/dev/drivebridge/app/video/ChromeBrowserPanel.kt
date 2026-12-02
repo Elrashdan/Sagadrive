@@ -9,6 +9,8 @@ import android.net.Uri
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
@@ -43,6 +45,9 @@ class ChromeBrowserPanel(
     private val kit: CarKit,
     private val isAr: Boolean,
     private val keyboard: DashboardKeyboardController,
+    private val videoAllowed: () -> Boolean,
+    private val onVideoFullscreen: (Boolean) -> Unit,
+    private val onMessage: (String) -> Unit,
 ) : LinearLayout(kit.context) {
 
     private class Tab(val web: CarDashboardWebView) {
@@ -58,6 +63,9 @@ class ChromeBrowserPanel(
 
     private val tabStrip = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.BOTTOM }
     private val webHost = FrameLayout(context)
+    private var videoHost: FrameLayout? = null
+    private var videoCallback: WebChromeClient.CustomViewCallback? = null
+    private var browserBars: List<View> = emptyList()
     private val omnibox: EditText
     private val loadBar: ProgressBar
     private val btnBack: ImageView
@@ -104,10 +112,11 @@ class ChromeBrowserPanel(
         toolbar.addView(btnFwd)
         toolbar.addView(toolButton(R.drawable.ic_pd_refresh) { current()?.web?.reload() })
         omnibox = EditText(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor(Tokens.TEXT_2))
-            hint = if (isAr) "ابحث في Google أو اكتب عنوان" else "Search Google or type a URL"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            hint = if (isAr) "ابحث في Google أو اكتب عنوانًا" else "Search Google or type a URL"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
@@ -127,6 +136,9 @@ class ChromeBrowserPanel(
             onSubmit = { raw -> navigate(raw) },
         )
         toolbar.addView(omnibox, LayoutParams(0, kit.dp(40f), 1f).apply { setMargins(kit.dp(6f), 0, kit.dp(6f), 0) })
+        toolbar.addView(toolButton(R.drawable.ic_pd_fullscreen) { requestVideo() }.apply {
+            contentDescription = if (isAr) "عرض الفيديو بملء الشاشة" else "Full-screen video"
+        })
         btnStar = toolButton(R.drawable.ic_pd_star) { toggleBookmark() }
         toolbar.addView(btnStar)
         addView(toolbar)
@@ -155,6 +167,64 @@ class ChromeBrowserPanel(
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT) }
         layoutParams = LayoutParams(kit.dp(44f), kit.dp(44f))
         setOnClickListener { onClick() }
+    }
+
+    // ------------------------------------------------------------------ full-screen video
+
+    /** Toolbar button: YouTube's own one is usually below the fold on this short screen. */
+    private fun requestVideo() {
+        val web = current()?.web ?: return
+        web.evaluateJavascript(FULLSCREEN_JS) { armed ->
+            if (armed != "true") {
+                onMessage(if (isAr) "لا يوجد فيديو في هذه الصفحة" else "No video on this page")
+                return@evaluateJavascript
+            }
+            // Pages may only go full screen from a real touch, so one is made; the armed listener swallows it.
+            val at = android.os.SystemClock.uptimeMillis()
+            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                MotionEvent.obtain(at, at + if (action == MotionEvent.ACTION_UP) 40 else 0, action, web.width / 2f, web.height / 2f, 0).apply {
+                    source = InputDevice.SOURCE_TOUCHSCREEN
+                    web.dispatchTouchEvent(this)
+                    recycle()
+                }
+            }
+        }
+    }
+
+    /** The site's player asked for full screen: its video covers the browser until Back. */
+    private fun enterVideo(video: View, callback: WebChromeClient.CustomViewCallback) {
+        if (videoHost != null || !videoAllowed()) {
+            callback.onCustomViewHidden()
+            return
+        }
+        keyboard.hide()
+        // The page stays visible underneath: hiding its WebView would pause the video.
+        browserBars = (0 until childCount).map { getChildAt(it) }.filter { it !== webHost && it.visibility == View.VISIBLE }
+        browserBars.forEach { it.visibility = View.GONE }
+        videoCallback = callback
+        videoHost = FrameLayout(context).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(video, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(toolButton(R.drawable.ic_pd_arrow_back) { exitVideo() }.apply {
+                contentDescription = if (isAr) "الخروج من ملء الشاشة" else "Exit full screen"
+                val p = kit.dp(13f); setPadding(p, p, p, p)
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(190, 20, 22, 26)) }
+            }, FrameLayout.LayoutParams(kit.dp(54f), kit.dp(54f), Gravity.CENTER_VERTICAL or Gravity.LEFT).apply { leftMargin = kit.dp(12f) }) // the corners hold the players' own buttons
+        }.also { webHost.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)) }
+        onVideoFullscreen(true)
+    }
+
+    /** Back to the page; the video keeps playing there. False when no video was full screen. */
+    fun exitVideo(): Boolean {
+        val host = videoHost ?: return false
+        videoHost = null
+        host.removeAllViews()
+        webHost.removeView(host)
+        browserBars.forEach { it.visibility = View.VISIBLE }
+        videoCallback?.onCustomViewHidden()
+        videoCallback = null
+        onVideoFullscreen(false)
+        return true
     }
 
     private fun current(): Tab? = tabs.getOrNull(active)
@@ -196,6 +266,7 @@ class ChromeBrowserPanel(
 
     private fun closeTab(i: Int) {
         val t = tabs.getOrNull(i) ?: return
+        exitVideo()
         runCatching { t.web.stopLoading(); t.web.destroy() }
         webHost.removeView(t.web)
         tabs.removeAt(i)
@@ -204,6 +275,7 @@ class ChromeBrowserPanel(
     }
 
     private fun select(i: Int) {
+        exitVideo()
         active = i
         tabs.forEachIndexed { idx, t -> t.web.visibility = if (idx == i) View.VISIBLE else View.GONE }
         omnibox.setText(current()?.web?.url.orEmpty())
@@ -228,7 +300,7 @@ class ChromeBrowserPanel(
                 addView(ImageView(context).apply {
                     if (t.icon != null) setImageBitmap(t.icon) else { setImageResource(R.drawable.ic_pd_search); setColorFilter(Color.parseColor(Tokens.TEXT_2)) }
                 }, LayoutParams(kit.dp(16f), kit.dp(16f)).apply { marginEnd = kit.dp(8f) })
-                addView(kit.text(t.title.ifBlank { hostOf(t.web.url) }, 13f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2)),
+                addView(kit.text(t.title.ifBlank { hostOf(t.web.url) }, 16f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2)),
                     LayoutParams(kit.dp(118f), LayoutParams.WRAP_CONTENT))
                 addView(ImageView(context).apply {
                     setImageResource(R.drawable.ic_pd_close)
@@ -284,7 +356,7 @@ class ChromeBrowserPanel(
     private fun renderBookmarks() {
         bookmarksBar.removeAllViews()
         bookmarks().take(10).forEach { url ->
-            bookmarksBar.addView(kit.text(hostOf(url), 12f, Color.parseColor(Tokens.TEXT)).apply {
+            bookmarksBar.addView(kit.text(hostOf(url), 15f, Color.parseColor(Tokens.TEXT)).apply {
                 gravity = Gravity.CENTER
                 setPadding(kit.dp(12f), 0, kit.dp(12f), 0)
                 background = kit.rounded(Color.argb(30, 255, 255, 255), 14f)
@@ -337,6 +409,13 @@ class ChromeBrowserPanel(
                 renderTabs()
             }
 
+            // Without these two, sites get no full-screen button at all.
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterVideo(view, callback)
+
+            override fun onHideCustomView() {
+                exitVideo()
+            }
+
             // Spotify / Anghami web players need protected media (Widevine).
             override fun onPermissionRequest(request: PermissionRequest?) {
                 val wanted = request?.resources ?: return
@@ -367,6 +446,25 @@ class ChromeBrowserPanel(
 
     companion object {
         const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+
+        /** Swallows the next touch and uses it to put the page's biggest video (with its player controls) in full screen. */
+        const val FULLSCREEN_JS = """
+            (function(){
+              var all = [].slice.call(document.querySelectorAll('video')).filter(function(v){ return v.offsetWidth > 0; });
+              all.sort(function(a, b){ return b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight; });
+              if (!all.length) return false;
+              var el = document.querySelector('#player-container-id') || all[0].closest('.html5-video-player') || all[0];
+              var types = ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'];
+              var done = function(){ types.forEach(function(t){ window.removeEventListener(t, on, true); }); };
+              var on = function(e){
+                e.preventDefault(); e.stopImmediatePropagation();
+                if (e.type === 'touchend') { el.requestFullscreen().catch(function(){}); setTimeout(done, 350); }
+              };
+              types.forEach(function(t){ window.addEventListener(t, on, {capture: true, passive: false}); });
+              setTimeout(done, 1500);
+              return true;
+            })();
+        """
 
         /** Page always reports itself visible and focused, so YouTube does not pause in the background. */
         const val KEEP_PLAYING_JS = """

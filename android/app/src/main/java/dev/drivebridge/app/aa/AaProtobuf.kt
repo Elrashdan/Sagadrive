@@ -170,6 +170,12 @@ object AaProtobuf {
         writeInt32Field(1, status)
     }.toByteArray()
 
+    /** aasdk AVInputOpenResponse: session and value are both required; with one missing the phone drops the answer. */
+    fun buildMicResponse(): ByteArray = ProtobufWriter().apply {
+        writeInt32Field(1, 0)
+        writeInt32Field(2, 0)
+    }.toByteArray()
+
     fun buildPingRequest(timestamp: Long = System.currentTimeMillis()): ByteArray = ProtobufWriter().apply {
         writeVarintField(1, timestamp)
     }.toByteArray()

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -87,7 +88,7 @@ fun HelpScreen(
 
         Button(
             onClick = onRunSetupAgain,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(14.dp),
         ) {
             Text(stringResource(R.string.action_run_setup), fontWeight = FontWeight.Bold)
@@ -95,7 +96,7 @@ fun HelpScreen(
 
         OutlinedButton(
             onClick = onShareLogs,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(14.dp),
         ) {
             Text(stringResource(R.string.action_send_logs))
@@ -146,7 +147,7 @@ fun AboutScreen(
         }
         OutlinedButton(
             onClick = onOpenDevTools,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(14.dp),
         ) {
             Text(stringResource(R.string.action_dev_tools))
@@ -194,9 +195,10 @@ fun DashboardScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             AndroidView(
-                factory = { ctx ->
+                factory = { phone -> dev.drivebridge.app.video.CarPreviewFrame(phone) { ctx ->
                     InfotainmentDashboardView(
                         context = ctx,
+                        carSize = 1024 to 592,
                         telemetryRepository = app.telemetryRepository,
                         mediaController = app.mediaController,
                         appsRepository = app.installedAppsRepository,
@@ -215,7 +217,7 @@ fun DashboardScreen(
                         },
                         keyboardController = keyboardController,
                     )
-                },
+                } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),

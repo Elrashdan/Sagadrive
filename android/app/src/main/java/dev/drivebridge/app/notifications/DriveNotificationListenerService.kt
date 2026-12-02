@@ -59,6 +59,13 @@ object NotificationBridge {
     private val _latestHeadsUp = MutableStateFlow<CarNotification?>(null)
     val latestHeadsUp: StateFlow<CarNotification?> = _latestHeadsUp.asStateFlow()
 
+    private val _call = MutableStateFlow<CarCall?>(null)
+    val call: StateFlow<CarCall?> = _call.asStateFlow()
+
+    internal fun publishCall(call: CarCall?) {
+        _call.value = call
+    }
+
     private val _isListenerConnected = MutableStateFlow(false)
     val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
 
@@ -101,6 +108,7 @@ object NotificationBridge {
         if (serviceRef === service) {
             serviceRef = null
             _isListenerConnected.value = false
+            _call.value = null
         }
     }
 
@@ -250,6 +258,9 @@ class DriveNotificationListenerService : NotificationListenerService() {
         val handles = HashMap<String, NotificationActionHandles>()
         var headsUp: CarNotification? = null
 
+        val calls = raw.mapNotNull { sbn -> CallControl.read(sbn, resolveAppIcon(sbn.packageName)) }
+        NotificationBridge.publishCall(calls.firstOrNull { it.ringing } ?: calls.firstOrNull())
+
         raw.sortedByDescending { it.postTime }.forEach { sbn ->
             val converted = convertNotification(sbn) ?: return@forEach
             val (item, handle) = converted
@@ -276,14 +287,12 @@ class DriveNotificationListenerService : NotificationListenerService() {
         val notif = sbn.notification ?: return null
         // Skip ongoing foreground service notices and group summaries without body.
         if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
-        if (sbn.isOngoing && notif.category != Notification.CATEGORY_CALL) return null
+        if (sbn.isOngoing) return null
+        // Calls have their own card.
+        if (notif.category == Notification.CATEGORY_CALL) return null
 
         val allowed = allowedPackages
-        val isMessagingOrCall = notif.category == Notification.CATEGORY_MESSAGE ||
-            notif.category == Notification.CATEGORY_CALL ||
-            notif.category == Notification.CATEGORY_SOCIAL
-        if (pkg !in allowed && !isMessagingOrCall) return null
-        if (allowed.isNotEmpty() && pkg !in allowed) return null
+        if (pkg !in allowed) return null
 
         val extras = notif.extras ?: Bundle.EMPTY
         val sender = extractSender(extras)
@@ -347,12 +356,22 @@ class DriveNotificationListenerService : NotificationListenerService() {
         var replyInput: RemoteInput? = null
         var markReadPi: PendingIntent? = null
 
-        val actions = notif.actions ?: return Triple(null, null, null)
+        // Many messengers keep the reply on the watch or hidden (Android Auto) action list only.
+        val actions = notif.actions.orEmpty().toList() +
+            Notification.WearableExtender(notif).actions +
+            runCatching {
+                androidx.core.app.NotificationCompat.getInvisibleActions(notif).mapNotNull { a ->
+                    val inputs = a.remoteInputs.orEmpty().map { r ->
+                        RemoteInput.Builder(r.resultKey).setLabel(r.label).setAllowFreeFormInput(r.allowFreeFormInput).build()
+                    }
+                    Notification.Action.Builder(null, a.title, a.actionIntent).apply { inputs.forEach { addRemoteInput(it) } }.build()
+                }
+            }.getOrDefault(emptyList())
         for (action in actions) {
             val inputs = action.remoteInputs
-            if (inputs != null && inputs.isNotEmpty() && replyPi == null) {
+            if (replyPi == null && inputs != null && inputs.any { it.allowFreeFormInput }) {
                 replyPi = action.actionIntent
-                replyInput = inputs.first()
+                replyInput = inputs.first { it.allowFreeFormInput }
                 continue
             }
             val title = action.title?.toString()?.lowercase().orEmpty()
@@ -381,7 +400,7 @@ class DriveNotificationListenerService : NotificationListenerService() {
         }
         val bmp = runCatching {
             val drawable = packageManager.getApplicationIcon(pkg)
-            drawableToBitmap(drawable, 56)
+            drawableToBitmap(drawable, 96)
         }.getOrNull()
         synchronized(iconCache) {
             iconCache[pkg] = bmp

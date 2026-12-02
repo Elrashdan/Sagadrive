@@ -35,10 +35,10 @@ object DashboardWallpaper {
         BuiltIn("dusk", "غروب", "Dusk"),
         BuiltIn("graphite", "جرافيت", "Graphite"),
         BuiltIn("aurora", "شفق", "Aurora"),
-        BuiltIn("sapphire", "ياقوت الليل", "Midnight Sapphire"),
-        BuiltIn("carbon", "كربون مطفي", "Matte Carbon"),
-        BuiltIn("mesh", "تدرّج شبكي", "Mesh Gradient"),
-        BuiltIn("oled", "أسود OLED للّيل", "OLED Black"),
+        BuiltIn("sapphire", "ياقوت الليل", "Sapphire"),
+        BuiltIn("carbon", "كربون غير لامع", "Matte Carbon"),
+        BuiltIn("mesh", "تدرّج شبكي", "Mesh"),
+        BuiltIn("oled", "أسود OLED", "OLED Black"),
     )
 
     fun choice(context: Context): String =
@@ -224,13 +224,25 @@ class GlassDrawable(
     }
     private val path = Path()
     private val rect = RectF()
+    private val blurRect = RectF()
+
+    override fun onBoundsChange(bounds: android.graphics.Rect) {
+        rect.set(bounds)
+        path.reset()
+        path.addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW)
+        highlightPaint.shader = LinearGradient(
+            0f, rect.top, 0f, rect.top + rect.height() * 0.55f,
+            Color.argb(34, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP,
+        )
+        rimPaint.shader = LinearGradient(
+            rect.left, rect.top, rect.right, rect.bottom,
+            Color.argb(110, 255, 255, 255), Color.argb(18, 255, 255, 255), Shader.TileMode.CLAMP,
+        )
+    }
 
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.isEmpty) return
-        rect.set(b)
-        path.reset()
-        path.addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW)
         canvas.save()
         canvas.clipPath(path)
         val blur = source.blurred
@@ -244,21 +256,14 @@ class GlassDrawable(
                 oy += v.top + v.translationY - v.scrollY
                 v = v.parent as? View
             }
-            canvas.drawBitmap(blur, null, RectF(-ox, -oy, -ox + source.width, -oy + source.height), bmpPaint)
+            blurRect.set(-ox, -oy, -ox + source.width, -oy + source.height)
+            canvas.drawBitmap(blur, null, blurRect, bmpPaint)
         }
         tintPaint.color = tintProvider()
         canvas.drawRect(rect, tintPaint)
-        highlightPaint.shader = LinearGradient(
-            0f, rect.top, 0f, rect.top + rect.height() * 0.55f,
-            Color.argb(34, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP,
-        )
         canvas.drawRect(rect, highlightPaint)
         canvas.restore()
         if (rim) {
-            rimPaint.shader = LinearGradient(
-                rect.left, rect.top, rect.right, rect.bottom,
-                Color.argb(110, 255, 255, 255), Color.argb(18, 255, 255, 255), Shader.TileMode.CLAMP,
-            )
             val inset = rimPaint.strokeWidth / 2f
             canvas.drawRoundRect(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset, radiusPx, radiusPx, rimPaint)
         }

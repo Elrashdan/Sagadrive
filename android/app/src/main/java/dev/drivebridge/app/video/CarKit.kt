@@ -71,21 +71,22 @@ class CarKit(
         if (stroke != null) setStroke(dp(1f).coerceAtLeast(1), stroke)
     }
 
-    fun text(value: CharSequence = "", sp: Float = 15f, color: Int = Color.parseColor(Tokens.TEXT), bold: Boolean = false, lines: Int = 1): TextView =
+    fun text(value: CharSequence = "", sp: Float = 18f, color: Int = Color.parseColor(Tokens.TEXT), bold: Boolean = false, lines: Int = 1): TextView =
         TextView(context).apply {
+                typeface = CarType.regular(context)
             text = value
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-            typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            typeface = if (bold) CarType.bold(context) else CarType.regular(context)
             maxLines = lines
             ellipsize = TextUtils.TruncateAt.END
         }
 
-    fun secondary(value: CharSequence, sp: Float = 13f, lines: Int = 2) = text(value, sp, Color.parseColor(Tokens.TEXT_2), lines = lines)
+    fun secondary(value: CharSequence, sp: Float = 16f, lines: Int = 2) = text(value, sp, Color.parseColor(Tokens.TEXT_2), lines = lines)
 
     /** Pill button. [filled] = accent fill (primary action), otherwise glass-grey. */
-    fun pill(label: String, filled: Boolean = false, heightDp: Float = 44f, onClick: () -> Unit): TextView =
-        text(label, 14f, if (filled) onAccent else Color.WHITE, bold = true).apply {
+    fun pill(label: String, filled: Boolean = false, heightDp: Float = 48f, onClick: () -> Unit): TextView =
+        text(label, 17f, if (filled) onAccent else Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(18f), 0, dp(18f), 0)
             background = if (filled) rounded(accent, heightDp / 2f) else rounded(Color.argb(46, 255, 255, 255), heightDp / 2f)
@@ -115,6 +116,14 @@ class CarKit(
             sw.checked = v
             onToggle(v)
         }
+        row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = "android.widget.Switch"
+                info.isCheckable = true
+                info.isChecked = sw.checked
+            }
+        }
         return row
     }
 
@@ -124,8 +133,8 @@ class CarKit(
         minimumHeight = dp(60f)
         setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
         val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(text(title, 16f, bold = true))
-        if (!subtitle.isNullOrBlank()) col.addView(secondary(subtitle, 13f, 3))
+        col.addView(text(title, 19f, bold = true, lines = 2))
+        if (!subtitle.isNullOrBlank()) col.addView(secondary(subtitle, 16f, 4))
         addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         if (trailing != null) addView(trailing)
     }
@@ -144,7 +153,7 @@ class CarKit(
         }
     }
 
-    fun sectionLabel(label: String): TextView = secondary(label, 13f, 1).apply {
+    fun sectionLabel(label: String): TextView = secondary(label, 16f, 1).apply {
         setPadding(dp(8f), dp(2f), dp(8f), dp(6f))
     }
 
@@ -155,23 +164,23 @@ class CarKit(
             background = rounded(Color.argb(40, 255, 255, 255), 20f)
             setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
         }
-        fun render() {
-            for (i in 0 until bar.childCount) {
-                val tv = bar.getChildAt(i) as TextView
-                val on = i == selected()
-                tv.background = if (on) rounded(accent, 17f) else null
-                tv.setTextColor(if (on) onAccent else Color.WHITE)
-            }
-        }
         options.forEachIndexed { i, label ->
-            bar.addView(text(label, 14f, bold = true).apply {
+            bar.addView(text(label, 17f, bold = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(12f), 0, dp(12f), 0)
-                setOnClickListener { onSelect(i); render() }
-            }, LinearLayout.LayoutParams(0, dp(38f), 1f))
+                setOnClickListener { onSelect(i); renderSegmented(bar, selected()) }
+            }, LinearLayout.LayoutParams(0, dp(48f), 1f))
         }
-        render()
+        renderSegmented(bar, selected())
         return bar
+    }
+
+    fun renderSegmented(bar: LinearLayout, selected: Int) {
+        for (i in 0 until bar.childCount) {
+            val tv = bar.getChildAt(i) as TextView
+            tv.background = if (i == selected) rounded(accent, 17f) else null
+            tv.setTextColor(if (i == selected) onAccent else Color.WHITE)
+        }
     }
 
     fun slider(value: Float, onChange: (Float) -> Unit): SeekBar = SeekBar(context).apply {

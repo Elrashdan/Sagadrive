@@ -34,6 +34,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.drivebridge.app.R
+import dev.drivebridge.app.nav.VoiceCommand
 import dev.drivebridge.app.apps.AppLaunchResult
 import dev.drivebridge.app.apps.InstalledAppsRepository
 import dev.drivebridge.app.apps.LaunchableApp
@@ -43,6 +44,7 @@ import dev.drivebridge.app.media.MediaPlaybackState
 import dev.drivebridge.app.media.MediaSessionController
 import dev.drivebridge.app.notifications.CarNotification
 import dev.drivebridge.app.notifications.NotificationBridge
+import dev.drivebridge.app.dashboard.withPlace
 import dev.drivebridge.app.notifications.VoiceDictationHelper
 import dev.drivebridge.app.settings.AppLanguage
 import dev.drivebridge.app.settings.AppSettings
@@ -62,12 +64,16 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+/** Long enough to hear the reply read back and reach Cancel. */
+internal fun replyWaitMs(text: String): Long = (4_000L + text.length * 80L).coerceAtMost(12_000L)
+
 enum class InfotainmentTab {
     COCKPIT,
     BROWSER,
     APPS,
     NOTIFICATIONS,
     MEDIA,
+    PHONE,
     SETTINGS,
 }
 
@@ -93,6 +99,8 @@ class InfotainmentDashboardView(
     private val onSwitchDisplayMode: (DisplayMode) -> Unit,
     private val onLaunchApp: (packageName: String, allowPhoneFallback: Boolean) -> AppLaunchResult,
     private val initialTab: InfotainmentTab = InfotainmentTab.COCKPIT,
+    /** Set when the view is not on the car display itself (phone preview). */
+    private val carSize: Pair<Int, Int>? = null,
     val keyboardController: DashboardKeyboardController = DashboardKeyboardController(
         defaultLanguage = if (settingsProvider().language == AppLanguage.EN) KeyboardLanguage.EN else KeyboardLanguage.AR,
     ),
@@ -108,12 +116,13 @@ class InfotainmentDashboardView(
     private var lastRenderedNotificationsHash: Int = 0
     private var lastRenderedAppsHash: Int = 0
     private var appsSearchQuery: String = ""
-    private var lastHeadsUpKey: String? = null
     private var voiceTargetKey: String? = null
     private var voicePartialText: String = ""
     private var isDictating: Boolean = false
     private var activeBannerText: String? = null
-    private var bannerFallbackPkg: String? = null
+    private var bannerAction: BannerAction? = null
+    private var pendingReply: Runnable? = null
+    private var limitEditUntil = 0L
     private var bannerExpireAtMs: Long = 0L
 
     // Root shell (Vertical: top bar, center pane, bottom dock) — the AI Studio "Proton : Direct Drive" layout
@@ -127,6 +136,7 @@ class InfotainmentDashboardView(
     private lateinit var tvStatusPills: TextView
     private lateinit var alertsPill: LinearLayout
     private lateinit var tvBellBadge: TextView
+    private lateinit var messagesPill: View
 
     // Status card widgets
     private lateinit var speedLimitBadge: SpeedLimitBadgeView
@@ -136,14 +146,8 @@ class InfotainmentDashboardView(
     private lateinit var tvTileTrip: TextView
     private lateinit var tvTileBattery: TextView
 
-    // Media card widgets
-    private lateinit var mediaSourcesRow: LinearLayout
-    private lateinit var tvVolume: TextView
-    private var lastSourcesKey: String = ""
 
     // Map overlays & nearby places
-    private val nearbyPlaces = NearbyPlacesService()
-    @Volatile private var speedLimitKmh: Int? = null
     private var tripStartLat: Double? = null
     private var tripStartLng: Double? = null
     private var tripMeters: Double = 0.0
@@ -158,6 +162,13 @@ class InfotainmentDashboardView(
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     }
     private var stopWallpaperListener: (() -> Unit)? = null
+    private var night = false
+    private var nightAllowed = true
+    private var nightAt = 0L
+    private val nightShade = View(context).apply {
+        setBackgroundColor(Color.argb(60, 0, 0, 0))
+        visibility = GONE
+    }
 
     // Tab content containers
     private lateinit var cockpitContainer: LinearLayout
@@ -168,7 +179,27 @@ class InfotainmentDashboardView(
     private lateinit var notificationsContainer: GlassNotificationsPanel
     private lateinit var mediaPanel: CarMediaPanel
     private lateinit var settingsPanel: CarSettingsPanel
-    private lateinit var radarBanner: RadarBannerView
+    private lateinit var phonePanel: PhonePanel
+    private lateinit var searchPill: View
+    private lateinit var chipsBar: View
+    private lateinit var speedPill: View
+    private lateinit var mapControls: LinearLayout
+    private lateinit var widgetsColumn: View
+    private lateinit var driveCard: View
+    private val drivePlace = android.graphics.Rect() // the drive card's last place on the home screen
+    private var reply: ReplyState? = null
+    private var callShownUntil = 0L
+    private var callShownKey = ""
+    private lateinit var btnFullscreen: ImageView
+    private lateinit var navBanner: NavBannerView
+    private lateinit var navBar: NavBarView
+    private lateinit var placesList: PlacesListView
+    private var mapFullscreen = false
+    private var driveStatusOver: Boolean? = null
+    private var waitingFor: Boolean? = null // Home (true) or Work pressed before GPS was ready
+    private var drawnRoute: dev.drivebridge.app.nav.NavRoute? = null
+    private var drawnPhase = dev.drivebridge.app.nav.NavPhase.IDLE
+    private lateinit var radarCard: RadarCardView
 
     // Chrome-style browser (built on first use)
     private var browser: ChromeBrowserPanel? = null
@@ -177,21 +208,17 @@ class InfotainmentDashboardView(
     private lateinit var speedGaugeView: LiveSpeedGaugeView
     private lateinit var liveMapView: CockpitMap
     private lateinit var etMapSearch: EditText
-    private lateinit var ivAlbumArt: ImageView
-    private lateinit var tvMediaApp: TextView
-    private lateinit var tvMediaTitle: TextView
-    private lateinit var tvMediaArtist: TextView
-    private lateinit var pbMediaProgress: ProgressBar
-    private lateinit var btnMediaPlayPause: ImageView
 
     // Heads-up, safety banner & global bilingual pop-up keyboard
-    private lateinit var headsUpCard: LinearLayout
-    private lateinit var tvHeadsUpSender: TextView
-    private lateinit var tvHeadsUpBody: TextView
-    private lateinit var headsUpQuickReplyRow: LinearLayout
+    private lateinit var mediaCard: NowPlayingCard
+    private lateinit var messageCard: MessageHeadsUpView
+    private lateinit var callCard: CallCardView
+    private lateinit var overspeedFrame: OverspeedFrameView
+    private var issues: List<Pair<String, String>> = emptyList()
+    private var issuesAt = 0L
     private lateinit var safetyBannerCard: LinearLayout
     private lateinit var tvSafetyBanner: TextView
-    private lateinit var btnSafetyPhoneFallback: Button
+    private lateinit var btnBannerAction: Button
     private lateinit var keyboardPopupView: DashboardKeyboardPopupView
 
     // Bottom dock items that represent an in-dashboard tab (others launch apps)
@@ -201,17 +228,12 @@ class InfotainmentDashboardView(
     private val kit = CarKit(context, { uiScale }, glassSource, { this })
     private lateinit var mapSpeedTv: TextView
     private lateinit var mapLimitBadge: SpeedLimitBadgeView
-    private lateinit var mediaSourceSeg: LinearLayout
-    private lateinit var btnMediaPrev: ImageView
-    private lateinit var btnMediaNext: ImageView
-    private lateinit var mediaEq: EqualizerBarsView
-    private var lastRadioMode: Boolean? = null
     private val pulseStart = System.currentTimeMillis()
 
     private val refreshTick = object : Runnable {
         override fun run() {
-            syncUi()
-            mainHandler.postDelayed(this, 160L)
+            if (isShown) syncUi() // hidden behind Android Auto: no work at all
+            mainHandler.postDelayed(this, 200L)
         }
     }
 
@@ -224,10 +246,28 @@ class InfotainmentDashboardView(
     /** Loads the chosen wallpaper at the dashboard's exact size and refreshes every glass surface. */
     private fun loadWallpaper(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
-        val wall = runCatching { DashboardWallpaper.load(context, w, h) }.getOrNull() ?: return
+        val day = runCatching { DashboardWallpaper.load(context, w, h) }.getOrNull() ?: return
+        val wall = if (!night) day else day.copy(android.graphics.Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawColor(Color.argb(150, 0, 0, 0)) }
         glassSource.prepare(wall)
         background = android.graphics.drawable.BitmapDrawable(resources, wall)
         invalidateGlass(this)
+    }
+
+    /** After sunset: a darker wallpaper and a light shade over the whole screen. Android Auto has its own night mode. */
+    internal fun applyNight(on: Boolean) {
+        nightAt = System.currentTimeMillis()
+        if (night == on) return
+        night = on
+        nightShade.visibility = if (on) VISIBLE else GONE
+        loadWallpaper(width, height)
+    }
+
+    private fun checkNight() {
+        val allowed = dev.drivebridge.app.dashboard.DashboardPrefs.current.nightDim
+        if (System.currentTimeMillis() - nightAt < 60_000L && allowed == nightAllowed) return
+        nightAllowed = allowed
+        val t = telemetryRepository.state.value
+        applyNight(allowed && dev.drivebridge.app.aa.NightModeCalculator.isNightNow(t.latitude, t.longitude))
     }
 
     private fun invalidateGlass(v: View) {
@@ -249,8 +289,8 @@ class InfotainmentDashboardView(
     private fun computeInitialScale(): CarScreenGeometry.DashboardUiScale {
         val dm = context.resources.displayMetrics
         val s = settingsProvider()
-        val w = dm.widthPixels.takeIf { it > 0 } ?: s.effectiveWidth
-        val h = dm.heightPixels.takeIf { it > 0 } ?: s.effectiveHeight
+        val w = carSize?.first ?: dm.widthPixels.takeIf { it > 0 } ?: s.effectiveWidth
+        val h = carSize?.second ?: dm.heightPixels.takeIf { it > 0 } ?: s.effectiveHeight
         val dpi = s.effectiveDensityDpi(w, h)
         return CarScreenGeometry.computeDashboardUiScale(w, h, dpi, s.uiScaleMultiplier)
     }
@@ -280,15 +320,53 @@ class InfotainmentDashboardView(
         stopWallpaperListener?.invoke()
         stopWallpaperListener = null
         mainHandler.removeCallbacks(refreshTick)
-        voiceDictation.stop()
+        cancelReply()
+        closeBanner()
         keyboardController.hide()
         browser?.pauseAll()
         super.onDetachedFromWindow()
     }
 
-    fun showTransientBanner(message: String, fallbackPackageName: String? = null, durationMs: Long = 6_500L) {
+    private var pressedView: View? = null
+
+    /** Every control dips the instant a finger lands, so the driver knows the touch arrived. */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                pressedView = clickableAt(this, ev.x, ev.y)?.also { it.animate().alpha(0.55f).setDuration(40).start() }
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                pressedView?.animate()?.alpha(1f)?.setDuration(160)?.start()
+                pressedView = null
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun clickableAt(group: ViewGroup, x: Float, y: Float): View? {
+        for (i in group.childCount - 1 downTo 0) {
+            val c = group.getChildAt(i)
+            if (c.visibility != View.VISIBLE) continue
+            val cx = x + group.scrollX - c.left - c.translationX
+            val cy = y + group.scrollY - c.top - c.translationY
+            if (cx < 0 || cy < 0 || cx >= c.width || cy >= c.height) continue
+            val inner = (c as? ViewGroup)?.let { clickableAt(it, cx, cy) }
+            if (inner != null) return inner
+            if (c is android.webkit.WebView || c is EditText || c is ScrollView || c === callCard) return null
+            if (c.hasOnClickListeners()) return c
+        }
+        return null
+    }
+
+    fun showTransientBanner(message: String, fallbackPackageName: String? = null, durationMs: Long = 6_500L) = showBanner(
+        message, durationMs, fallbackPackageName?.let { pkg -> BannerAction(context.getString(R.string.car_open_on_phone)) { onLaunchApp(pkg, true) } },
+    )
+
+    private class BannerAction(val label: String, val run: () -> Unit)
+
+    private fun showBanner(message: String, durationMs: Long, action: BannerAction?) {
         activeBannerText = message
-        bannerFallbackPkg = fallbackPackageName
+        bannerAction = action
         bannerExpireAtMs = System.currentTimeMillis() + durationMs
         mainHandler.post { syncUi() }
     }
@@ -299,12 +377,21 @@ class InfotainmentDashboardView(
             return true
         }
         val b = browser
+        if (b?.exitVideo() == true) return true
         if (activeTab == InfotainmentTab.BROWSER && b != null && b.canGoBack()) {
             b.goBack()
             return true
         }
         if (activeTab != InfotainmentTab.COCKPIT) {
             selectTab(InfotainmentTab.COCKPIT)
+            return true
+        }
+        if (placesList.visibility == View.VISIBLE) {
+            placesList.hide()
+            return true
+        }
+        if (mapFullscreen) {
+            setMapFullscreen(false)
             return true
         }
         return false
@@ -330,7 +417,7 @@ class InfotainmentDashboardView(
         buildCockpitPanel()
         buildAppsPanel()
         buildNotificationsPanel()
-        mediaPanel = CarMediaPanel(kit, isAr, keyboardController, { raise -> changeVolume(raise) }, { volumePercent() }) { showTransientBanner(it) }
+        mediaPanel = CarMediaPanel(kit, isAr, keyboardController, { raise -> changeVolume(raise) }, { volumePercent() }, mediaController, { appIcon(it, null) }, ::openPhoneApp) { showTransientBanner(it) }
         settingsPanel = CarSettingsPanel(kit, isAr, { showTransientBanner(it) }) { mode ->
             keyboardController.hide()
             onSwitchDisplayMode(mode)
@@ -340,13 +427,19 @@ class InfotainmentDashboardView(
         contentPaneRoot.addView(notificationsContainer)
         contentPaneRoot.addView(mediaPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         contentPaneRoot.addView(settingsPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        buildHeadsUpOverlay()
+        phonePanel = PhonePanel(kit, isAr, keyboardController) { showTransientBanner(it) }
+        contentPaneRoot.addView(phonePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        messageCard = MessageHeadsUpView(
+            kit, isAr,
+            onVoiceReply = { startVoiceReply(it, settingsProvider().language == AppLanguage.AR) },
+            onTypeReply = { openGlobalKeyboardReply(it, settingsProvider().language == AppLanguage.AR) },
+            onOpen = { selectTab(InfotainmentTab.NOTIFICATIONS) },
+            onCancelReply = { cancelReply() },
+        )
+        contentPaneRoot.addView(messageCard, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT)) // placed by placeAlertCard
         buildSafetyBannerOverlay()
-        // Radar warning floats at the top of the content area, above every panel.
-        radarBanner = RadarBannerView(kit, isAr)
-        contentPaneRoot.addView(radarBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-            setMargins(dp(8f), dp(8f), dp(8f), 0)
-        })
+        radarCard = RadarCardView(kit, isAr)
+        contentPaneRoot.addView(radarCard, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT)) // placed by placeAlertCard
         keyboardPopupView = DashboardKeyboardPopupView(
             context = context,
             controller = keyboardController,
@@ -356,11 +449,21 @@ class InfotainmentDashboardView(
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
         contentPaneRoot.addView(keyboardPopupView)
+        callCard = CallCardView(kit, isAr) { showTransientBanner(it) }
+        contentPaneRoot.addView(callCard, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT)) // placed by placeAlertCard
 
         dockRow = buildSideBar(isAr)
         attachSideBar(railOnRight())
 
         addView(rootRow)
+        // Edge to edge, over everything, under the fingers (it never takes touches).
+        clipToPadding = false
+        clipChildren = false
+        val shadeEdge = dp(40f) // past the bezel padding, to the screen's edge
+        addView(nightShade, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(-shadeEdge, -shadeEdge, -shadeEdge, -shadeEdge) })
+        overspeedFrame = OverspeedFrameView(context)
+        val edge = uiScale.bezelInsetPx + dp(10f)
+        addView(overspeedFrame, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(-edge, -edge, -edge, -edge) })
         selectTab(initialTab)
     }
 
@@ -386,9 +489,9 @@ class InfotainmentDashboardView(
     // ------------------------------------------------------------------ CarPlay side bar
 
     /**
-     * Dock on the driver side, sized for 1024x592: a clock & weather header (tap = Settings), four
-     * equal weighted slots (Home, Media & Radio, Notifications, Android Auto) and a bottom cluster
-     * (App drawer, Settings). The slots share whatever height is left, so nothing is ever clipped.
+     * Dock on the driver side, sized for 1024x592: a clock header (weather, or what needs attention and new
+     * messages) and five equal slots (Home, Media, Phone, Android Auto, More: all apps and Settings). The slots
+     * share whatever height is left, so nothing is ever clipped.
      */
     private fun buildSideBar(isAr: Boolean): LinearLayout {
         val bar = LinearLayout(context).apply {
@@ -401,42 +504,62 @@ class InfotainmentDashboardView(
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            contentDescription = if (isAr) "الساعة، المس لفتح الإعدادات" else "Clock, tap for settings"
             setOnClickListener {
                 selectTab(if (activeTab == InfotainmentTab.SETTINGS) InfotainmentTab.COCKPIT else InfotainmentTab.SETTINGS)
             }
         }
         tvClock = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f)
+            typeface = CarType.bold(context)
             fontFeatureSettings = "tnum"
+            includeFontPadding = false
             gravity = Gravity.CENTER
             maxLines = 1
         }
         header.addView(tvClock)
         tvWeather = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             gravity = Gravity.CENTER
             maxLines = 1
         }
         header.addView(tvWeather)
         tvStatusPills = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.parseColor("#1C1C1E"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
+            typeface = CarType.bold(context)
             gravity = Gravity.CENTER
             maxLines = 1
         }
         alertsPill = LinearLayout(context).apply {
             gravity = Gravity.CENTER
-            background = roundedBg(Cp.ORANGE, dpF(9f))
-            setPadding(dp(8f), 0, dp(8f), 0)
+            background = roundedBg(Cp.ORANGE, dpF(13f))
             visibility = View.GONE
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_warning); setColorFilter(Color.parseColor("#1C1C1E")) }, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginEnd = dp(3f) })
             addView(tvStatusPills)
-            setOnClickListener { showTransientBanner(currentIssues(settingsProvider().language == AppLanguage.AR).joinToString(" · ")) }
+            setOnClickListener { showTransientBanner(currentIssues(kitArabic()).joinToString(" · ") { it.second }) }
         }
-        header.addView(alertsPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(18f)).apply { topMargin = dp(4f) })
+        header.addView(alertsPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30f)).apply { topMargin = dp(4f) })
+        // New messages sit by the clock; the Messages screen is one tap away (also in More).
+        tvBellBadge = TextView(context).apply {
+            typeface = CarType.bold(context)
+            setTextColor(Color.parseColor("#06210F"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        }
+        messagesPill = LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            background = roundedBg(Cp.GREEN, dpF(14f))
+            visibility = View.GONE
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_message); setColorFilter(Color.parseColor("#06210F")) }, LinearLayout.LayoutParams(dp(17f), dp(17f)).apply { marginEnd = dp(5f) })
+            addView(tvBellBadge)
+            setOnClickListener { selectTab(if (activeTab == InfotainmentTab.NOTIFICATIONS) InfotainmentTab.COCKPIT else InfotainmentTab.NOTIFICATIONS) }
+        }
+        header.addView(messagesPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34f)).apply { topMargin = dp(4f) })
         bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // 2-5. Weighted slots
@@ -444,52 +567,24 @@ class InfotainmentDashboardView(
         fun slotLp() = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(2f), 0, dp(2f)) }
         slots.addView(dockSlot(glyphTile("#0A84FF", R.drawable.ic_pd_home), if (isAr) "الرئيسية" else "Home") {
             selectTab(InfotainmentTab.COCKPIT)
-            liveMapView.recenter()
+            centerMap()
         }.also { dockTabItems[InfotainmentTab.COCKPIT] = it }, slotLp())
-        slots.addView(dockSlot(glyphTile("#FF6B35", R.drawable.ic_pd_radio), if (isAr) "الميديا" else "Media") {
+        slots.addView(dockSlot(glyphTile("#FF6B35", R.drawable.ic_pd_radio), if (isAr) "الوسائط" else "Media") {
             selectTab(if (activeTab == InfotainmentTab.MEDIA) InfotainmentTab.COCKPIT else InfotainmentTab.MEDIA)
         }.also { dockTabItems[InfotainmentTab.MEDIA] = it }, slotLp())
-        val messages = dockSlot(glyphTile(Cp.GREEN, R.drawable.ic_pd_message), if (isAr) "الرسائل" else "Messages") {
-            selectTab(if (activeTab == InfotainmentTab.NOTIFICATIONS) InfotainmentTab.COCKPIT else InfotainmentTab.NOTIFICATIONS)
-        }
-        tvBellBadge = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = roundedBg(Cp.RED, dpF(9f))
-            visibility = View.GONE
-        }
-        messages.addView(tvBellBadge, FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            leftMargin = dp(20f)
-            topMargin = dp(2f)
-        })
-        dockTabItems[InfotainmentTab.NOTIFICATIONS] = messages
-        slots.addView(messages, slotLp())
-        slots.addView(dockSlot(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile(Cp.BLUE, R.drawable.ic_pd_navigation), if (isAr) "أوتو" else "Auto") {
+        slots.addView(dockSlot(glyphTile("#16803C", R.drawable.ic_pd_phone), if (isAr) "الهاتف" else "Phone") {
+            selectTab(if (activeTab == InfotainmentTab.PHONE) InfotainmentTab.COCKPIT else InfotainmentTab.PHONE)
+        }.also { dockTabItems[InfotainmentTab.PHONE] = it }, slotLp())
+        slots.addView(dockSlot(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile("#7C5CFF", R.drawable.ic_pd_navigation), if (isAr) "أوتو" else "Auto") {
             keyboardController.hide()
             onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
         }, slotLp())
-        bar.addView(slots, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(6f), 0, dp(6f)) })
+        bar.addView(slots, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6f) })
 
-        // 6. Bottom cluster: App drawer + Settings, separated by a hairline.
-        bar.addView(View(context).apply { setBackgroundColor(Color.argb(40, 255, 255, 255)) },
-            LinearLayout.LayoutParams(dp(44f), 1).apply { bottomMargin = dp(8f) })
-        val apps = clusterButton(R.drawable.ic_pd_apps) {
+        // More: every app and screen, Settings included.
+        slots.addView(dockSlot(glyphTile("#5B6270", R.drawable.ic_pd_apps), if (isAr) "المزيد" else "More") {
             selectTab(if (activeTab == InfotainmentTab.APPS) InfotainmentTab.COCKPIT else InfotainmentTab.APPS)
-        }
-        dockTabItems[InfotainmentTab.APPS] = apps
-        val gear = clusterButton(R.drawable.ic_pd_settings) {
-            selectTab(if (activeTab == InfotainmentTab.SETTINGS) InfotainmentTab.COCKPIT else InfotainmentTab.SETTINGS)
-        }
-        dockTabItems[InfotainmentTab.SETTINGS] = gear
-        bar.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            addView(apps)
-            addView(gear)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }.also { dockTabItems[InfotainmentTab.APPS] = it }, slotLp())
         return bar
     }
 
@@ -503,41 +598,36 @@ class InfotainmentDashboardView(
                 addView(ImageView(context).apply {
                     setImageDrawable(icon)
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                }, LinearLayout.LayoutParams(dp(40f), dp(40f)))
+                }, LinearLayout.LayoutParams(dp(36f), dp(36f)))
                 addView(TextView(context).apply {
+                typeface = CarType.regular(context)
                     text = label
                     setTextColor(Color.parseColor("#E5E7EB"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f) // the dock's width is fixed, a larger text would be cut
+                    typeface = CarType.bold(context)
                     gravity = Gravity.CENTER
                     maxLines = 1
                     includeFontPadding = false
-                    setPadding(0, dp(4f), 0, 0)
+                    setPadding(0, dp(2f), 0, 0)
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
             addView(col, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
             setOnClickListener { onClick() }
         }
 
-    /** Round glass button for the dock's bottom cluster, wrapped so it can show the active state. */
-    private fun clusterButton(res: Int, onClick: () -> Unit): FrameLayout = FrameLayout(context).apply {
-        addView(roundIconButton(res, GLASS, Color.WHITE, 34f, onClick), FrameLayout.LayoutParams(dp(34f), dp(34f), Gravity.CENTER))
-        layoutParams = LinearLayout.LayoutParams(0, dp(42f), 1f)
-    }
-
     private fun styleDockActive(item: android.view.ViewGroup, active: Boolean) {
         item.background = if (active) roundedBg("#33FFFFFF", dpF(16f)) else null
     }
 
-    /** Things the driver should know about (orange badge under the clock). */
-    private fun currentIssues(isAr: Boolean): List<String> {
+    /** Things the driver should know about: one word for the badge under the clock, and the full sentence. */
+    private fun currentIssues(isAr: Boolean): List<Pair<String, String>> {
         val t = telemetryRepository.state.value
-        val list = ArrayList<String>()
-        if (!t.locationPermissionGranted) list += if (isAr) "صلاحية الموقع مقفولة" else "Location permission off"
-        else if (!t.hasGpsFix && !t.isDeadReckoning) list += if (isAr) "مستني إشارة GPS" else "Waiting for GPS"
-        if (!t.isOnline) list += if (isAr) "مفيش إنترنت (الخريطة والطقس)" else "Offline (map and weather)"
+        val list = ArrayList<Pair<String, String>>()
+        if (!t.locationPermissionGranted) list += if (isAr) "الموقع" to "صلاحية الموقع غير ممنوحة" else "GPS" to "Location permission off"
+        else if (!t.hasGpsFix && !t.isDeadReckoning) list += if (isAr) "GPS" to "في انتظار إشارة GPS" else "GPS" to "Waiting for GPS"
+        if (!t.isOnline) list += if (isAr) "إنترنت" to "لا يوجد اتصال بالإنترنت (الخريطة والطقس)" else "Offline" to "Offline (map and weather)"
         if (!NotificationBridge.isNotificationAccessEnabled(context)) {
-            list += if (isAr) "قراءة الإشعارات مقفولة" else "Notification access off"
+            list += if (isAr) "إشعارات" to "قراءة الإشعارات متوقفة" else "Alerts" to "Notification access off"
         }
         return list
     }
@@ -565,10 +655,12 @@ class InfotainmentDashboardView(
             }
         }
         val mapView: View = if (dev.drivebridge.app.BuildConfig.MAPS_API_KEY.isNotBlank()) {
-            runCatching { GoogleCockpitMap(context) }.getOrNull() ?: LiveOsmMapView(context, tileCache)
+            runCatching { GoogleCockpitMap(context) }.getOrNull()
         } else {
-            LiveOsmMapView(context, tileCache)
-        }
+            null
+        } ?: runCatching { LibreCockpitMap(context) }
+            .onFailure { android.util.Log.e("DB/Map", "Vector map unavailable", it) }
+            .getOrNull() ?: LiveOsmMapView(context, tileCache)
         liveMapView = mapView as CockpitMap
         mapCard.addView(mapView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -578,9 +670,9 @@ class InfotainmentDashboardView(
             // Inside the pill, follow the language: Arabic puts the search icon on the right.
             layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             gravity = Gravity.CENTER_VERTICAL
-            background = glassBg(this, 23f, strong = true)
-            setPadding(dp(14f), 0, dp(5f), 0)
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(46f), Gravity.TOP).apply {
+            background = glassBg(this, 29f, strong = true)
+            setPadding(dp(16f), 0, dp(4f), 0)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(58f), Gravity.TOP).apply {
                 setMargins(dp(12f), dp(12f), dp(12f), 0)
             }
         }
@@ -589,10 +681,11 @@ class InfotainmentDashboardView(
             setColorFilter(Color.parseColor(Cp.TEXT_2))
         }, LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { marginEnd = dp(8f) })
         etMapSearch = EditText(context).apply {
-            hint = if (isAr) "إلى فين؟" else "Where to?"
+                typeface = CarType.regular(context)
+            hint = if (isAr) "إلى أين؟" else "Where to?"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = InputType.TYPE_CLASS_TEXT
@@ -609,48 +702,52 @@ class InfotainmentDashboardView(
             onSubmit = { query -> searchDestination(query) },
         )
         searchRow.addView(etMapSearch)
-        searchRow.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.BLUE, Color.WHITE, 36f) { startVoiceSearch() })
+        searchRow.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.BLUE, Color.WHITE, 50f) { startVoiceSearch() }.apply { contentDescription = if (isAr) "أمر صوتي" else "Voice command" }, LinearLayout.LayoutParams(dp(62f), dp(50f)))
+        searchPill = searchRow
         mapCard.addView(searchRow)
 
         // Map buttons (end side)
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply {
+                bottomMargin = dp(90f)
                 marginEnd = dp(12f)
             }
         }
-        controls.addView(roundIconButton(R.drawable.ic_pd_my_location, GLASS, Color.parseColor(Cp.BLUE), 44f) { liveMapView.recenter() }.apply {
-            (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
+        controls.addView(roundIconButton(R.drawable.ic_pd_my_location, GLASS, Color.parseColor("#4DA3FF"), 56f) { centerMap() }.apply {
+            contentDescription = if (isAr) "موقعي" else "My location"
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6f)
         })
-        controls.addView(roundIconButton(R.drawable.ic_pd_add, GLASS, Color.WHITE, 44f) { liveMapView.adjustZoom(1) }.apply {
-            (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8f)
+        btnFullscreen = roundIconButton(R.drawable.ic_pd_fullscreen, GLASS, Color.WHITE, 56f) { setMapFullscreen(!mapFullscreen) }.apply {
+            contentDescription = if (isAr) "ملء الشاشة" else "Full screen"
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6f)
+        }
+        controls.addView(btnFullscreen, 0)
+        mapControls = controls
+        controls.addView(roundIconButton(R.drawable.ic_pd_add, GLASS, Color.WHITE, 56f) { liveMapView.adjustZoom(1) }.apply {
+            contentDescription = if (isAr) "تكبير الخريطة" else "Zoom in"
+            (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6f)
         })
-        controls.addView(roundIconButton(R.drawable.ic_pd_remove, GLASS, Color.WHITE, 44f) { liveMapView.adjustZoom(-1) })
+        controls.addView(roundIconButton(R.drawable.ic_pd_remove, GLASS, Color.WHITE, 56f) { liveMapView.adjustZoom(-1) }.apply { contentDescription = if (isAr) "تصغير الخريطة" else "Zoom out" })
         mapCard.addView(controls)
 
-        // Nearby chips
+        // Quick places: five equal tiles. Home and Work start navigation (long-press saves where you are now).
         val chips = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68f), Gravity.BOTTOM).apply { setMargins(dp(8f), 0, dp(8f), dp(16f)) }
         }
-        // Quick destinations (long-press saves where you are now), then nearby places.
-        chips.addView(chip(if (isAr) "البيت" else "Home", "#0A84FF") { goSaved(true) }.apply {
+        chips.addView(chip(R.drawable.ic_pd_home, if (isAr) "المنزل" else "Home", "#4DA3FF") { goSaved(true) }.apply {
             setOnLongClickListener { saveHere(true); true }
         })
-        chips.addView(chip(if (isAr) "الشغل" else "Work", "#BF5AF2") { goSaved(false) }.apply {
+        chips.addView(chip(R.drawable.ic_pd_work, if (isAr) "العمل" else "Work", "#D08CFF") { goSaved(false) }.apply {
             setOnLongClickListener { saveHere(false); true }
         })
         PoiKind.values().forEach { kind ->
-            chips.addView(chip(if (isAr) kind.labelAr else kind.labelEn, kind.color) { showNearby(kind) })
+            chips.addView(chip(kind.icon, if (isAr) kind.shortAr else kind.shortEn, kind.color) { showNearby(kind) }.apply { contentDescription = if (isAr) kind.labelAr else kind.labelEn })
         }
-        mapCard.addView(android.widget.HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(chips)
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-                setMargins(dp(12f), 0, dp(12f), dp(16f))
-            }
-        })
+        chipsBar = chips
+        mapCard.addView(chipsBar)
 
         // Live speed + the road's limit sign, top end of the map under the search pill.
         val speedOverlay = LinearLayout(context).apply {
@@ -660,41 +757,72 @@ class InfotainmentDashboardView(
             background = glassBg(this, 26f, strong = true)
             setPadding(dp(6f), dp(6f), dp(14f), dp(6f))
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(70f)
+                topMargin = dp(80f)
+                marginStart = dp(12f)
                 marginEnd = dp(12f)
             }
         }
+        speedOverlay.asRadarButton()
         mapLimitBadge = SpeedLimitBadgeView(context)
-        speedOverlay.addView(mapLimitBadge, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply { marginEnd = dp(10f) })
+        speedOverlay.addView(mapLimitBadge.asLimitButton(), LinearLayout.LayoutParams(dp(56f), dp(56f)).apply { marginEnd = dp(10f) })
         mapSpeedTv = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f)
+            typeface = CarType.bold(context)
             fontFeatureSettings = "tnum"
+            includeFontPadding = false
             gravity = Gravity.CENTER
-            minWidth = dp(40f)
+            minWidth = dp(64f)
         }
         speedOverlay.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             addView(mapSpeedTv)
             addView(TextView(context).apply {
+                typeface = CarType.regular(context)
                 text = if (isAr) "كم/س" else "km/h"
                 setTextColor(Color.parseColor(Cp.TEXT_2))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                includeFontPadding = false
                 gravity = Gravity.CENTER
             })
         })
+        speedPill = speedOverlay
         mapCard.addView(speedOverlay)
 
         mapCard.addView(TextView(context).apply {
-            text = if (mapView is GoogleCockpitMap) "" else "© OpenStreetMap © CARTO"
+                typeface = CarType.regular(context)
+            text = when (mapView) {
+                is GoogleCockpitMap -> ""
+                is LibreCockpitMap -> "© OpenStreetMap © OpenFreeMap"
+                else -> "© OpenStreetMap"
+            }
             setTextColor(Color.parseColor("#7F8EA3"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f) // map credit, not meant for the driver
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
                 setMargins(0, 0, dp(12f), dp(3f))
             }
         })
+        // ---- Navigation and search results, above everything else on the map
+        navBanner = NavBannerView(kit, isAr)
+        mapCard.addView(navBanner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(10f), dp(10f), dp(10f), 0) })
+        navBar = NavBarView(
+            kit, isAr,
+            onStart = {
+                dev.drivebridge.app.nav.Navigator.go()
+                liveMapView.resumeFollow()
+            },
+            onStop = { dev.drivebridge.app.nav.Navigator.stop() },
+        )
+        mapCard.addView(navBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(10f), 0, dp(10f), dp(10f)) })
+        placesList = PlacesListView(
+            kit, isAr,
+            onPick = { if (it.kind != null) driveTo(it) else routeTo(it.lat, it.lng, it.name, settingsProvider().language == AppLanguage.AR) },
+            onClose = { placesList.hide() },
+        )
+        mapCard.addView(placesList, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(dp(10f), dp(78f), dp(10f), dp(10f)) })
+
         // ---- Widgets column: Now Playing over Drive (text follows the language)
         val sideCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -702,7 +830,9 @@ class InfotainmentDashboardView(
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
         sideCol.addView(buildMediaCard(isAr))
-        sideCol.addView(buildStatusCard(isAr))
+        driveCard = buildStatusCard(isAr)
+        sideCol.addView(driveCard)
+        widgetsColumn = sideCol
         // The map always sits next to the side bar, closest to the driver.
         if (railRight) {
             cockpitContainer.addView(sideCol)
@@ -713,133 +843,30 @@ class InfotainmentDashboardView(
         }
     }
 
-    /** CarPlay "Now Playing" widget. */
-    private fun buildMediaCard(isAr: Boolean): LinearLayout {
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glassBg(this, 24f)
-            setPadding(dp(14f), dp(12f), dp(14f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                bottomMargin = uiScale.spacingPx
-            }
+    private fun buildMediaCard(isAr: Boolean): View {
+        val tiles = webApps.filter { it.pkg != "com.google.android.apps.youtube.music" }.map { w ->
+            NowPlayingCard.Launcher(appIcon(w.pkg, null) ?: glyphTile(w.color, w.glyph), if (isAr) w.labelAr else w.labelEn) { openWebApp(w) }
+        } + NowPlayingCard.Launcher(glyphTile("#FF6B35", R.drawable.ic_pd_radio), if (isAr) "الراديو" else "Radio") { selectTab(InfotainmentTab.MEDIA) }
+        mediaCard = NowPlayingCard(
+            kit, isAr,
+            onPrevious = { if (radioMode()) dev.drivebridge.app.radio.RadioEngine.previous() else mediaController.previous() },
+            onPlayPause = { if (radioMode()) dev.drivebridge.app.radio.RadioEngine.togglePlay() else if (mediaController.state.value.isPlaying) mediaController.pause() else mediaController.play(::openPhoneApp) },
+            onNext = { if (radioMode()) dev.drivebridge.app.radio.RadioEngine.next() else mediaController.next() },
+            onVolume = { raise -> changeVolume(raise) },
+            volumeText = { volumePercent() },
+            onOpen = { selectTab(InfotainmentTab.MEDIA) },
+            onNextSource = {
+                val m = mediaController.state.value
+                if (!radioMode() && m.sessions.size > 1) mediaController.switchSession((m.activeIndex + 1) % m.sessions.size)
+            },
+            onSwipe = { switchSource() },
+            launchers = tiles,
+        )
+        // As tall as its content; the drive card below takes the rest.
+        mediaCard.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = uiScale.spacingPx
         }
-        // Source switch: the phone's media apps, or the built-in internet radio.
-        mediaSourceSeg = kit.segmented(
-            listOf(if (isAr) "ميديا الموبايل" else "Phone", if (isAr) "راديو" else "Radio"),
-            { if (dev.drivebridge.app.dashboard.DashboardPrefs.current.mediaSourceRadio) 1 else 0 },
-        ) { i -> dev.drivebridge.app.dashboard.DashboardPrefs.update { it.copy(mediaSourceRadio = i == 1) } }
-        // Kept for state, not shown: the card is short; the switch lives on the Media screen and in Settings.
-        mediaSourceSeg.visibility = View.GONE
-        val top = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        ivAlbumArt = ImageView(context).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = roundedBg(Cp.CARD_2, dpF(12f))
-            clipToOutline = true
-            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            setOnClickListener { if (dev.drivebridge.app.dashboard.DashboardPrefs.current.mediaSourceRadio) selectTab(InfotainmentTab.MEDIA) else openMusic(isAr) }
-        }
-        top.addView(ivAlbumArt, LinearLayout.LayoutParams(dp(64f), dp(64f)).apply { marginEnd = dp(12f) })
-        val meta = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        tvMediaTitle = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvMediaArtist = TextView(context).apply {
-            setTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvMediaApp = TextView(context).apply {
-            setTextColor(Color.parseColor(Cp.GREEN))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            maxLines = 1
-        }
-        meta.addView(tvMediaTitle)
-        meta.addView(tvMediaArtist)
-        meta.addView(tvMediaApp)
-        top.addView(meta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(top)
-
-        pbMediaProgress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#48484A"))
-            layoutDirection = View.LAYOUT_DIRECTION_LTR // playback progress never mirrors
-        }
-        card.addView(pbMediaProgress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(4f)).apply {
-            topMargin = dp(6f)
-            bottomMargin = dp(4f)
-        })
-
-        // vol- · prev · play · next · vol+ — transport controls keep LTR order in every language
-        // (Material RTL guidance: playback direction is not reading direction).
-        val controls = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-        }
-        mediaSourcesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        tvVolume = TextView(context).apply {
-            setTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
-            setOnClickListener { changeVolume(true) }
-            setOnLongClickListener { changeVolume(false); true }
-        }
-        // prev · play · next, centred and never mirrored; they drive the radio in radio mode.
-        btnMediaPrev = roundIconButton(R.drawable.ic_pd_prev, null, Color.WHITE, 46f) {
-            if (radioMode()) dev.drivebridge.app.radio.RadioEngine.previous() else mediaController.previous()
-        }
-        btnMediaPlayPause = roundIconButton(R.drawable.ic_pd_play, "#FFFFFF", Color.BLACK, 52f) {
-            if (radioMode()) dev.drivebridge.app.radio.RadioEngine.togglePlay() else mediaController.playPause()
-        }
-        btnMediaNext = roundIconButton(R.drawable.ic_pd_next, null, Color.WHITE, 46f) {
-            if (radioMode()) dev.drivebridge.app.radio.RadioEngine.next() else mediaController.next()
-        }
-        controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        controls.addView(btnMediaPrev)
-        controls.addView(btnMediaPlayPause, LinearLayout.LayoutParams(dp(52f), dp(52f)).apply { setMargins(dp(14f), 0, dp(14f), 0) })
-        controls.addView(btnMediaNext)
-        controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        card.addView(controls)
-
-        // Start: phone media sources (or a live equaliser for radio). End: volume  −  speaker 33%  +
-        val bottom = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        mediaEq = EqualizerBarsView(context).apply { visibility = View.GONE }
-        bottom.addView(mediaEq, LinearLayout.LayoutParams(dp(24f), dp(16f)).apply { marginEnd = dp(8f) })
-        bottom.addView(mediaSourcesRow, LinearLayout.LayoutParams(0, dp(26f), 1f))
-        val volGroup = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = roundedBg("#26FFFFFF", dpF(18f))
-        }
-        volGroup.addView(roundIconButton(R.drawable.ic_pd_vol_down, null, Color.WHITE, 36f) { changeVolume(false) })
-        volGroup.addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_pd_speaker)
-            setColorFilter(Color.parseColor(Cp.TEXT_2))
-        }, LinearLayout.LayoutParams(dp(14f), dp(14f)).apply { marginEnd = dp(3f) })
-        tvVolume.setTextColor(Color.WHITE)
-        tvVolume.minWidth = dp(36f)
-        tvVolume.fontFeatureSettings = "tnum"
-        volGroup.addView(tvVolume)
-        volGroup.addView(roundIconButton(R.drawable.ic_pd_vol_up, null, Color.WHITE, 36f) { changeVolume(true) })
-        bottom.addView(volGroup)
-        card.addView(bottom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(6f)
-        })
-        return card
+        return mediaCard
     }
 
     /**
@@ -851,8 +878,8 @@ class InfotainmentDashboardView(
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = glassBg(this, 24f)
-            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.3f)
+            setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         // Header
         val head = LinearLayout(context).apply {
@@ -862,24 +889,26 @@ class InfotainmentDashboardView(
         head.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_emblem) }, LinearLayout.LayoutParams(dp(24f), dp(24f)).apply { marginEnd = dp(8f) })
         val brand = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(TextView(context).apply {
+                typeface = CarType.regular(context)
             text = "SAGA"
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             letterSpacing = 0.18f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = CarType.bold(context)
         })
         tvBrandSub = TextView(context).apply {
+                typeface = CarType.regular(context)
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             setTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         brand.addView(tvBrandSub)
         head.addView(brand, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         speedLimitBadge = SpeedLimitBadgeView(context)
-        head.addView(speedLimitBadge, LinearLayout.LayoutParams(dp(44f), dp(44f)))
+        head.addView(speedLimitBadge.asLimitButton(), LinearLayout.LayoutParams(dp(56f), dp(56f)))
         card.addView(head)
 
         // Body: dial | stats, equal heights
@@ -887,27 +916,69 @@ class InfotainmentDashboardView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        speedGaugeView = LiveSpeedGaugeView(context)
-        body.addView(speedGaugeView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.1f))
+        speedGaugeView = LiveSpeedGaugeView(context).asRadarButton()
+        body.addView(speedGaugeView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         val stats = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        tvTileTemp = statTile(stats, if (isAr) "الجو" else "Outside")
+        tvTileTemp = statTile(stats, if (isAr) "الطقس" else "Outside")
+        // With larger text only two tiles fit; the weather is also by the clock.
+        if (resources.configuration.fontScale > 1.05f) (tvTileTemp.parent as View).visibility = GONE
         tvTileTrip = statTile(stats, if (isAr) "الرحلة" else "Trip")
-        tvTileBattery = statTile(stats, if (isAr) "البطارية" else "Battery")
-        body.addView(stats, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(10f) })
-        card.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(8f), 0, dp(8f)) })
+        tvTileBattery = statTile(stats, if (isAr) "الشحن" else "Battery")
+        body.addView(stats, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.2f).apply { marginStart = dp(4f) })
+        card.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(2f), 0, dp(6f)) })
 
         // Footer: drive status
         tvDriveStatus = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = CarType.bold(context)
             gravity = Gravity.CENTER
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             background = roundedBg("#1AFFFFFF", dpF(14f))
-            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            includeFontPadding = false
+            setPadding(dp(10f), dp(4f), dp(10f), dp(5f))
+            setOnClickListener { if (NotificationBridge.call.value != null) callShownUntil = System.currentTimeMillis() + CALL_SHOW_MS }
         }
         card.addView(tvDriveStatus, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         return card
+    }
+
+    /** Long-press the speed the moment a camera is passed: it is saved here, with Undo. */
+    private fun <T : View> T.asRadarButton(): T = apply {
+        val ar = kitArabic()
+        contentDescription = if (ar) "السرعة، اضغط مطولًا لحفظ رادار هنا" else "Speed, long-press to save a camera here"
+        setOnClickListener { showTransientBanner(if (ar) "اضغط مطولًا على السرعة لحفظ رادار هنا" else "Long-press the speed to save a camera here", durationMs = 3_500L) }
+        setOnLongClickListener { saveRadarHere(); true }
+    }
+
+    private fun saveRadarHere() {
+        val engine = dev.drivebridge.app.safety.RoadSafetyEngine
+        if (!engine.markRadarHere()) return showTransientBanner(if (kitArabic()) "في انتظار إشارة GPS أولًا" else "Waiting for a GPS fix first")
+        val id = engine.userPoints().lastOrNull()?.id ?: return
+        showBanner(if (kitArabic()) "تم حفظ رادار هنا" else "Camera saved here", 8_000L, BannerAction(if (kitArabic()) "تراجع" else "Undo") { engine.deleteUserPoint(id) })
+    }
+
+    private fun SpeedLimitBadgeView.asLimitButton() = apply {
+        contentDescription = if (settingsProvider().language == AppLanguage.AR) "تصحيح حد السرعة" else "Correct the speed limit"
+        setOnClickListener {
+            if (System.currentTimeMillis() < limitEditUntil) editLimit()
+            else showTransientBanner(if (kitArabic()) "اضغط مطولًا على العلامة لتصحيح حد السرعة" else "Long-press the sign to correct the limit", durationMs = 3_500L)
+        }
+        setOnLongClickListener { editLimit(); true }
+    }
+
+    /** Starts with a long press; for a few seconds each tap then goes to the next value. Undo brings back the first one. */
+    private fun editLimit() {
+        val engine = dev.drivebridge.app.safety.RoadSafetyEngine
+        val now = System.currentTimeMillis()
+        if (now >= limitEditUntil) engine.beginLimitEdit()
+        limitEditUntil = now + 8_000L
+        showBanner(engine.correctLimit(), 8_000L, BannerAction(if (kitArabic()) "تراجع" else "Undo") {
+            limitEditUntil = 0L
+            engine.undoLimitEdit()
+        })
     }
 
     /** One stat tile: label on the start side, value on the end side, same height as its siblings. */
@@ -916,26 +987,30 @@ class InfotainmentDashboardView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg("#1AFFFFFF", dpF(12f))
-            setPadding(dp(12f), 0, dp(12f), 0)
+            setPadding(dp(9f), 0, dp(9f), 0)
         }
         tile.addView(TextView(context).apply {
+                typeface = CarType.regular(context)
             text = label
+            includeFontPadding = false
             setTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             maxLines = 1
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val v = TextView(context).apply {
+                typeface = CarType.regular(context)
             text = "--"
+            includeFontPadding = false
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            typeface = CarType.bold(context)
             fontFeatureSettings = "tnum"
             maxLines = 1
         }
         tile.addView(v)
         parent.addView(tile, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-            topMargin = dp(3f)
-            bottomMargin = dp(3f)
+            topMargin = dp(2f)
+            bottomMargin = dp(2f)
         })
         return v
     }
@@ -974,20 +1049,25 @@ class InfotainmentDashboardView(
         )
 
     /** Opens a streaming site inside the car dashboard (web app), not on the phone. */
-    private fun openWebApp(app: WebApp, isAr: Boolean) {
-        val s = settingsProvider()
-        val t = telemetryRepository.state.value
-        val unlocked = dev.drivebridge.app.dashboard.DashboardPrefs.current.youtubeUnlock
-        if (app.isVideo && !unlocked && s.drivingSafetyVideoLock && t.speedKmh > s.drivingSafetySpeedKmh) {
-            showTransientBanner(
-                if (isAr) "سلامة القيادة: الفيديو بيشتغل والعربية واقفة بس (تقدر تغيّرها من الإعدادات)"
-                else "Driving safety: video only while parked (change it in Settings)",
-            )
+    private fun openWebApp(app: WebApp) {
+        if (app.isVideo && videoLocked()) {
+            showVideoLocked()
             return
         }
         ensureBrowser().open(app.url, desktop = app.desktopSite)
         selectTab(InfotainmentTab.BROWSER)
     }
+
+    private fun videoLocked(): Boolean {
+        val s = settingsProvider()
+        return !dev.drivebridge.app.dashboard.DashboardPrefs.current.youtubeUnlock &&
+            s.drivingSafetyVideoLock && telemetryRepository.state.value.speedKmh > s.drivingSafetySpeedKmh
+    }
+
+    private fun showVideoLocked() = showTransientBanner(
+        if (settingsProvider().language == AppLanguage.AR) "سلامة القيادة: يعمل الفيديو عند توقف السيارة فقط (يمكن تغيير ذلك من الإعدادات)"
+        else "Driving safety: video only while parked (change it in Settings)",
+    )
 
     /** Home / Work chips: show the saved place on the map with the straight-line distance. */
     private fun goSaved(home: Boolean) {
@@ -995,26 +1075,47 @@ class InfotainmentDashboardView(
         val p = dev.drivebridge.app.dashboard.DashboardPrefs.current
         val lat = if (home) p.homeLat else p.workLat
         val lng = if (home) p.homeLng else p.workLng
-        val name = if (home) (if (isAr) "البيت" else "Home") else (if (isAr) "الشغل" else "Work")
+        val name = if (home) (if (isAr) "المنزل" else "Home") else (if (isAr) "العمل" else "Work")
         if (lat == null || lng == null) {
             showTransientBanner(
-                if (isAr) "اضغط مطوّل على «$name» وإنت هناك عشان تحفظ المكان"
-                else "Long-press \"$name\" while you are there to save it",
+                if (isAr) "حدّد «$name» من الهاتف: لوحة القيادة ثم الأماكن، أو اضغط مطولًا وأنت هناك"
+                else "Set \"$name\" on the phone (Dashboard, Places), or long-press while you are there",
             )
             return
         }
         selectTab(InfotainmentTab.COCKPIT)
-        liveMapView.showPin(lat, lng, name)
-        val t = telemetryRepository.state.value
-        val cLat = t.latitude
-        val cLng = t.longitude
-        if (cLat != null && cLng != null) {
-            val km = dev.drivebridge.app.safety.RoadSafetyEngine.haversine(cLat, cLng, lat, lng) / 1000.0
-            showTransientBanner(
-                if (isAr) String.format(Locale.US, "%s: %.1f كم في خط مستقيم", name, km)
-                else String.format(Locale.US, "%s: %.1f km away", name, km),
-            )
+        if (telemetryRepository.state.value.latitude == null) {
+            waitingFor = home // starts by itself with the first GPS fix
+            liveMapView.showPin(lat, lng, name)
+            showTransientBanner(if (isAr) "تبدأ الملاحة إلى «$name» فور وصول إشارة GPS" else "Navigation to \"$name\" starts with the first GPS signal")
+            return
         }
+        waitingFor = null
+        liveMapView.showPin(lat, lng, name)
+        dev.drivebridge.app.nav.Navigator.preview(lat, lng, name, drive = true)
+        syncUi()
+    }
+
+    /** A fuel station, garage or café the driver picked: no second tap to start. */
+    private fun driveTo(p: Poi) {
+        placesList.hide()
+        waitingFor = null
+        liveMapView.showPin(p.lat, p.lng, p.name)
+        dev.drivebridge.app.nav.Navigator.preview(p.lat, p.lng, p.name, drive = true)
+        syncUi()
+    }
+
+    /** Shows the place and loads a route to it; the driver starts it from the bar at the bottom. */
+    private fun routeTo(lat: Double, lng: Double, name: String, isAr: Boolean) {
+        waitingFor = null
+        if (telemetryRepository.state.value.latitude == null) {
+            liveMapView.showPin(lat, lng, name)
+            showTransientBanner(if (isAr) "في انتظار إشارة GPS لحساب المسار" else "Waiting for GPS to find a route")
+            return
+        }
+        liveMapView.showPin(lat, lng, name)
+        dev.drivebridge.app.nav.Navigator.preview(lat, lng, name)
+        syncUi()
     }
 
     private fun saveHere(home: Boolean) {
@@ -1023,23 +1124,43 @@ class InfotainmentDashboardView(
         val lat = t.latitude
         val lng = t.longitude
         if (lat == null || lng == null) {
-            showTransientBanner(if (isAr) "مستني إشارة GPS الأول" else "Waiting for a GPS fix first")
+            showTransientBanner(if (isAr) "في انتظار إشارة GPS أولًا" else "Waiting for a GPS fix first")
             return
         }
-        dev.drivebridge.app.dashboard.DashboardPrefs.update {
-            if (home) it.copy(homeLat = lat, homeLng = lng) else it.copy(workLat = lat, workLng = lng)
+        fun save() {
+            dev.drivebridge.app.dashboard.DashboardPrefs.update { it.withPlace(home, lat, lng, "") }
+            showTransientBanner(
+                if (home) (if (isAr) "تم حفظ موقع المنزل" else "Home saved") else (if (isAr) "تم حفظ موقع العمل" else "Work saved"),
+            )
         }
-        showTransientBanner(
-            if (home) (if (isAr) "اتحفظ مكان البيت" else "Home saved") else (if (isAr) "اتحفظ مكان الشغل" else "Work saved"),
+        val p = dev.drivebridge.app.dashboard.DashboardPrefs.current
+        if ((if (home) p.homeLat else p.workLat) == null) return save()
+        // A long press happens by accident on a moving car: never replace a saved place without asking.
+        val name = if (home) (if (isAr) "المنزل" else "Home") else (if (isAr) "العمل" else "Work")
+        showBanner(
+            if (isAr) "استبدال موقع «$name» بمكانك الحالي؟" else "Replace \"$name\" with where you are?", 10_000L,
+            BannerAction(if (isAr) "استبدال" else "Replace") { save() },
         )
     }
 
-    private fun openMusic(isAr: Boolean) {
-        val media = mediaController.state.value
-        if (media.hasActiveSession && media.packageName.isNotBlank()) {
-            webApps.firstOrNull { it.pkg == media.packageName }?.let { openWebApp(it, isAr); return }
+    /** Phone media or radio on the card; what was playing hands over to the other one. */
+    private fun switchSource() {
+        val toRadio = !radioMode()
+        val radio = dev.drivebridge.app.radio.RadioEngine
+        val playing = if (toRadio) mediaController.state.value.isPlaying else radio.state.value.isPlaying
+        dev.drivebridge.app.dashboard.DashboardPrefs.update { it.copy(mediaSourceRadio = toRadio) }
+        if (playing && toRadio) {
+            mediaController.pause()
+            if (!radio.state.value.isPlaying) radio.togglePlay()
+        } else if (playing) {
+            radio.pause()
+            mediaController.play(::openPhoneApp)
         }
-        openWebApp(webApps[1], isAr)
+        syncUi()
+    }
+
+    private fun openPhoneApp(pkg: String) {
+        onLaunchApp(pkg, true)
     }
 
     private fun musicIcon(): android.graphics.drawable.Drawable? =
@@ -1055,45 +1176,110 @@ class InfotainmentDashboardView(
         etMapSearch.setText(query)
         selectTab(InfotainmentTab.COCKPIT)
         Thread {
-            val hit = runCatching {
-                @Suppress("DEPRECATION")
-                android.location.Geocoder(context, if (isAr) Locale("ar") else Locale.getDefault())
-                    .getFromLocationName(query, 1)?.firstOrNull()
-            }.getOrNull()
+            val t = telemetryRepository.state.value
+            val found = runCatching { dev.drivebridge.app.nav.Places.search(query, t.latitude, t.longitude) }
+            // The phone's own geocoder knows some addresses the map does not.
+            val hits = found.getOrNull().orEmpty().ifEmpty {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    android.location.Geocoder(context, if (isAr) Locale("ar") else Locale.getDefault()).getFromLocationName(query, 3)
+                        ?.map { Poi(it.featureName ?: query, it.latitude, it.longitude, null, it.getAddressLine(0).orEmpty()) }
+                }.getOrNull().orEmpty()
+            }
             mainHandler.post {
-                if (hit != null) {
-                    liveMapView.showPin(hit.latitude, hit.longitude, query)
-                    showTransientBanner(if (isAr) "على الخريطة: $query" else "On the map: $query")
-                } else {
-                    showTransientBanner(if (isAr) "مالقيتش «$query». جرّب اسم أوضح." else "Couldn't find \"$query\". Try a clearer name.")
+                when {
+                    hits.size == 1 -> routeTo(hits[0].lat, hits[0].lng, hits[0].name, isAr)
+                    hits.isNotEmpty() -> showPlaces(query, hits)
+                    found.isFailure -> showTransientBanner(if (isAr) "تعذر البحث، تحقق من الإنترنت" else "Search failed, check the internet")
+                    else -> showTransientBanner(if (isAr) "لم يُعثر على «$query». جرّب اسمًا أوضح." else "Couldn't find \"$query\". Try a clearer name.")
                 }
             }
         }.start()
     }
 
-    private fun showNearby(kind: PoiKind) {
+    private fun showNearby(kind: PoiKind, startNearest: Boolean = false) {
         val isAr = settingsProvider().language == AppLanguage.AR
         val t = telemetryRepository.state.value
         val lat = t.latitude
         val lng = t.longitude
         if (lat == null || lng == null) {
-            showTransientBanner(if (isAr) "مستني إشارة GPS الأول" else "Waiting for a GPS fix first")
+            showTransientBanner(if (isAr) "في انتظار إشارة GPS أولًا" else "Waiting for a GPS fix first")
             return
         }
-        showTransientBanner(if (isAr) "بدوّر على ${kind.labelAr}…" else "Looking for ${kind.labelEn}…", durationMs = 2_500L)
-        nearbyPlaces.findNearby(lat, lng, kind) { list ->
+        showTransientBanner(if (isAr) "جارٍ البحث عن ${kind.labelAr}…" else "Looking for ${kind.labelEn}…", durationMs = 12_000L)
+        Thread {
+            val found = runCatching { dev.drivebridge.app.nav.Places.nearby(lat, lng, kind) }
             mainHandler.post {
-                liveMapView.setPois(list)
-                val first = list.firstOrNull()
-                showTransientBanner(
-                    when {
-                        first == null -> if (isAr) "مفيش نتايج قريبة" else "Nothing nearby"
-                        isAr -> "أقرب ${kind.labelAr}: ${first.name} (${list.size} على الخريطة)"
-                        else -> "Nearest: ${first.name} (${list.size} on the map)"
-                    },
-                )
+                val list = found.getOrNull()
+                when {
+                    list == null -> showTransientBanner(if (isAr) "تعذر البحث، تحقق من الإنترنت" else "Search failed, check the internet")
+                    list.isEmpty() -> showTransientBanner(if (isAr) "لا توجد نتائج في نطاق 10 كم" else "Nothing within 10 km")
+                    else -> {
+                        showTransientBanner("", durationMs = 0L)
+                        if (startNearest) driveTo(list.first())
+                        else showPlaces(if (isAr) kind.labelAr else kind.labelEn, list)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun showPlaces(heading: String, list: List<Poi>) {
+        val t = telemetryRepository.state.value
+        liveMapView.setPois(list)
+        placesList.show(heading, list, t.latitude, t.longitude)
+    }
+
+    private fun centerMap() {
+        placesList.hide()
+        if (dev.drivebridge.app.nav.Navigator.state.value.phase == dev.drivebridge.app.nav.NavPhase.IDLE) liveMapView.recenter() else liveMapView.resumeFollow()
+    }
+
+    /** Map over the whole screen: hides the dock and the widgets. The same button or Back leaves it. */
+    private fun setMapFullscreen(on: Boolean) {
+        if (mapFullscreen == on) return
+        mapFullscreen = on
+        dockRow.visibility = if (on) View.GONE else View.VISIBLE
+        widgetsColumn.visibility = if (on) View.GONE else View.VISIBLE
+        btnFullscreen.setImageResource(if (on) R.drawable.ic_pd_fullscreen_exit else R.drawable.ic_pd_fullscreen)
+        val isAr = settingsProvider().language == AppLanguage.AR
+        btnFullscreen.contentDescription = if (on) (if (isAr) "الخروج من ملء الشاشة" else "Exit full screen") else (if (isAr) "ملء الشاشة" else "Full screen")
+    }
+
+    private fun bindNavigation() {
+        val nav = dev.drivebridge.app.nav.Navigator.state.value
+        navBanner.bind(nav)
+        navBar.bind(nav)
+        val idle = nav.phase == dev.drivebridge.app.nav.NavPhase.IDLE
+        val driving = nav.phase == dev.drivebridge.app.nav.NavPhase.DRIVING
+        searchPill.visibility = if (driving) View.INVISIBLE else View.VISIBLE
+        chipsBar.visibility = if (idle) View.VISIBLE else View.INVISIBLE
+        (speedPill.layoutParams as LayoutParams).let { lp ->
+            // While a route is shown the bars own the top and bottom: speed moves to the free corner above the trip bar.
+            val g = if (driving) Gravity.BOTTOM or Gravity.START else Gravity.TOP or Gravity.START
+            if (lp.gravity != g) {
+                lp.gravity = g
+                lp.topMargin = if (driving) 0 else dp(80f)
+                lp.bottomMargin = if (driving) dp(100f) else 0
+                lp.marginStart = dp(12f)
+                speedPill.layoutParams = lp
             }
         }
+        (mapControls.layoutParams as LayoutParams).let { lp ->
+            val bottom = dp(if (idle) 90f else 98f)
+            if (lp.bottomMargin != bottom) {
+                lp.bottomMargin = bottom
+                mapControls.layoutParams = lp
+                for (i in 2 until mapControls.childCount) mapControls.getChildAt(i).visibility = if (idle) View.VISIBLE else View.GONE
+            }
+        }
+        if (nav.route !== drawnRoute) {
+            drawnRoute = nav.route
+            liveMapView.showRoute(nav.route?.points.orEmpty(), frame = !driving)
+            if (nav.route == null && drawnPhase != dev.drivebridge.app.nav.NavPhase.IDLE && idle) liveMapView.recenter()
+        }
+        if (driving && drawnPhase != dev.drivebridge.app.nav.NavPhase.DRIVING) liveMapView.resumeFollow()
+        drawnPhase = nav.phase
     }
 
     private fun startVoiceSearch() {
@@ -1102,12 +1288,33 @@ class InfotainmentDashboardView(
         voiceDictation.startListening(
             arabicLocale = isAr,
             onListeningChanged = { listening ->
-                if (listening) showTransientBanner(if (isAr) "بسمعك… قول اسم المكان" else "Listening… say a place", durationMs = 4_000L)
+                if (listening) showTransientBanner(if (isAr) "جارٍ الاستماع… قل اسم مكان، أو «أقرب محطة وقود»، أو «اتصل بأحمد»" else "Listening… say a place, nearest fuel, or call Ahmed", durationMs = 5_000L)
             },
             onPartialResult = { partial -> etMapSearch.setText(partial) },
-            onFinalResult = { text -> searchDestination(text) },
+            onFinalResult = { text -> obey(text, isAr) },
             onError = { err -> showTransientBanner(err) },
         )
+    }
+
+    private fun obey(said: String, isAr: Boolean) {
+        if (said.isBlank()) return
+        etMapSearch.setText("")
+        val radio = dev.drivebridge.app.radio.RadioEngine
+        val stations = (radio.state.value.favorites + radio.presets).distinctBy { it.id }
+        when (val c = dev.drivebridge.app.nav.VoiceCommands.parse(said, stations.map { it.name })) {
+            is VoiceCommand.Saved -> goSaved(c.home)
+            is VoiceCommand.Nearest -> showNearby(c.kind, startNearest = true)
+            is VoiceCommand.Radio -> if (c.station != null) radio.play(stations[c.station]) else if (!radio.state.value.isPlaying) radio.togglePlay()
+            is VoiceCommand.Call -> {
+                selectTab(InfotainmentTab.PHONE)
+                phonePanel.find(c.name)
+                showTransientBanner(if (isAr) "اضغط زر الاتصال بجانب الاسم" else "Press the call button beside the name", durationMs = 4_000L)
+            }
+            VoiceCommand.RadarHere -> saveRadarHere()
+            VoiceCommand.StopRoute -> dev.drivebridge.app.nav.Navigator.stop()
+            VoiceCommand.AndroidAuto -> onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
+            is VoiceCommand.Search -> searchDestination(c.text)
+        }
     }
 
     // ------------------------------------------------------------------ icons
@@ -1171,9 +1378,10 @@ class InfotainmentDashboardView(
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }, LinearLayout.LayoutParams(dp(64f), dp(64f)))
             addView(TextView(context).apply {
+                typeface = CarType.regular(context)
                 text = label
                 setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -1189,7 +1397,7 @@ class InfotainmentDashboardView(
             selectTab(InfotainmentTab.COCKPIT)
         }
         webApps.forEach { w ->
-            list += carPlayTile(appIcon(w.pkg, null) ?: glyphTile(w.color, w.glyph), if (isAr) w.labelAr else w.labelEn) { openWebApp(w, isAr) }
+            list += carPlayTile(appIcon(w.pkg, null) ?: glyphTile(w.color, w.glyph), if (isAr) w.labelAr else w.labelEn) { openWebApp(w) }
         }
         list += carPlayTile(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile(Cp.BLUE, R.drawable.ic_pd_navigation), if (isAr) "أندرويد أوتو" else "Android Auto") {
             onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
@@ -1197,9 +1405,8 @@ class InfotainmentDashboardView(
         list += carPlayTile(glyphTile(Cp.GREEN, R.drawable.ic_pd_message), if (isAr) "الرسائل" else "Messages") {
             selectTab(InfotainmentTab.NOTIFICATIONS)
         }
-        val dialer = defaultDialerPackage()
-        list += carPlayTile(appIcon(dialer, null) ?: glyphTile(Cp.GREEN, R.drawable.ic_pd_phone), if (isAr) "الهاتف" else "Phone") {
-            handleAppTap(packageLabel(dialer, "Phone"), isAr)
+        list += carPlayTile(appIcon(defaultDialerPackage(), null) ?: glyphTile(Cp.GREEN, R.drawable.ic_pd_phone), if (isAr) "الهاتف" else "Phone") {
+            selectTab(InfotainmentTab.PHONE)
         }
         list += carPlayTile(appIcon(CHROME_PKG, null) ?: glyphTile(Cp.BLUE, R.drawable.ic_pd_search), if (isAr) "المتصفح" else "Browser") {
             ensureBrowser().ensureTab()
@@ -1232,33 +1439,25 @@ class InfotainmentDashboardView(
     private fun roundIconButton(res: Int, bg: String?, tint: String, sizeDp: Float, onClick: () -> Unit): ImageView =
         roundIconButton(res, bg, Color.parseColor(tint), sizeDp, onClick)
 
-    private fun chip(label: String, accent: String, onClick: () -> Unit): TextView =
-        TextView(context).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private fun chip(icon: Int, label: String, accent: String, onClick: () -> Unit): LinearLayout =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            maxLines = 1
-            background = glassBg(this, 19f, strong = true)
-            // Colour dot marks the place type (fuel green, service blue, café amber)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor(accent))
-                setSize(dp(9f), dp(9f))
-            }, null, null, null)
-            compoundDrawablePadding = dp(8f)
-            setPadding(dp(14f), 0, dp(14f), 0)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38f)).apply {
-                marginEnd = dp(6f)
-            }
+            background = glassBg(this, 20f, strong = true)
+            contentDescription = label
+            addView(ImageView(context).apply { setImageResource(icon); setColorFilter(Color.parseColor(accent)) }, LinearLayout.LayoutParams(dp(27f), dp(27f)))
+            addView(kit.text(label, 16f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; includeFontPadding = false; setPadding(0, dp(3f), 0, 0) })
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(3f), 0, dp(3f), 0) }
             setOnClickListener { onClick() }
         }
 
     /** Builds the Chrome-style browser the first time it is needed, under the overlays. */
     private fun ensureBrowser(): ChromeBrowserPanel {
         browser?.let { return it }
-        val b = ChromeBrowserPanel(kit, settingsProvider().language == AppLanguage.AR, keyboardController).apply {
+        val b = ChromeBrowserPanel(kit, settingsProvider().language == AppLanguage.AR, keyboardController, videoAllowed = {
+            if (videoLocked()) showVideoLocked()
+            !videoLocked()
+        }, onVideoFullscreen = { on -> dockRow.visibility = if (on) View.GONE else View.VISIBLE }, onMessage = { showTransientBanner(it) }).apply {
             visibility = View.GONE
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
@@ -1276,10 +1475,11 @@ class InfotainmentDashboardView(
 
         // Real-time App Filter Search Bar wired to global Arabic/English pop-up keyboard
         etAppsSearch = EditText(context).apply {
+                typeface = CarType.regular(context)
             hint = context.getString(R.string.car_apps_search_hint)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             inputType = InputType.TYPE_CLASS_TEXT
@@ -1342,8 +1542,9 @@ class InfotainmentDashboardView(
         }
         wrapper.addView(featured)
         appsCapabilityHint = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.parseColor(Cp.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setPadding(dp(8f), dp(10f), dp(8f), dp(2f))
         }
         appsGrid = GridLayout(context).apply {
@@ -1376,88 +1577,63 @@ class InfotainmentDashboardView(
      * Compact floating Heads-Up notification strip (max 84 dp tall, 2 lines max) positioned at the
      * top safe inset so it never obscures the speedometer or center map route.
      */
-    private fun buildHeadsUpOverlay() {
-        headsUpCard = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            background = glassBg(this, 18f, strong = true)
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-            layoutParams = LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                LayoutParams.WRAP_CONTENT,
-                Gravity.TOP,
-            ).apply {
-                setMargins(dp(4f), dp(4f), dp(4f), 0)
-            }
-        }
-        val textCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8f)
-            }
-        }
-        tvHeadsUpSender = TextView(context).apply {
-            setTextColor(Color.parseColor("#14E0C5"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvHeadsUpBody = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        textCol.addView(tvHeadsUpSender)
-        textCol.addView(tvHeadsUpBody)
-
-        headsUpQuickReplyRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        headsUpCard.addView(textCol)
-        headsUpCard.addView(headsUpQuickReplyRow)
-        contentPaneRoot.addView(headsUpCard)
-    }
-
     private fun buildSafetyBannerOverlay() {
         safetyBannerCard = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            background = roundedBg("#F22B1418", dpF(14f), strokeColor = "#F97316")
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            background = kit.floatingGlass(this, 22f)
+            elevation = dpF(10f)
+            setPadding(dp(18f), dp(8f), dp(8f), dp(8f))
             layoutParams = LayoutParams(
                 LayoutParams.MATCH_PARENT,
                 LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM,
             ).apply {
-                setMargins(dp(4f), 0, dp(4f), dp(4f))
+                setMargins(dp(8f), 0, dp(8f), dp(8f))
             }
         }
         tvSafetyBanner = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        btnSafetyPhoneFallback = compactButton(context.getString(R.string.car_open_on_phone)) {
-            val pkg = bannerFallbackPkg ?: return@compactButton
-            bannerFallbackPkg = null
-            safetyBannerCard.visibility = View.GONE
-            onLaunchApp(pkg, true)
-        }.apply { visibility = View.GONE }
-        val btnDismiss = compactButton("✕") {
-            activeBannerText = null
-            bannerFallbackPkg = null
-            safetyBannerCard.visibility = View.GONE
+        btnBannerAction = compactButton("") {
+            val action = bannerAction ?: return@compactButton
+            closeBanner()
+            action.run()
+        }.apply {
+            visibility = View.GONE
+            minHeight = dp(60f)
+            minimumHeight = dp(60f)
+            minWidth = dp(96f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
         }
+        val btnDismiss = kit.iconButton(R.drawable.ic_pd_close, 60f) { closeBanner() }.apply { contentDescription = if (kitArabic()) "إغلاق" else "Close" }
         safetyBannerCard.addView(tvSafetyBanner)
-        safetyBannerCard.addView(btnSafetyPhoneFallback)
+        safetyBannerCard.addView(btnBannerAction)
         safetyBannerCard.addView(btnDismiss)
         contentPaneRoot.addView(safetyBannerCard)
+    }
+
+    private fun kitArabic() = settingsProvider().language == AppLanguage.AR
+
+    private fun cancelReply() {
+        pendingReply?.let { mainHandler.removeCallbacks(it) }
+        pendingReply = null
+        reply = null
+        voiceTargetKey = null
+        voicePartialText = ""
+        voiceDictation.stop()
+        NotificationBridge.clearHeadsUp()
+        mainHandler.post { syncUi() }
+    }
+
+    private fun closeBanner() {
+        activeBannerText = null
+        bannerAction = null
+        safetyBannerCard.visibility = View.GONE
     }
 
     private fun selectTab(tab: InfotainmentTab) {
@@ -1472,8 +1648,12 @@ class InfotainmentDashboardView(
         notificationsContainer.visibility = vis(InfotainmentTab.NOTIFICATIONS)
         mediaPanel.visibility = vis(InfotainmentTab.MEDIA)
         settingsPanel.visibility = vis(InfotainmentTab.SETTINGS)
+        phonePanel.visibility = vis(InfotainmentTab.PHONE)
+        if (tab == InfotainmentTab.PHONE) phonePanel.find("")
+        if (tab != InfotainmentTab.COCKPIT) setMapFullscreen(false)
+        if (tab != InfotainmentTab.BROWSER) browser?.exitVideo()
         if (tab == InfotainmentTab.SETTINGS) settingsPanel.refresh()
-        if (tab == InfotainmentTab.MEDIA) mediaPanel.bind(dev.drivebridge.app.radio.RadioEngine.state.value)
+        if (tab == InfotainmentTab.MEDIA) mediaPanel.bind(dev.drivebridge.app.radio.RadioEngine.state.value, mediaController.state.value)
 
         dockTabItems.forEach { (t, item) -> styleDockActive(item, t == tab) }
         syncUi()
@@ -1491,6 +1671,8 @@ class InfotainmentDashboardView(
         val liveCar = liveCarStateProvider()
         val isAr = settings.language == AppLanguage.AR
 
+        checkNight()
+        if (videoLocked() && browser?.exitVideo() == true) showVideoLocked()
         applyBezelAndRailGeometry(railOnRight())
 
         // Effective speed combines car ECU (if reported) with fused GNSS+IMU telemetry.
@@ -1514,21 +1696,27 @@ class InfotainmentDashboardView(
         // 1. Top bar: clock, weather, alerts pill, notification badge
         tvClock.setIfChanged(telemetry.formattedTime)
         tvWeather.setIfChanged(telemetry.weather?.let { "${it.temperatureC.roundToInt()}°" } ?: "--°")
-        val issues = currentIssues(isAr)
+        if (System.currentTimeMillis() - issuesAt > 3_000L) { // asks the system, so not on every tick
+            issuesAt = System.currentTimeMillis()
+            issues = currentIssues(isAr)
+        }
+        alertsPill.contentDescription = issues.joinToString { it.second }
         alertsPill.visibility = if (issues.isEmpty()) View.GONE else View.VISIBLE
-        // The dock is narrow: show a count; tapping it reads the full list.
-        tvStatusPills.setIfChanged("! ${issues.size}")
+        // The dock is narrow: the first problem in one word; tapping it shows them all.
+        tvStatusPills.setIfChanged(issues.firstOrNull()?.first.orEmpty())
         val notifs = NotificationBridge.notifications.value
-        tvBellBadge.visibility = if (notifs.isEmpty()) View.GONE else View.VISIBLE
+        messagesPill.visibility = if (notifs.isEmpty()) View.GONE else View.VISIBLE
+        messagesPill.contentDescription = if (isAr) "الرسائل: ${notifs.size}" else "Messages: ${notifs.size}"
+        tvWeather.visibility = if (issues.isEmpty() && notifs.isEmpty()) View.VISIBLE else View.GONE
         tvBellBadge.setIfChanged(if (notifs.size > 9) "9+" else notifs.size.toString())
 
         // 2. Status card: brand line, speed limit, drive status, tiles
         tvBrandSub.setIfChanged(
             when {
-                telemetry.isDeadReckoning -> if (isAr) "تقدير حركة (بدون GPS)" else "Dead reckoning"
-                telemetry.hasGpsFix -> "GPS ±${telemetry.accuracyMeters.roundToInt()}${if (isAr) "م" else "m"}"
-                !telemetry.locationPermissionGranted -> if (isAr) "الموقع مقفول" else "Location off"
-                else -> if (isAr) "بدوّر على GPS…" else "Finding GPS…"
+                telemetry.isDeadReckoning -> if (isAr) "تقدير السرعة (بدون GPS)" else "Dead reckoning"
+                telemetry.hasGpsFix -> if (isAr) "دقة الموقع ${telemetry.accuracyMeters.roundToInt()} م" else "GPS ±${telemetry.accuracyMeters.roundToInt()}m"
+                !telemetry.locationPermissionGranted -> if (isAr) "الموقع متوقف" else "Location off"
+                else -> if (isAr) "جارٍ تحديد الموقع…" else "Finding GPS…"
             },
         )
         val lat = telemetry.latitude
@@ -1537,26 +1725,31 @@ class InfotainmentDashboardView(
         val road = dev.drivebridge.app.safety.RoadSafetyEngine.state.value
         tripMeters = road.tripMeters
         val limit = road.limitKmh
-        val over = limit != null && speedKmh > limit + 3
-        speedLimitBadge.limitKmh = limit
-        speedLimitBadge.overLimit = over
-        // Over the limit: the badge and speed readouts pulse red.
-        val pulse = if (over) (0.55f + 0.45f * kotlin.math.sin((System.currentTimeMillis() - pulseStart) / 170.0).toFloat()) else 1f
-        speedLimitBadge.alpha = pulse
-        mapLimitBadge.limitKmh = limit
-        mapLimitBadge.overLimit = over
-        mapLimitBadge.alpha = pulse
+        val over = road.overLimit
+        val guessed = road.limitSource == dev.drivebridge.app.safety.LimitSource.ESTIMATE
+        listOf(speedLimitBadge, mapLimitBadge).forEach {
+            it.limitKmh = limit
+            it.estimated = guessed
+            it.overLimit = over
+        }
+        overspeedFrame.active = over
         mapSpeedTv.setIfChanged("$displaySpeed")
         mapSpeedTv.setTextColor(if (over) Color.parseColor(dev.drivebridge.app.dashboard.Tokens.DANGER) else Color.WHITE)
-        radarBanner.bind(road)
+        val ongoing = NotificationBridge.call.value?.takeIf { !it.ringing }
         tvDriveStatus.setIfChanged(
             when {
                 over -> if (isAr) "خفّف السرعة: الحد $limit" else "Slow down: limit $limit"
-                speedKmh < 3 -> if (isAr) "العربية واقفة" else "Parked"
-                else -> if (isAr) "مسار القيادة آمن" else "Driving safely"
+                ongoing != null -> (if (isAr) "مكالمة: " else "Call: ") + "\u2068${ongoing.name}\u2069 · " + callClock(System.currentTimeMillis() - ongoing.sinceMs)
+                speedKmh < 3 -> if (isAr) "السيارة متوقفة" else "Parked"
+                road.roadName.isNotBlank() -> road.roadName
+                else -> if (isAr) "قيادة آمنة" else "Driving safely"
             },
         )
-        tvDriveStatus.setTextColor(Color.parseColor(if (over) Pd.RED else Pd.TEXT_2))
+        if (over != driveStatusOver) {
+            driveStatusOver = over
+            tvDriveStatus.setTextColor(Color.parseColor(if (over) "#FFFFFF" else Pd.TEXT_2))
+            tvDriveStatus.background = roundedBg(if (over) "#C4001A" else "#1AFFFFFF", dpF(14f))
+        }
         tvTileTemp.setIfChanged(telemetry.weather?.let { "${it.temperatureC.roundToInt()}°" } ?: "--")
         tvTileTrip.setIfChanged(
             if (tripMeters < 1000) "${tripMeters.roundToInt()} ${if (isAr) "م" else "m"}"
@@ -1574,11 +1767,18 @@ class InfotainmentDashboardView(
             headlampsOn = liveCar.headlampsOn,
             isArabic = isAr,
         )
-        liveMapView.updateLocation(telemetry, isAr)
+        liveMapView.updateLocation(dev.drivebridge.app.safety.RoadSafetyEngine.onRoad(telemetry), isAr)
+        bindNavigation()
+        waitingFor?.let { home ->
+            if (telemetry.latitude != null) {
+                waitingFor = null
+                goSaved(home)
+            }
+        }
 
         // 4. Media card (phone media or internet radio) + media screen
         bindMediaCard(media, isAr)
-        if (activeTab == InfotainmentTab.MEDIA) mediaPanel.bind(dev.drivebridge.app.radio.RadioEngine.state.value)
+        if (activeTab == InfotainmentTab.MEDIA) mediaPanel.bind(dev.drivebridge.app.radio.RadioEngine.state.value, mediaController.state.value)
 
         // 5. Active drawers
         if (activeTab == InfotainmentTab.APPS) {
@@ -1593,33 +1793,77 @@ class InfotainmentDashboardView(
             )
         }
 
-        // 6. Compact Heads-up notification banner (hidden while keyboard is active)
-        bindHeadsUp(
-            if (keyboardController.state.value.isVisible) null else NotificationBridge.latestHeadsUp.value,
-            settings,
-            isAr,
-        )
+        // 6. A call or a new message takes the drive card's place for a while (messages not over the keyboard or their own screen)
+        bindAlertCard()
 
         // 7. Safety / Multi-display transient banner
         val now = System.currentTimeMillis()
         if (activeBannerText != null && now < bannerExpireAtMs && !keyboardController.state.value.isVisible) {
             safetyBannerCard.visibility = View.VISIBLE
             tvSafetyBanner.text = activeBannerText
-            btnSafetyPhoneFallback.visibility = if (bannerFallbackPkg != null) View.VISIBLE else View.GONE
+            btnBannerAction.visibility = if (bannerAction != null) View.VISIBLE else View.GONE
+            bannerAction?.let { btnBannerAction.setIfChanged(it.label) }
         } else if (media.lastSafetyPausedApp != null && !keyboardController.state.value.isVisible) {
             safetyBannerCard.visibility = View.VISIBLE
             tvSafetyBanner.text = if (isAr) {
-                "سلامة القيادة: تم إيقاف ${media.lastSafetyPausedApp} تلقائياً لتجاوز السرعة ${settings.drivingSafetySpeedKmh} كم/س"
+                "سلامة القيادة: تم إيقاف ${media.lastSafetyPausedApp} تلقائيًا لتجاوز السرعة ${settings.drivingSafetySpeedKmh} كم/س"
             } else {
                 "Driving Safety: Paused ${media.lastSafetyPausedApp} above ${settings.drivingSafetySpeedKmh} km/h"
             }
-            btnSafetyPhoneFallback.visibility = View.GONE
+            btnBannerAction.visibility = View.GONE
         } else {
             if (activeBannerText != null && now >= bannerExpireAtMs) {
                 activeBannerText = null
-                bannerFallbackPkg = null
+                bannerAction = null
             }
             safetyBannerCard.visibility = View.GONE
+        }
+    }
+
+    private fun bindAlertCard() {
+        val now = System.currentTimeMillis()
+        val call = NotificationBridge.call.value
+        val callKey = call?.let { "${it.key}${it.ringing}" }.orEmpty()
+        if (callKey != callShownKey) {
+            callShownKey = callKey
+            callShownUntil = now + CALL_SHOW_MS // an answered call: time for speaker or hang up, then the speed is back
+        }
+        // A ringing call waits for the driver's decision.
+        val showCall = call != null && (call.ringing || now < callShownUntil)
+        callCard.bind(if (showCall) call else null)
+        // A camera ahead takes the place for its five seconds, but never from a call or a reply about to go.
+        radarCard.bind(if (showCall || reply != null) null else dev.drivebridge.app.safety.RoadSafetyEngine.state.value)
+        val radar = radarCard.visibility == VISIBLE
+        val quiet = showCall || radar || ((keyboardController.state.value.isVisible || activeTab == InfotainmentTab.NOTIFICATIONS) && reply == null)
+        if (quiet) messageCard.hide(keepTime = radar) else messageCard.bind(NotificationBridge.latestHeadsUp.value, reply)
+        val card = listOf(callCard, radarCard, messageCard).firstOrNull { it.visibility == VISIBLE }
+        driveCard.visibility = if (card == null) VISIBLE else INVISIBLE
+        // The speed is shown once: in the drive card, or on the map while that card is covered or hidden.
+        speedPill.visibility = if (card != null || mapFullscreen) VISIBLE else GONE
+        if (card != null) placeAlertCard(card)
+    }
+
+    /** Exactly over the drive card; on other screens the same size in the same corner. */
+    private fun placeAlertCard(card: View) {
+        val root = contentPaneRoot
+        val here = activeTab == InfotainmentTab.COCKPIT && widgetsColumn.visibility == VISIBLE
+        if (here && driveCard.width > 0) {
+            drivePlace.set(0, 0, driveCard.width, driveCard.height)
+            root.offsetDescendantRectToMyCoords(driveCard, drivePlace)
+        }
+        if (drivePlace.isEmpty || root.width == 0) return
+        val w = drivePlace.width()
+        val h = drivePlace.height()
+        val x = if (here) drivePlace.left else if (drivePlace.left > dp(60f)) root.width - w else 0
+        val bar = if (!here && activeTab == InfotainmentTab.COCKPIT && navBar.visibility == VISIBLE) navBar.height + dp(18f) else 0
+        val y = if (here) drivePlace.top else root.height - h - bar
+        val lp = card.layoutParams as LayoutParams
+        if (lp.width != w || lp.height != h || lp.leftMargin != x || lp.topMargin != y) {
+            lp.width = w
+            lp.height = h
+            lp.leftMargin = x
+            lp.topMargin = y.coerceAtLeast(0)
+            card.layoutParams = lp
         }
     }
 
@@ -1649,96 +1893,44 @@ class InfotainmentDashboardView(
     private fun radioMode(): Boolean = dev.drivebridge.app.dashboard.DashboardPrefs.current.mediaSourceRadio
 
     private fun bindMediaCard(media: MediaPlaybackState, isAr: Boolean) {
-        tvVolume.setIfChanged(volumePercent())
-        val radio = radioMode()
-        if (radio != lastRadioMode) {
-            lastRadioMode = radio
-            for (i in 0 until mediaSourceSeg.childCount) {
-                val tv = mediaSourceSeg.getChildAt(i) as TextView
-                val on = (i == 1) == radio
-                tv.background = if (on) kit.rounded(kit.accent, 17f) else null
-                tv.setTextColor(if (on) kit.onAccent else Color.WHITE)
-            }
-            mediaSourcesRow.visibility = if (radio) View.GONE else View.VISIBLE
-            mediaEq.visibility = if (radio) View.VISIBLE else View.GONE
-            pbMediaProgress.visibility = if (radio) View.INVISIBLE else View.VISIBLE
-            ivAlbumArt.tag = null
-        }
-        if (radio) {
-            val r = dev.drivebridge.app.radio.RadioEngine.state.value
-            mediaEq.color = kit.accent
-            mediaEq.playing = r.isPlaying
-            btnMediaPlayPause.setImageResource(if (r.isPlaying) R.drawable.ic_pd_pause else R.drawable.ic_pd_play)
-            tvMediaApp.setIfChanged(if (isAr) "راديو الإنترنت · مباشر" else "Internet radio · Live")
-            tvMediaTitle.setIfChanged(r.station?.name ?: if (isAr) "اختار محطة" else "Pick a station")
-            tvMediaArtist.setIfChanged(
-                when {
-                    r.isBuffering -> if (isAr) "بيحمّل…" else "Buffering…"
-                    r.error != null -> if (isAr) "البث وقف، دوس تشغيل" else "Stream stopped, tap play"
-                    r.nowPlaying.isNotBlank() -> r.nowPlaying
-                    r.station == null -> if (isAr) "دوس على الصورة لقايمة المحطات" else "Tap the art for the station list"
-                    else -> if (isAr) "على الهوا" else "On air"
-                },
-            )
-            val logoUrl = r.station?.logoUrl.orEmpty()
-            if (ivAlbumArt.tag != logoUrl) LogoLoader.load(logoUrl, ivAlbumArt)
-            return
-        }
-        bindMediaSources(media)
-        btnMediaPlayPause.setImageResource(if (media.isPlaying) R.drawable.ic_pd_pause else R.drawable.ic_pd_play)
-        when {
-            media.needsNotificationAccess -> {
-                tvMediaApp.setIfChanged("")
-                tvMediaTitle.setIfChanged(if (isAr) "فعّل قراءة الإشعارات" else "Turn on notification access")
-                tvMediaArtist.setIfChanged(if (isAr) "عشان تتحكم في سبوتيفاي ويوتيوب من هنا" else "Needed to control Spotify and YouTube here")
-                ivAlbumArt.setImageBitmap(null)
-                pbMediaProgress.progress = 0
-            }
-            !media.hasActiveSession -> {
-                tvMediaApp.setIfChanged("")
-                tvMediaTitle.setIfChanged(if (isAr) "مفيش حاجة شغالة" else "Nothing playing")
-                tvMediaArtist.setIfChanged(if (isAr) "شغّل سبوتيفاي أو يوتيوب أو أنغامي" else "Start Spotify, YouTube or Anghami")
-                ivAlbumArt.setImageBitmap(null)
-                pbMediaProgress.progress = 0
-            }
-            else -> {
-                tvMediaApp.setIfChanged(media.appName)
-                tvMediaTitle.setIfChanged(media.title.ifBlank { media.appName })
-                tvMediaArtist.setIfChanged(media.artist.ifBlank { media.album })
-                if (ivAlbumArt.tag !== media.albumArt) {
-                    ivAlbumArt.tag = media.albumArt
-                    ivAlbumArt.setImageBitmap(media.albumArt)
-                }
-                val pos = media.estimatedPositionMs()
-                pbMediaProgress.progress =
-                    if (media.durationMs > 0L) ((pos * 1000L) / media.durationMs).toInt().coerceIn(0, 1000) else 0
-            }
-        }
-    }
-
-    /** Source chips (Spotify · YT Music · …): one per active media session, tap to control it. */
-    private fun bindMediaSources(media: MediaPlaybackState) {
-        val key = media.sessions.joinToString("|") { it.appName } + "#" + media.activeIndex
-        if (key == lastSourcesKey) return
-        lastSourcesKey = key
-        mediaSourcesRow.removeAllViews()
-        media.sessions.take(3).forEachIndexed { index, s ->
-            val active = index == media.activeIndex
-            mediaSourcesRow.addView(TextView(context).apply {
-                text = s.appName
-                setTextColor(Color.parseColor(if (active) Pd.TEXT else Pd.TEXT_2))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                background = roundedBg(if (active) "#1E3A2F" else Pd.CHIP, dpF(9f), strokeColor = if (active) Pd.GREEN else null)
-                setPadding(dp(10f), 0, dp(10f), 0)
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT).apply {
-                    marginEnd = dp(6f)
-                }
-                setOnClickListener { mediaController.switchSession(index) }
-            })
-        }
+        val r = dev.drivebridge.app.radio.RadioEngine.state.value
+        mediaCard.bind(
+            when {
+                radioMode() -> NowPlayingCard.Content(
+                    title = r.station?.name ?: if (isAr) "راديو الإنترنت" else "Internet radio",
+                    subtitle = when {
+                        r.isBuffering -> if (isAr) "جارٍ التحميل…" else "Buffering…"
+                        r.error != null -> if (isAr) "توقف البث، اضغط تشغيل" else "Stream stopped, tap play"
+                        r.nowPlaying.isNotBlank() -> r.nowPlaying
+                        r.station == null -> if (isAr) "اختر محطة" else "Pick a station"
+                        else -> ""
+                    },
+                    source = if (isAr) "بث مباشر" else "Live",
+                    playing = r.isPlaying, logoUrl = r.station?.logoUrl.orEmpty(), radio = true,
+                )
+                media.needsNotificationAccess -> NowPlayingCard.Content(
+                    title = if (isAr) "فعّل قراءة الإشعارات" else "Turn on notification access",
+                    subtitle = if (isAr) "للتحكم في الوسائط من هنا" else "To control media from here",
+                    source = "", playing = false, idle = true,
+                )
+                !media.hasActiveSession && media.lastTitle.isNotBlank() -> NowPlayingCard.Content(
+                    title = media.lastTitle, subtitle = media.lastArtist,
+                    source = media.lastApp, playing = false,
+                )
+                !media.hasActiveSession -> NowPlayingCard.Content(
+                    title = if (isAr) "لا يوجد تشغيل" else "Not playing",
+                    subtitle = if (isAr) "اختر تطبيقًا للبدء" else "Pick an app to start",
+                    source = "", playing = false, idle = true,
+                )
+                else -> NowPlayingCard.Content(
+                    title = media.title.ifBlank { media.appName },
+                    subtitle = media.artist.ifBlank { media.album },
+                    source = media.appName + if (media.sessions.size > 1) "  ${media.activeIndex + 1}/${media.sessions.size}" else "",
+                    playing = media.isPlaying, art = media.albumArt,
+                    progress = if (media.durationMs > 0L) media.estimatedPositionMs().toFloat() / media.durationMs else null,
+                )
+            },
+        )
     }
 
     private fun bindAppsDrawerIfChanged(apps: List<LaunchableApp>, isAr: Boolean) {
@@ -1759,13 +1951,14 @@ class InfotainmentDashboardView(
         appsGrid.removeAllViews()
         if (filtered.isEmpty()) {
             val emptyTv = TextView(context).apply {
+                typeface = CarType.regular(context)
                 text = if (appsSearchQuery.isNotBlank()) {
                     if (isAr) "لا توجد تطبيقات مطابقة لـ «$appsSearchQuery»" else "No installed apps match \"$appsSearchQuery\""
                 } else {
-                    if (isAr) "جاري تحميل التطبيقات المثبتة…" else "Loading installed apps…"
+                    if (isAr) "جارٍ تحميل التطبيقات المثبتة…" else "Loading installed apps…"
                 }
                 setTextColor(Color.parseColor("#9CB2C9"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 setPadding(dp(12f), dp(16f), dp(12f), dp(16f))
             }
             appsGrid.addView(emptyTv)
@@ -1826,50 +2019,12 @@ class InfotainmentDashboardView(
         }
     }
 
-    private fun bindHeadsUp(headsUp: CarNotification?, settings: AppSettings, isAr: Boolean) {
-        if (headsUp == null || activeTab == InfotainmentTab.NOTIFICATIONS) {
-            headsUpCard.visibility = View.GONE
-            lastHeadsUpKey = null
-            return
-        }
-        headsUpCard.visibility = View.VISIBLE
-        if (lastHeadsUpKey == headsUp.key) return
-        lastHeadsUpKey = headsUp.key
-
-        tvHeadsUpSender.text = "${headsUp.sender} · ${headsUp.appName}"
-        tvHeadsUpBody.text = headsUp.message
-        headsUpQuickReplyRow.removeAllViews()
-
-        if (headsUp.canDirectReply) {
-            headsUpQuickReplyRow.addView(
-                compactButton("🎙", accent = true) {
-                    startVoiceReply(headsUp, isAr)
-                },
-            )
-            val quick = (if (isAr) settings.customQuickRepliesAr else settings.customQuickRepliesEn).firstOrNull()
-            if (!quick.isNullOrBlank()) {
-                headsUpQuickReplyRow.addView(
-                    compactButton(if (isAr) "رد سريع" else "Quick") {
-                        val ok = NotificationBridge.sendDirectReply(context, headsUp.key, quick)
-                        showTransientBanner(
-                            if (ok) context.getString(R.string.car_reply_sent)
-                            else context.getString(R.string.car_reply_failed),
-                        )
-                    },
-                )
-            }
-        }
-        headsUpQuickReplyRow.addView(
-            compactButton("✕") {
-                NotificationBridge.clearHeadsUp()
-                headsUpCard.visibility = View.GONE
-            },
-        )
-    }
-
     private fun startVoiceReply(notif: CarNotification, isAr: Boolean) {
         voiceTargetKey = notif.key
         voicePartialText = ""
+        pendingReply?.let { mainHandler.removeCallbacks(it) }
+        pendingReply = null
+        reply = ReplyState(notif.sender, "…")
         voiceDictation.startListening(
             arabicLocale = isAr,
             onListeningChanged = { listening ->
@@ -1878,26 +2033,46 @@ class InfotainmentDashboardView(
             },
             onPartialResult = { partial ->
                 voicePartialText = partial
+                if (voiceTargetKey != null) reply = ReplyState(notif.sender, partial)
                 syncUi()
             },
             onFinalResult = { text ->
                 val targetKey = voiceTargetKey
                 voiceTargetKey = null
                 voicePartialText = ""
-                if (targetKey != null) {
-                    val ok = NotificationBridge.sendDirectReply(context, targetKey, text)
-                    showTransientBanner(
-                        if (ok) "${context.getString(R.string.car_reply_sent)}: $text"
-                        else context.getString(R.string.car_reply_failed),
-                    )
-                }
+                if (targetKey != null) confirmReply(targetKey, notif.sender, text, isAr)
             },
             onError = { err ->
                 voiceTargetKey = null
                 voicePartialText = ""
+                reply = null
                 showTransientBanner(err)
             },
         )
+    }
+
+    /** Read back first, then sent unless the driver cancels; never sent from a screen the driver cannot see. */
+    private fun confirmReply(key: String, to: String, text: String, isAr: Boolean) {
+        val waitMs = replyWaitMs(text)
+        reply = ReplyState(to, text, System.currentTimeMillis() + waitMs, waitMs)
+        syncUi()
+        dev.drivebridge.app.safety.RoadSafetyEngine.readAloud(if (isAr) "سأرسل: $text" else "Sending: $text")
+        lateinit var send: Runnable
+        send = Runnable {
+            if (pendingReply !== send) return@Runnable // cancelled
+            val seen = isShown && messageCard.visibility == View.VISIBLE
+            val ok = seen && NotificationBridge.sendDirectReply(context, key, text)
+            cancelReply()
+            showTransientBanner(
+                when {
+                    ok -> "${context.getString(R.string.car_reply_sent)}: $text"
+                    !seen -> if (isAr) "لم يُرسل الرد لأن الشاشة تغيّرت" else "Reply not sent: the screen changed"
+                    else -> context.getString(R.string.car_reply_failed)
+                },
+            )
+        }
+        pendingReply = send
+        mainHandler.postDelayed(send, waitMs)
     }
 
     private fun openGlobalKeyboardReply(notif: CarNotification, isAr: Boolean) {
@@ -1922,10 +2097,11 @@ class InfotainmentDashboardView(
 
     private fun compactButton(label: String, accent: Boolean = false, onClick: () -> Unit): Button =
         Button(context).apply {
+                typeface = CarType.regular(context)
             text = label
             isAllCaps = false
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            typeface = CarType.bold(context)
             minHeight = dp(42f)
             minimumHeight = dp(42f)
             minWidth = 0
@@ -1941,6 +2117,7 @@ class InfotainmentDashboardView(
         }
 
     private companion object {
+        const val CALL_SHOW_MS = 10_000L
         const val GOOGLE_MAPS_PKG = "com.google.android.apps.maps"
         const val YOUTUBE_PKG = "com.google.android.youtube"
         const val CHROME_PKG = "com.android.chrome"
@@ -1991,7 +2168,7 @@ private class LiveSpeedGaugeView(context: Context) : View(context) {
     private val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 68f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = CarType.bold(context)
         fontFeatureSettings = "tnum"
         textAlign = Paint.Align.CENTER
     }
@@ -2003,7 +2180,7 @@ private class LiveSpeedGaugeView(context: Context) : View(context) {
     private val metricPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#38BDF8")
         textSize = 16f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = CarType.bold(context)
         textAlign = Paint.Align.CENTER
     }
     private val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1B2B40") }
@@ -2019,6 +2196,7 @@ private class LiveSpeedGaugeView(context: Context) : View(context) {
         headlampsOn: Boolean,
         isArabic: Boolean,
     ) {
+        val changed = speedVal != speedValue || unitStr != unitLabel || maxSpeed != maxScale || arabic != isArabic
         this.speedVal = speedValue
         this.unitStr = unitLabel
         this.maxSpeed = maxScale
@@ -2026,7 +2204,7 @@ private class LiveSpeedGaugeView(context: Context) : View(context) {
         this.odoKm = odometerKm
         this.lampsOn = headlampsOn
         this.arabic = isArabic
-        invalidate()
+        if (changed) invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -2036,7 +2214,7 @@ private class LiveSpeedGaugeView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
 
         // Clean dial like the web design: 270° track, red top zone, cyan progress, one big number.
-        val radius = minOf(w * 0.42f, h * 0.44f)
+        val radius = minOf(w * 0.46f, h * 0.47f)
         val cx = w * 0.5f
         val cy = h * 0.5f
         val stroke = (radius * 0.12f).coerceIn(8f, 18f)
@@ -2055,12 +2233,14 @@ private class LiveSpeedGaugeView(context: Context) : View(context) {
         val sweep = (speedVal.coerceIn(0, maxSpeed) / maxSpeed.toFloat()) * 270f
         if (sweep > 0.5f) canvas.drawArc(arcRect, 135f, sweep, false, ringAccentPaint)
 
-        speedPaint.textSize = (radius * 0.72f).coerceIn(40f, 96f)
+        speedPaint.typeface = CarType.bold(context)
+        subPaint.typeface = CarType.regular(context)
+        speedPaint.textSize = (radius * if (speedVal >= 100) 0.80f else 0.92f).coerceIn(44f, 120f)
         canvas.drawText("$speedVal", cx, cy + speedPaint.textSize * 0.28f, speedPaint)
-        subPaint.textSize = (radius * 0.2f).coerceIn(14f, 24f)
+        subPaint.textSize = (radius * 0.24f).coerceIn(17f, 28f)
         subPaint.color = Color.parseColor(Pd.TEXT_2)
         val unit = if (arabic && !unitStr.contains("mph", ignoreCase = true)) "كم/س" else unitStr
-        canvas.drawText(unit, cx, cy + radius * 0.58f, subPaint)
+        canvas.drawText(unit, cx, cy + radius * 0.66f, subPaint)
     }
 }
 
@@ -2077,6 +2257,17 @@ private class LiveOsmMapView(
     private var isArabic = true
     private var zoomLevel = 15
 
+    /** Turns OpenStreetMap's light tiles into a night map. */
+    private val nightPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(
+            floatArrayOf(
+                -0.75f, 0f, 0f, 0f, 205f,
+                0f, -0.72f, 0f, 0f, 210f,
+                0f, 0f, -0.62f, 0f, 215f,
+                0f, 0f, 0f, 1f, 0f,
+            ),
+        )
+    }
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0D1826") }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#18293E")
@@ -2094,7 +2285,8 @@ private class LiveOsmMapView(
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CC091321") }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 18f
+        textSize = 22f
+        typeface = CarType.regular(context)
         textAlign = Paint.Align.CENTER
     }
     private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2119,7 +2311,7 @@ private class LiveOsmMapView(
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 20f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = CarType.bold(context)
         textAlign = Paint.Align.CENTER
         setShadowLayer(4f, 0f, 0f, Color.BLACK)
     }
@@ -2216,7 +2408,7 @@ private class LiveOsmMapView(
                     postInvalidate()
                 }
                 if (bmp != null) {
-                    canvas.drawBitmap(bmp, null, dst, null)
+                    canvas.drawBitmap(bmp, null, dst, nightPaint)
                 } else {
                     canvas.drawRect(dst, gridPaint)
                 }
@@ -2239,7 +2431,7 @@ private class LiveOsmMapView(
         pts.forEach { (px, py, p) ->
             val (sx, sy) = rotated(px, py)
             if (sx < 0 || sy < 0 || sx > w || sy > h || p == null) return@forEach
-            poiPaint.color = Color.parseColor(p.kind.color)
+            poiPaint.color = Color.parseColor(p.kind?.color ?: Pd.RED)
             canvas.drawCircle(sx, sy, 11f, poiPaint)
             canvas.drawCircle(sx, sy, 11f, poiStroke)
             canvas.drawText(p.name.take(22), sx, sy - 18f, labelPaint)
@@ -2285,11 +2477,11 @@ private class LiveOsmMapView(
         }
         val msg = when {
             !telemetry.locationPermissionGranted ->
-                if (isArabic) "امنح صلاحية الموقع لعرض الخريطة الحية" else "Grant Location permission for live map"
+                if (isArabic) "صلاحية الموقع غير ممنوحة" else "Location permission is off"
             else ->
-                if (isArabic) "جاري البحث عن إشارة GPS…" else "Acquiring live GPS fix…"
+                if (isArabic) "جارٍ البحث عن إشارة GPS…" else "Acquiring live GPS fix…"
         }
-        canvas.drawText(msg, w * 0.5f, h * 0.56f, textPaint)
+        canvas.drawText(msg, w * 0.43f, h * 0.5f, textPaint)
     }
 
     companion object {

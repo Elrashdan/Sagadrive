@@ -26,6 +26,10 @@ interface CockpitMap {
     fun recenter()
     fun showPin(lat: Double, lng: Double, label: String)
     fun setPois(list: List<Poi>)
+    /** [frame] zooms out to show all of it; an empty list removes the route. */
+    fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean = true) = Unit
+    /** Back to following the car, keeping pins and the route. */
+    fun resumeFollow() = recenter()
 }
 
 /**
@@ -144,6 +148,7 @@ class GoogleCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         poiMarkers.clear()
         list.forEach { p ->
             val hue = when (p.kind) {
+                null -> BitmapDescriptorFactory.HUE_RED
                 PoiKind.FUEL -> BitmapDescriptorFactory.HUE_GREEN
                 PoiKind.SERVICE -> BitmapDescriptorFactory.HUE_AZURE
                 PoiKind.CAFE -> BitmapDescriptorFactory.HUE_ORANGE

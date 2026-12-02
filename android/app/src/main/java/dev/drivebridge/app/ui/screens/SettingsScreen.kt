@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,11 +47,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.drivebridge.app.aa.IdentityLoadResult
+import dev.drivebridge.app.dashboard.indexOr
 import dev.drivebridge.app.settings.AppLanguage
 import dev.drivebridge.app.settings.AppSettings
 import dev.drivebridge.app.settings.AudioRoute
@@ -81,6 +89,7 @@ fun SettingsScreen(
     onOpenCare: () -> Unit = {},
     onOpenNearby: () -> Unit = {},
     onShareLogs: () -> Unit = {},
+    onAllowCalls: () -> Unit = {},
 ) {
     val ar = settings.language == AppLanguage.AR
     fun t(a: String, e: String) = if (ar) a else e
@@ -93,7 +102,7 @@ fun SettingsScreen(
         // ---- General
         SectionTitle(t("عام", "General"))
         GlassCard(padding = 12.dp) {
-            Label(t("لغة التطبيق وشاشة العربية", "App and car-screen language"))
+            Label(t("لغة التطبيق وشاشة السيارة", "App and car-screen language"))
             Segmented(listOf("العربية", "English"), if (ar) 0 else 1) { i ->
                 onUpdateSettings { it.copy(language = if (i == 0) AppLanguage.AR else AppLanguage.EN) }
             }
@@ -105,18 +114,18 @@ fun SettingsScreen(
         }
 
         // ---- Car screen
-        SectionTitle(t("شاشة العربية", "Car screen"))
+        SectionTitle(t("شاشة السيارة", "Car screen"))
         GlassCard(padding = 12.dp) {
             val presets = listOf(ResolutionPreset.WVGA_800X480, ResolutionPreset.WSVGA_1024X600, ResolutionPreset.HD_1280X720)
             Label(t("جودة صورة أندرويد أوتو", "Android Auto picture quality"))
-            Segmented(listOf("800×480", "1024×600", "1280×720").map { ltr(it) }, presets.indexOf(settings.resolutionPreset).coerceAtLeast(2)) { i ->
+            Segmented(listOf("800×480", "1024×600", "1280×720").map { ltr(it) }, presets.indexOr(settings.resolutionPreset, 2)) { i ->
                 onUpdateSettings { it.copy(resolutionPreset = presets[i]) }
             }
-            Hint(t("الشاشة بتتظبط أوتوماتيك على مقاس عربيتك. 20661280×7202069 أوضح.", "The car screen size is detected automatically. 1280×720 is sharpest."))
+            Hint(t("تُضبط الشاشة تلقائيًا على مقاس سيارتك. الدقة \u20661280×720\u2069 أوضح.", "The car screen size is detected automatically. 1280×720 is sharpest."))
             Spacer(Modifier.height(14.dp))
-            val fills = listOf(FillMode.AUTO_CROP, FillMode.FIT, FillMode.FILL)
+            val fills = listOf(FillMode.FILL, FillMode.FIT, FillMode.AUTO_CROP)
             Label(t("ملء الشاشة", "Fit to screen"))
-            Segmented(listOf(t("تلقائي", "Auto"), t("كامل بدون قص", "Fit"), t("مط", "Stretch")), fills.indexOf(settings.fillMode).coerceAtLeast(0)) { i ->
+            Segmented(listOf(t("ملء كامل", "Fill"), t("احتواء", "Fit"), t("قص الحواف", "Crop")), fills.indexOr(settings.fillMode, 0)) { i ->
                 onUpdateSettings { it.copy(fillMode = fills[i]) }
             }
             Spacer(Modifier.height(14.dp))
@@ -129,19 +138,19 @@ fun SettingsScreen(
         // ---- Driving safety
         SectionTitle(t("أثناء القيادة", "While driving"))
         GlassCard(padding = 6.dp) {
-            ToggleRow(t("وقف الفيديو وإنت ماشي", "Pause video while moving"), t("يوتيوب والفيديو يشتغلوا والعربية واقفة بس", "Video plays only while parked"),
+            ToggleRow(t("إيقاف الفيديو أثناء الحركة", "Pause video while moving"), t("يعمل يوتيوب والفيديو عند توقف السيارة فقط", "Video plays only while parked"),
                 settings.drivingSafetyVideoLock) { v -> onUpdateSettings { it.copy(drivingSafetyVideoLock = v) } }
             if (settings.drivingSafetyVideoLock) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     val speeds = listOf(5, 10, 20)
-                    Segmented(speeds.map { "> $it ${t("كم/س", "km/h")}" }, speeds.indexOf(settings.drivingSafetySpeedKmh).coerceAtLeast(1)) { i ->
+                    Segmented(speeds.map { "> $it ${t("كم/س", "km/h")}" }, speeds.indexOr(settings.drivingSafetySpeedKmh, 1)) { i ->
                         onUpdateSettings { it.copy(drivingSafetySpeedKmh = speeds[i]) }
                     }
                 }
             }
-            ToggleRow(t("قفل الكيبورد وإنت ماشي", "Lock the keyboard while moving"), t("الردود السريعة والصوت بيفضلوا شغالين", "Quick replies and voice still work"),
+            ToggleRow(t("قفل لوحة المفاتيح أثناء الحركة", "Lock the keyboard while moving"), t("تبقى الردود السريعة والإملاء الصوتي متاحة", "Quick replies and voice still work"),
                 settings.keyboardDrivingSafetyLock) { v -> onUpdateSettings { it.copy(keyboardDrivingSafetyLock = v) } }
-            ToggleRow(t("فيه راكب معايا", "A passenger is typing"), t("يفتح الكيبورد للراكب", "Unlocks the keyboard for a passenger"),
+            ToggleRow(t("يوجد راكب معي", "A passenger is typing"), t("يتيح لوحة المفاتيح للراكب", "Unlocks the keyboard for a passenger"),
                 settings.keyboardPassengerOverride) { v -> onUpdateSettings { it.copy(keyboardPassengerOverride = v) } }
         }
 
@@ -149,9 +158,9 @@ fun SettingsScreen(
         SectionTitle(t("الرسائل", "Messages"))
         GlassCard(padding = 6.dp) {
             NavRow(Icons.Rounded.Notifications, t("قراءة الإشعارات", "Notification access"),
-                if (notificationAccessGranted) t("مفعّلة", "On") else t("مقفولة: دوس عشان تفعّلها", "Off: tap to turn on"),
+                if (notificationAccessGranted) t("مفعّلة", "On") else t("متوقفة: اضغط للتفعيل", "Off: tap to turn on"),
                 valueColor = if (notificationAccessGranted) Glass.Ok else Glass.Warn, onClick = onOpenNotificationAccessSettings)
-            ToggleRow(t("إخفاء أكواد التحقق", "Hide verification codes"), t("ماتظهرش أكواد OTP على شاشة العربية", "Don't show OTP codes on the car screen"),
+            ToggleRow(t("إخفاء رموز التحقق", "Hide verification codes"), t("عدم إظهار رموز التحقق على شاشة السيارة", "Don't show OTP codes on the car screen"),
                 settings.hideSensitiveOtpNotifications) { v -> onUpdateSettings { it.copy(hideSensitiveOtpNotifications = v) } }
             QuickReplies(ar, if (ar) settings.customQuickRepliesAr else settings.customQuickRepliesEn) { list ->
                 onUpdateSettings { if (ar) it.copy(customQuickRepliesAr = list) else it.copy(customQuickRepliesEn = list) }
@@ -161,21 +170,33 @@ fun SettingsScreen(
         // ---- Audio
         SectionTitle(t("الصوت", "Audio"))
         GlassCard(padding = 12.dp) {
-            Label(t("الصوت يطلع من", "Play sound through"))
-            Segmented(listOf(t("البلوتوث/السماعة", "Bluetooth / speaker"), t("سماعة الموبايل", "Phone speaker")),
+            Label(t("مخرج الصوت", "Play sound through"))
+            Segmented(listOf(t("البلوتوث / السماعة", "Bluetooth / speaker"), t("سماعة الهاتف", "Phone speaker")),
                 if (settings.audioRoute == AudioRoute.ALWAYS_SPEAKER) 1 else 0) { i ->
                 onUpdateSettings { it.copy(audioRoute = if (i == 1) AudioRoute.ALWAYS_SPEAKER else AudioRoute.BLUETOOTH_OR_SPEAKER) }
             }
         }
 
+        // ---- Calls
+        SectionTitle(t("المكالمات", "Calls"))
+        GlassCard(padding = 12.dp) {
+            Hint(CallsGuide.text(ar))
+            Spacer(Modifier.height(10.dp))
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            ButtonRow {
+                GhostButton(t("السماح بالمكالمات", "Allow calls"), Modifier.weight(1f)) { onAllowCalls() }
+                GhostButton(t("إعدادات البلوتوث", "Bluetooth settings"), Modifier.weight(1f)) { CallsGuide.openBluetooth(ctx) }
+            }
+        }
+
         // ---- More
-        SectionTitle(t("أكتر", "More"))
+        SectionTitle(t("المزيد", "More"))
         GlassCard(padding = 6.dp) {
-            NavRow(Icons.Rounded.Build, t("صيانة العربية", "Car care"), t("الزيت والبنزين والمصاريف", "Oil, fuel and expenses"), onClick = onOpenCare)
+            NavRow(Icons.Rounded.Build, t("صيانة السيارة", "Car care"), t("الزيت والوقود والمصروفات", "Oil, fuel and expenses"), onClick = onOpenCare)
             NavRow(Icons.Rounded.Wifi, t("شاشة لاسلكية", "Wireless screen"), null, onClick = onOpenNearby)
-            NavRow(Icons.Rounded.Tv, t("معاينة شاشة العربية", "Car screen preview"), null, onClick = onOpenCarPreview)
+            NavRow(Icons.Rounded.Tv, t("معاينة شاشة السيارة", "Car screen preview"), null, onClick = onOpenCarPreview)
             NavRow(Icons.Rounded.Help, t("مساعدة", "Help"), null, onClick = onOpenHelp)
-            NavRow(Icons.Rounded.BugReport, t("إرسال اللوج", "Send logs"), null, onClick = onShareLogs)
+            NavRow(Icons.Rounded.BugReport, t("إرسال السجلات", "Send logs"), null, onClick = onShareLogs)
             NavRow(Icons.Rounded.Code, t("أدوات المطوّر", "Developer tools"), null, onClick = onOpenDevTools)
             NavRow(Icons.Rounded.Info, t("عن التطبيق", "About"), null, onClick = onOpenAbout)
         }
@@ -196,7 +217,7 @@ private fun Hint(text: String) {
 @Composable
 private fun NavRow(icon: ImageVector, title: String, value: String?, valueColor: Color = Glass.Muted, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { onClick() }.padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Glass.CardHi), contentAlignment = Alignment.Center) {
@@ -221,18 +242,18 @@ private fun QuickReplies(ar: Boolean, replies: List<String>, onChange: (List<Str
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r, color = Glass.Text, fontSize = 14.sp, modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Glass.Card).padding(horizontal = 12.dp, vertical = 9.dp))
                 Spacer(Modifier.width(6.dp))
-                Icon(Icons.Rounded.Close, if (ar) "حذف" else "Delete", tint = Glass.Muted,
-                    modifier = Modifier.size(34.dp).clip(CircleShape).clickable { onChange(replies - r) }.padding(7.dp))
+                Icon(Icons.Rounded.Close, if (ar) "حذف: $r" else "Delete: $r", tint = Glass.Muted,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).clickable { onChange(replies - r) }.padding(14.dp))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Glass.Card).border(1.dp, Glass.Rim, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                if (draft.isEmpty()) Text(if (ar) "اكتب رد جديد…" else "New reply…", color = Glass.Muted, fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(Glass.Card).border(1.dp, Glass.Rim, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                if (draft.isEmpty()) Text(if (ar) "اكتب ردًا جديدًا…" else "New reply…", color = Glass.Muted, fontSize = 14.sp)
                 BasicTextField(draft, { draft = it }, singleLine = true, textStyle = TextStyle(color = Glass.Text, fontSize = 14.sp),
-                    cursorBrush = SolidColor(Glass.Text), modifier = Modifier.fillMaxWidth())
+                    cursorBrush = SolidColor(Glass.Text), modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (ar) "رد جديد" else "New reply" })
             }
             Spacer(Modifier.width(8.dp))
-            GhostButton(if (ar) "إضافة" else "Add") {
+            GhostButton(if (ar) "إضافة" else "Add", Modifier.widthIn(min = 72.dp)) {
                 val v = draft.trim()
                 if (v.isNotEmpty() && v !in replies) onChange(replies + v)
                 draft = ""

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,6 +20,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +78,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.drivebridge.app.dashboard.indexOr
+import dev.drivebridge.app.dashboard.withPlace
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dev.drivebridge.app.DriveBridgeApp
 import dev.drivebridge.app.connection.ConnectionSnapshot
 import dev.drivebridge.app.connection.DisplayMode
@@ -128,7 +143,7 @@ fun ConnectionHeroCard(isArabic: Boolean, snapshot: ConnectionSnapshot) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(snapshot.connectedCarName.ifBlank { "Proton Saga" }, color = Glass.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text(t("شاشة 2066${snapshot.carWidth}×${snapshot.carHeight}2069", "Screen ${snapshot.carWidth}×${snapshot.carHeight}"), color = Glass.Muted, fontSize = 13.sp)
+                Text(t("شاشة \u2066${snapshot.carWidth}×${snapshot.carHeight}\u2069", "Screen ${snapshot.carWidth}×${snapshot.carHeight}"), color = Glass.Muted, fontSize = 13.sp)
             }
             // FPS / bitrate pill: numbers are always LTR.
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -140,9 +155,9 @@ fun ConnectionHeroCard(isArabic: Boolean, snapshot: ConnectionSnapshot) {
             }
         }
         Spacer(Modifier.height(14.dp))
-        StatusLine(t("شاشة العربية · USB", "Car screen · USB"), if (linked) t("متصلة", "Linked") else t("مش متصلة", "Not linked"), linked)
+        StatusLine(t("شاشة السيارة · USB", "Car screen · USB"), if (linked) t("متصلة", "Linked") else t("غير متصلة", "Not linked"), linked)
         Spacer(Modifier.height(8.dp))
-        StatusLine("Android Auto", if (aa) t("شغّال", "Running") else t("مستني", "Waiting"), aa)
+        StatusLine("Android Auto", if (aa) t("يعمل", "Running") else t("في الانتظار", "Waiting"), aa)
     }
 }
 
@@ -161,60 +176,93 @@ private fun StatusLine(label: String, value: String, ok: Boolean) {
 @Composable
 fun CompanionSections(
     isArabic: Boolean,
-    onOpenCarPreview: () -> Unit,
     onPickWallpaperFromGallery: () -> Unit,
     onUsePhoneWallpaper: () -> Unit,
+    startSection: Int = 0,
 ) {
     fun t(ar: String, en: String) = if (isArabic) ar else en
+    var section by rememberSaveable { mutableStateOf(startSection) }
+    Spacer(Modifier.height(8.dp))
+    Segmented(listOf(t("الأماكن", "Places"), t("المظهر", "Look"), t("الصوت", "Sound"), t("الأمان", "Safety")), section) { section = it }
+    when (section) {
+        0 -> PlacesSection(isArabic)
+        1 -> LookSection(isArabic, onPickWallpaperFromGallery, onUsePhoneWallpaper)
+        2 -> SoundSection(isArabic)
+        else -> SafetySection(isArabic)
+    }
+}
+
+@Composable
+private fun PlacesSection(isArabic: Boolean) {
+    SectionTitle(if (isArabic) "الأماكن المحفوظة" else "Saved places")
+    PlacesCard(isArabic)
+    SectionTitle(if (isArabic) "حالة المرور" else "Traffic")
+    TrafficCard(isArabic)
+}
+
+@Composable
+private fun LookSection(isArabic: Boolean, onPickWallpaperFromGallery: () -> Unit, onUsePhoneWallpaper: () -> Unit) {
+    fun t(ar: String, en: String) = if (isArabic) ar else en
     val prefs by DashboardPrefs.state.collectAsState()
-
-    SectionTitle(t("الداشبورد", "Dashboard"))
-    DashboardPreviewCard(isArabic, onOpenCarPreview)
-
-    SectionTitle(t("الخلفية والثيم", "Wallpaper & theme"))
+    SectionTitle(t("الخلفية والمظهر", "Wallpaper & theme"))
     ThemeCard(isArabic, onPickWallpaperFromGallery, onUsePhoneWallpaper)
+    Spacer(Modifier.height(12.dp))
+    GlassCard(padding = 6.dp) {
+        ToggleRow(t("وضع الليل التلقائي", "Automatic night mode"), t("تعتيم لوحة القيادة من الغروب إلى الشروق", "Dims the dashboard from sunset to sunrise"), prefs.nightDim) { v ->
+            DashboardPrefs.update { it.copy(nightDim = v) }
+        }
+        ToggleRow(t("نظام 24 ساعة", "24-hour clock"), t("عند إيقافه تظهر الساعة بنظام 12 ساعة", "Off shows a 12-hour clock"), prefs.clock24h) { v ->
+            DashboardPrefs.update { it.copy(clock24h = v) }
+        }
+    }
 
+}
+
+@Composable
+private fun SoundSection(isArabic: Boolean) {
+    fun t(ar: String, en: String) = if (isArabic) ar else en
+    val prefs by DashboardPrefs.state.collectAsState()
     SectionTitle(t("راديو الإنترنت", "Internet radio"))
     RadioManagerCard(isArabic)
+    SectionTitle(t("الفيديو", "Video"))
+    GlassCard(padding = 6.dp) {
+        ToggleRow(
+            t("تشغيل يوتيوب أثناء القيادة", "Bypass YouTube playback & driving lock"),
+            t("يشغّل يوتيوب والفيديو أثناء الحركة وفي الخلفية. للراكب أو للاستماع فقط.", "Plays YouTube while moving and in the background. For passengers or listening only."),
+            prefs.youtubeUnlock,
+        ) { v -> DashboardPrefs.update { it.copy(youtubeUnlock = v) } }
+    }
+}
 
+@Composable
+private fun SafetySection(isArabic: Boolean) {
+    fun t(ar: String, en: String) = if (isArabic) ar else en
+    val prefs by DashboardPrefs.state.collectAsState()
     SectionTitle(t("الرادار والسرعة", "Speed cameras & limits"))
     GlassCard(padding = 6.dp) {
-        ToggleRow(t("تنبيه الرادارات اللي قدامك", "Alert for cameras ahead"), t("بيانات OpenStreetMap مجانية", "Free OpenStreetMap data"), prefs.radarEnabled) { v ->
+        ToggleRow(t("التنبيه إلى الرادارات أمامك", "Alert for cameras ahead"), t("بيانات OpenStreetMap المجانية، وقد تنقص بعض الرادارات", "Free OpenStreetMap data; some cameras may be missing"), prefs.radarEnabled) { v ->
             DashboardPrefs.update { it.copy(radarEnabled = v) }
         }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(t("نبّهني قبلها بـ", "Warn me at"), color = Glass.Text, fontSize = 15.sp)
+            Text(t("التنبيه قبل الرادار بـ", "Warn me at"), color = Glass.Text, fontSize = 15.sp)
             Spacer(Modifier.height(8.dp))
-            Segmented(listOf(300, 500, 800).map { "$it ${t("م", "m")}" }, listOf(300, 500, 800).indexOf(prefs.radarLeadMeters).coerceAtLeast(1)) { i ->
+            Segmented(listOf(300, 500, 800).map { "$it ${t("م", "m")}" }, listOf(300, 500, 800).indexOr(prefs.radarLeadMeters, 1)) { i ->
                 DashboardPrefs.update { it.copy(radarLeadMeters = listOf(300, 500, 800)[i]) }
             }
         }
-        ToggleRow(t("تحذير صوتي بالكلام", "Spoken warning"), null, prefs.radarVoice) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } }
-        ToggleRow(t("نغمة التنبيه", "Alert chime"), null, prefs.radarChime) { v -> DashboardPrefs.update { it.copy(radarChime = v) } }
-        ToggleRow(t("نغمة لما أعدّي السرعة", "Chime over the limit"), null, prefs.overspeedChime) { v -> DashboardPrefs.update { it.copy(overspeedChime = v) } }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(t("حد السرعة الافتراضي", "Default speed limit"), color = Glass.Text, fontSize = 15.sp)
-                Text(t("لما الطريق مالوش حد في الخريطة", "When the road has no limit on the map"), color = Glass.Muted, fontSize = 12.sp)
-            }
-            Stepper("${prefs.fallbackLimitKmh}", {
-                DashboardPrefs.update { it.copy(fallbackLimitKmh = (it.fallbackLimitKmh - 10).coerceAtLeast(30)) }
-            }) { DashboardPrefs.update { it.copy(fallbackLimitKmh = (it.fallbackLimitKmh + 10).coerceAtMost(140)) } }
+        ToggleRow(t("تحذير منطوق", "Spoken warning"), null, prefs.radarVoice) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } }
+        ToggleRow(t("نغمة الاقتراب", "Approach beeps"), t("نغمة خفيفة قرب الرادار فقط، تعلو كلما اقتربت", "Soft beeps near the camera only, louder as you get closer"), prefs.radarChime) { v -> DashboardPrefs.update { it.copy(radarChime = v) } }
+        ToggleRow(t("جرس التنبيهات", "Alert bell"), t("جرس خفيف مع الرسائل والرادار وتجاوز السرعة", "A soft bell with messages, cameras and over-speed"), prefs.alertBell) { v ->
+            DashboardPrefs.update { it.copy(alertBell = v) }
+            dev.drivebridge.app.safety.AlertBell.ring()
         }
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ToggleRow(t("نغمة عند تجاوز السرعة", "Chime over the limit"), null, prefs.overspeedChime) { v -> DashboardPrefs.update { it.copy(overspeedChime = v) } }
+        ButtonRow(Modifier.padding(12.dp)) {
             GhostButton(t("تصفير الرحلة", "Reset trip"), Modifier.weight(1f)) { RoadSafetyEngine.resetTrip() }
             GhostButton(t("رادار هنا", "Camera here"), Modifier.weight(1f)) { RoadSafetyEngine.markRadarHere() }
         }
     }
 
-    SectionTitle(t("الوسائط", "Media"))
-    GlassCard(padding = 6.dp) {
-        ToggleRow(
-            t("إلغاء حماية وتشغيل يوتيوب أثناء القيادة", "Bypass YouTube playback & driving lock"),
-            t("يشغّل يوتيوب والفيديو وإنت ماشي ومايوقفش في الخلفية. للراكب أو للاستماع بس.", "Plays YouTube while moving and in the background. For passengers or listening only."),
-            prefs.youtubeUnlock,
-        ) { v -> DashboardPrefs.update { it.copy(youtubeUnlock = v) } }
-    }
 }
 
 @Composable
@@ -264,29 +312,29 @@ private fun ThemeCard(isArabic: Boolean, onGallery: () -> Unit, onPhone: () -> U
             DashboardWallpaper.builtIns.forEach { b ->
                 val bmp = remember(b.id) { DashboardWallpaper.generate(b.id, 160, 92).asImageBitmap() }
                 val on = b.id == choice
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(92.dp).clickable {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(92.dp).selectable(on, role = Role.RadioButton) {
                     DashboardWallpaper.setChoice(ctx, b.id); choice = b.id
                 }) {
                     Image(bmp, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(12.dp))
                         .border(if (on) 2.dp else 1.dp, if (on) accent else Glass.Rim, RoundedCornerShape(12.dp)))
-                    Text(if (isArabic) b.nameAr else b.nameEn, color = if (on) Glass.Text else Glass.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    Text(if (isArabic) b.nameAr else b.nameEn, color = if (on) Glass.Text else Glass.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ButtonRow {
             GhostButton(t("صورة من المعرض", "From gallery"), Modifier.weight(1f)) { onGallery() }
-            GhostButton(t("خلفية الموبايل", "Phone wallpaper"), Modifier.weight(1f)) { onPhone() }
+            GhostButton(t("خلفية الهاتف", "Phone wallpaper"), Modifier.weight(1f)) { onPhone() }
         }
         Spacer(Modifier.height(16.dp))
         Text(t("لون التمييز", "Accent colour"), color = Glass.Text, fontSize = 15.sp)
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AccentPreset.values().forEach { a ->
                 val on = a == prefs.accent
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { DashboardPrefs.update { it.copy(accent = a) } }) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f).selectable(on, role = Role.RadioButton) { DashboardPrefs.update { it.copy(accent = a) } }) {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(Color(a.color)).border(if (on) 3.dp else 0.dp, Color.White, CircleShape))
-                    Text(if (isArabic) a.labelAr else a.labelEn, color = if (on) Glass.Text else Glass.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                    Text(if (isArabic) a.labelAr else a.labelEn, color = if (on) Glass.Text else Glass.Muted, fontSize = 12.sp, lineHeight = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -299,8 +347,137 @@ private fun ThemeCard(isArabic: Boolean, onGallery: () -> Unit, onPhone: () -> U
             Slider(
                 value = prefs.glassOpacity,
                 onValueChange = { v -> DashboardPrefs.update { it.copy(glassOpacity = v) } },
+                modifier = Modifier.semantics { contentDescription = t("كثافة الزجاج", "Glass density") },
                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = accent, inactiveTrackColor = Glass.CardHi),
             )
+        }
+    }
+}
+
+/** Home and Work: one tap on them in the dashboard starts navigation. */
+@Composable
+internal fun PlacesCard(isArabic: Boolean, startOpen: Boolean? = null) {
+    fun t(ar: String, en: String) = if (isArabic) ar else en
+    val prefs by DashboardPrefs.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var editing by remember { mutableStateOf(startOpen) } // true = Home, false = Work, null = closed
+    var query by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<dev.drivebridge.app.video.Poi>>(emptyList()) }
+    var note by remember { mutableStateOf("") }
+
+    fun open(home: Boolean?) {
+        editing = home
+        query = ""
+        hits = emptyList()
+        note = ""
+    }
+    fun save(home: Boolean, lat: Double, lng: Double, name: String) {
+        DashboardPrefs.update { it.withPlace(home, lat, lng, name) }
+        open(null)
+    }
+    fun search() {
+        val text = query.trim()
+        if (text.isEmpty()) return
+        note = t("جارٍ البحث…", "Searching…")
+        hits = emptyList()
+        scope.launch {
+            val here = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.telemetryRepository?.state?.value
+            val found = withContext(Dispatchers.IO) { runCatching { dev.drivebridge.app.nav.Places.find(text, here?.latitude ?: 30.05, here?.longitude ?: 31.24) } } // Cairo first
+            hits = found.getOrDefault(emptyList())
+            note = when {
+                found.isFailure -> t("تعذر البحث، تحقق من الإنترنت", "Search failed, check the internet")
+                hits.isEmpty() -> t("لم يُعثر على المكان. الصق رابطًا من خرائط جوجل", "Not found. Paste a Google Maps link")
+                else -> t("اختر المكان الصحيح", "Pick the right place")
+            }
+        }
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    fun useHere(home: Boolean) {
+        note = t("جارٍ تحديد موقعك…", "Finding you…")
+        runCatching {
+            com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context)
+                .getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { l -> if (l == null) note = t("تعذر تحديد الموقع، جرّب في مكان مفتوح", "No location, try in the open") else save(home, l.latitude, l.longitude, "") }
+                .addOnFailureListener { note = t("تعذر تحديد الموقع", "No location") }
+        }.onFailure { note = t("تعذر تحديد الموقع", "No location") }
+    }
+
+    GlassCard(padding = 6.dp) {
+        listOf(true, false).forEach { home ->
+            val set = if (home) prefs.homeLat != null else prefs.workLat != null
+            val name = if (home) prefs.homeName else prefs.workName
+            Row(
+                Modifier.fillMaxWidth().clickable { open(if (editing == home) null else home) }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(androidx.compose.ui.res.painterResource(if (home) dev.drivebridge.app.R.drawable.ic_pd_home else dev.drivebridge.app.R.drawable.ic_pd_work), null, tint = Glass.Text, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (home) t("المنزل", "Home") else t("العمل", "Work"), color = Glass.Text, fontSize = 15.sp)
+                    Text(if (!set) t("غير محدد، المس لتحديده", "Not set, tap to set it") else name.ifBlank { t("تم حفظ الموقع", "Location saved") }, color = Glass.Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Text(if (set) t("تغيير", "Change") else t("تحديد", "Set"), color = Glass.Text, fontSize = 14.sp)
+            }
+            if (editing == home) Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                SearchField(query, t("اسم المكان أو رابط خرائط جوجل", "Place name or Google Maps link"), { query = it }) { search() }
+                Spacer(Modifier.height(8.dp))
+                ButtonRow {
+                    GhostButton(t("بحث", "Search"), Modifier.weight(1f)) { search() }
+                    GhostButton(t("موقعي الحالي", "Where I am"), Modifier.weight(1f)) { useHere(home) }
+                    if (set) GhostButton(t("حذف", "Remove"), Modifier.weight(1f)) { DashboardPrefs.update { it.withPlace(home, null, null, "") }; open(null) }
+                }
+                if (note.isNotBlank()) Text(note, color = Glass.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                hits.forEach { p ->
+                    Column(Modifier.fillMaxWidth().clickable { save(home, p.lat, p.lng, listOf(p.name, p.area).filter { it.isNotBlank() }.joinToString("، ")) }.padding(vertical = 10.dp)) {
+                        Text(p.name, color = Glass.Text, fontSize = 15.sp)
+                        if (p.area.isNotBlank()) Text(p.area, color = Glass.Muted, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrafficCard(isArabic: Boolean) {
+    fun t(ar: String, en: String) = if (isArabic) ar else en
+    val prefs by DashboardPrefs.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var key by remember { mutableStateOf(prefs.trafficKey) }
+    var note by remember { mutableStateOf("") }
+    GlassCard(padding = 6.dp) {
+        ToggleRow(t("حالة المرور على الخريطة", "Traffic on the map"), t("أخضر: سالك، برتقالي: بطيء، أحمر: مزدحم", "Green: clear, orange: slow, red: jammed"), prefs.traffic) { v ->
+            DashboardPrefs.update { it.copy(traffic = v) }
+        }
+        Column(Modifier.padding(12.dp)) {
+            SearchField(key, t("مفتاح TomTom المجاني", "Free TomTom key"), { key = it.filter(Char::isLetterOrDigit); note = "" }, ltr = true) {}
+            Spacer(Modifier.height(8.dp))
+            ButtonRow {
+                GhostButton(t("احصل على مفتاح", "Get a key"), Modifier.weight(1f)) {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://developer.tomtom.com/"))) }
+                }
+                GhostButton(t("حفظ وتجربة", "Save and test"), Modifier.weight(1f)) {
+                    DashboardPrefs.update { it.copy(trafficKey = key) }
+                    if (key.isBlank()) {
+                        note = t("حُذف المفتاح", "Key removed")
+                    } else {
+                        note = t("جارٍ التجربة…", "Testing…")
+                        scope.launch {
+                            val code = withContext(Dispatchers.IO) { dev.drivebridge.app.nav.Traffic.check(key) }
+                            note = when (code) {
+                                200 -> t("المفتاح يعمل", "The key works")
+                                0 -> t("لا يوجد اتصال بالإنترنت", "No internet connection")
+                                401, 403 -> t("المفتاح غير صحيح", "The key was refused")
+                                429 -> t("انتهى الحد المجاني حاليًا", "The free quota is used up for now")
+                                else -> t("تعذرت التجربة (رمز $code)", "Test failed ($code)")
+                            }
+                        }
+                    }
+                }
+            }
+            if (note.isNotBlank()) Text(note, color = Glass.Text, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
@@ -322,34 +499,34 @@ private fun RadioManagerCard(isArabic: Boolean) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(radio.station?.name ?: t("مفيش محطة شغالة", "Nothing playing"), color = Glass.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(radio.nowPlaying.ifBlank { if (radio.isBuffering) t("بيحمّل…", "Buffering…") else t("بيشتغل على العربية والموبايل", "Plays in the car and on the phone") },
+                Text(radio.station?.name ?: t("لا توجد محطة تعمل", "Nothing playing"), color = Glass.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(radio.nowPlaying.ifBlank { if (radio.isBuffering) t("جارٍ التحميل…", "Buffering…") else t("يعمل على السيارة والهاتف", "Plays in the car and on the phone") },
                     color = Glass.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Box(Modifier.size(44.dp).clip(CircleShape).background(accent).clickable { RadioEngine.togglePlay() }, contentAlignment = Alignment.Center) {
-                Icon(if (radio.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color(0xFF0B0C0E))
+            Box(Modifier.size(48.dp).clip(CircleShape).background(accent).clickable { RadioEngine.togglePlay() }, contentAlignment = Alignment.Center) {
+                Icon(if (radio.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (radio.isPlaying) t("إيقاف مؤقت", "Pause") else t("تشغيل", "Play"), tint = Color(0xFF0B0C0E))
             }
         }
         Spacer(Modifier.height(14.dp))
         // Search Radio Browser
-        SearchField(query, t("دوّر على محطة…", "Search stations…"), { query = it }) {
+        SearchField(query, t("ابحث عن محطة…", "Search stations…"), { query = it }) {
             if (query.isNotBlank()) RadioEngine.searchAsync(query) { results = it }
         }
         val list = results ?: radio.favorites
-        Text(if (results != null) t("نتايج البحث", "Results") else t("المفضلة (بتظهر على العربية)", "Favourites (shown in the car)"),
+        Text(if (results != null) t("نتائج البحث", "Results") else t("المفضلة (تظهر في السيارة)", "Favourites (shown in the car)"),
             color = Glass.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-        if (list.isEmpty()) Text(t("مفيش محطات", "No stations"), color = Glass.Muted, fontSize = 13.sp)
+        if (list.isEmpty()) Text(t("لا توجد محطات", "No stations"), color = Glass.Muted, fontSize = 13.sp)
         list.take(12).forEachIndexed { i, s ->
             val fav = radio.favorites.any { it.id == s.id }
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { RadioEngine.play(s) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { RadioEngine.play(s) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(s.name, color = if (s.id == radio.station?.id) accent else Glass.Text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (results == null && i > 0) Icon(Icons.Rounded.ArrowUpward, t("لفوق", "Move up"), tint = Glass.Muted,
-                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable { RadioEngine.moveFavorite(i, i - 1) }.padding(6.dp))
-                Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, null, tint = if (fav) accent else Glass.Muted,
-                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable { RadioEngine.toggleFavorite(s) }.padding(6.dp))
+                if (results == null && i > 0) Icon(Icons.Rounded.ArrowUpward, t("${s.name}: إلى أعلى", "Move ${s.name} up"), tint = Glass.Muted,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).clickable { RadioEngine.moveFavorite(i, i - 1) }.padding(13.dp))
+                Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, t("${s.name}: مفضلة", "${s.name}: favourite"), tint = if (fav) accent else Glass.Muted,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).toggleable(fav, role = Role.Checkbox) { RadioEngine.toggleFavorite(s) }.padding(13.dp))
             }
         }
-        if (results != null) GhostButton(t("رجوع للمفضلة", "Back to favourites"), Modifier.fillMaxWidth().padding(top = 6.dp)) { results = null; query = "" }
+        if (results != null) GhostButton(t("العودة إلى المفضلة", "Back to favourites"), Modifier.fillMaxWidth().padding(top = 6.dp).height(54.dp)) { results = null; query = "" }
         Spacer(Modifier.height(12.dp))
         // Custom stream URL (always LTR)
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -370,62 +547,63 @@ private fun RadioManagerCard(isArabic: Boolean) {
 @Composable
 internal fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     val accent = accentColor()
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onChange(!checked) }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // One control for the screen reader: the row with its title, switched on or off.
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Glass.Text, fontSize = 15.sp)
-            if (subtitle != null) Text(subtitle, color = Glass.Muted, fontSize = 12.sp)
+            if (subtitle != null) Text(subtitle, color = Glass.Muted, fontSize = 13.sp)
         }
         Spacer(Modifier.width(10.dp))
-        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color.White, uncheckedTrackColor = Glass.CardHi, uncheckedBorderColor = Glass.Rim))
+        Switch(checked, null, colors = SwitchDefaults.colors(checkedTrackColor = accent, checkedThumbColor = Color.White, uncheckedTrackColor = Glass.CardHi, uncheckedThumbColor = Color(0xFFC4CBD6), uncheckedBorderColor = Color(0xFF8A93A0)))
     }
 }
 
 @Composable
 internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val accent = accentColor()
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Glass.Card).padding(3.dp)) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Glass.Card).padding(3.dp).height(IntrinsicSize.Min)) {
         options.forEachIndexed { i, o ->
             val on = i == selected
-            Text(o, color = if (on) Color(0xFF0B0C0E) else Glass.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) accent else Color.Transparent).clickable { onSelect(i) }.padding(vertical = 8.dp))
+            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(if (on) accent else Color.Transparent)
+                .selectable(on, role = Role.RadioButton) { onSelect(i) }.padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                Text(o, color = if (on) Color(0xFF0B0C0E) else Glass.Text, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
         }
     }
 }
 
+/** Buttons side by side: always one height, also when only one label needs a second line. */
 @Composable
-internal fun Stepper(value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("−", color = Glass.Text, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.size(36.dp).clip(CircleShape).background(Glass.CardHi).clickable { onMinus() }.padding(top = 2.dp))
-            Text(value, color = Glass.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.width(48.dp))
-            Text("+", color = Glass.Text, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.size(36.dp).clip(CircleShape).background(Glass.CardHi).clickable { onPlus() }.padding(top = 2.dp))
-        }
-    }
+internal fun ButtonRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
 
 @Composable
 internal fun GhostButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Text(label, color = Glass.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-        modifier = modifier.clip(RoundedCornerShape(50)).background(Glass.CardHi).border(1.dp, Glass.Rim, RoundedCornerShape(50)).clickable { onClick() }.padding(vertical = 11.dp, horizontal = 14.dp))
+    Box(
+        modifier.fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Glass.CardHi).border(1.dp, Glass.Rim, RoundedCornerShape(24.dp))
+            .clickable(role = Role.Button) { onClick() }.padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Glass.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp, textAlign = TextAlign.Center) }
 }
 
 @Composable
 private fun SearchField(value: String, hint: String, onChange: (String) -> Unit, ltr: Boolean = false, onGo: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Glass.Card).border(1.dp, Glass.Rim, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 11.dp),
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Glass.Card).border(1.dp, Glass.Rim, RoundedCornerShape(50)).heightIn(min = 48.dp).padding(start = 14.dp, end = if (value.isEmpty()) 14.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Search, null, tint = Glass.Muted, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text(hint, color = Glass.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (value.isEmpty()) Text(hint, color = Glass.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics { })
             BasicTextField(
                 value, onChange, singleLine = true,
                 textStyle = TextStyle(color = Glass.Text, fontSize = 14.sp, textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content),
                 cursorBrush = SolidColor(Glass.Text),
                 keyboardOptions = KeyboardOptions(keyboardType = if (ltr) KeyboardType.Uri else KeyboardType.Text, imeAction = if (ltr) ImeAction.Go else ImeAction.Search),
                 keyboardActions = KeyboardActions(onGo = { onGo() }, onSearch = { onGo() }),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint },
             )
         }
-        if (value.isNotEmpty()) Icon(Icons.Rounded.Close, null, tint = Glass.Muted, modifier = Modifier.size(20.dp).clickable { onChange("") })
+        if (value.isNotEmpty()) Icon(Icons.Rounded.Close, if (hint.any { it in 'ا'..'ي' }) "مسح النص" else "Clear", tint = Glass.Muted, modifier = Modifier.size(48.dp).clip(CircleShape).clickable { onChange("") }.padding(14.dp))
     }
 }

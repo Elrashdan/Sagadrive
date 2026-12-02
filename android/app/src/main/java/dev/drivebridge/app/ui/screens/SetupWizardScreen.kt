@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,6 +74,9 @@ object SetupChecks {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_CONNECT)
     }
 
+    /** For the phone screen on the dashboard; the rest of the app works without them. */
+    val phonePermissions = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
+
     fun permissionsGranted(context: Context): Boolean = runtimePermissions().all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
@@ -89,6 +94,25 @@ object SetupChecks {
             true
         } catch (_: Throwable) {
             false
+        }
+    }
+}
+
+/** How to keep the dashboard on screen during a call; shown in the wizard and in Settings. */
+object CallsGuide {
+    fun text(arabic: Boolean): String = if (arabic) {
+        "حتى لا تفتح شاشة السيارة صفحة المكالمات الخاصة بها: افتح إعدادات البلوتوث في الهاتف، ثم إعدادات شاشة السيارة (Proton)، " +
+            "وأوقف «المكالمات» واترك «الصوت» مفعّلًا. بعدها تظهر المكالمة على لوحة القيادة مع زرَّي الرد والرفض.\n" +
+            "عند إيقاف المكالمات يخرج صوت المكالمة من الهاتف (سماعته أو مكبر الصوت)، لأن أندرويد لا يسمح لأي تطبيق بنقل صوت المكالمة إلى سماعات السيارة عبر قناة الموسيقى."
+    } else {
+        "To stop the car screen from opening its own call page: in the phone's Bluetooth settings open the car (Proton), turn off Calls and leave Audio on. " +
+            "Calls then appear on the dashboard with Answer and Decline.\n" +
+            "With Calls off, the voice comes from the phone (earpiece or speaker): Android does not let any app send a call's voice to the car's music channel."
+    }
+
+    fun openBluetooth(context: android.content.Context) {
+        runCatching {
+            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }
@@ -200,14 +224,14 @@ fun SetupWizardScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = t("جهّز البرنامج بضغطة واحدة", "One-tap setup"),
+            text = t("إعداد التطبيق بضغطة واحدة", "One-tap setup"),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = DriveBridgeColors.TextPrimary,
         )
         Text(
             text = t(
-                "اضغط الزرار وسيب البرنامج يوديك لكل خطوة. كل اللي عليك توافق على الشاشات اللي هتظهر.",
+                "اضغط الزر وسينقلك التطبيق بين الخطوات. ما عليك سوى الموافقة على الشاشات التي تظهر.",
                 "Tap the button and the app walks you through each step. You only approve the screens that appear.",
             ),
             style = MaterialTheme.typography.bodyMedium,
@@ -221,7 +245,7 @@ fun SetupWizardScreen(
         )
 
         if (requiredDone && notifOk) {
-            Banner(t("كل حاجة جاهزة ✓ — وصّل الكابل في العربية", "All set ✓ — plug the cable into the car"), DriveBridgeColors.AccentGreen)
+            Banner(t("كل شيء جاهز ✓ — وصّل الكابل بالسيارة", "All set ✓ — plug the cable into the car"), DriveBridgeColors.AccentGreen)
         } else {
             Button(
                 onClick = {
@@ -231,12 +255,12 @@ fun SetupWizardScreen(
                         runNextAutoStep()
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Text(
-                    if (autoRunning) t("كمّل الإعداد التلقائي", "Continue automatic setup")
-                    else t("ابدأ الإعداد التلقائي", "Start automatic setup"),
+                    if (autoRunning) t("متابعة الإعداد التلقائي", "Continue automatic setup")
+                    else t("بدء الإعداد التلقائي", "Start automatic setup"),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -245,7 +269,7 @@ fun SetupWizardScreen(
         CheckRow(
             done = permsOk,
             title = t("الصلاحيات", "Permissions"),
-            hint = t("الموقع، الميكروفون، الإشعارات والأجهزة القريبة", "Location, microphone, notifications, nearby devices"),
+            hint = t("الموقع، الميكروفون، جهات الاتصال والمكالمات، الإشعارات والأجهزة القريبة", "Location, microphone, contacts and calls, notifications, nearby devices"),
             actionLabel = t("سماح", "Allow"),
             onAction = onRequestPermissions,
         )
@@ -254,7 +278,7 @@ fun SetupWizardScreen(
             done = notifOk,
             title = t("قراءة الإشعارات", "Notification access"),
             hint = t(
-                "لعرض رسايل واتساب والتحكم في سبوتيفاي ويوتيوب. فعّل Proton : Direct Drive من القائمة.",
+                "لعرض رسائل واتساب والتحكم في سبوتيفاي ويوتيوب. فعّل Proton : Direct Drive من القائمة.",
                 "Shows WhatsApp messages and controls Spotify/YouTube. Turn on Proton : Direct Drive in the list.",
             ),
             actionLabel = t("فتح", "Open"),
@@ -265,10 +289,10 @@ fun SetupWizardScreen(
             done = aaServerOk,
             title = t("أندرويد أوتو", "Android Auto"),
             hint = when {
-                !aaInstalled -> t("أندرويد أوتو مش متسطب. هنفتحلك صفحته تسطّبه.", "Android Auto is not installed. We'll open its page so you can install it.")
-                aaServerOk -> t("خادم الشاشة شغّال", "Head unit server is running")
+                !aaInstalled -> t("أندرويد أوتو غير مثبّت. سنفتح صفحته لتثبيته.", "Android Auto is not installed. We'll open its page so you can install it.")
+                aaServerOk -> t("خادم الشاشة يعمل", "Head unit server is running")
                 else -> t(
-                    "في إعدادات أندرويد أوتو: اضغط \"الإصدار\" 10 مرات ← القائمة ⋮ فوق ← \"Start head unit server\". البرنامج هيكتشف إنه اشتغل لوحده.",
+                    "في إعدادات أندرويد أوتو: اضغط \"الإصدار\" 10 مرات ← القائمة ⋮ في الأعلى ← \"Start head unit server\". يكتشف التطبيق تشغيله تلقائيًا.",
                     "In Android Auto settings: tap \"Version\" 10 times → top ⋮ menu → \"Start head unit server\". The app detects it automatically.",
                 )
             },
@@ -281,8 +305,8 @@ fun SetupWizardScreen(
             done = certReady,
             busy = identityBusy,
             title = t("شهادة الاتصال", "Connection certificate"),
-            hint = if (certReady) t("جاهزة — بتتحمّل تلقائي", "Ready — downloaded automatically")
-            else t("محتاجة نت مرة واحدة بس. هنحاول تاني لوحدنا.", "Needs internet once. We retry automatically."),
+            hint = if (certReady) t("جاهزة — تُحمَّل تلقائيًا", "Ready — downloaded automatically")
+            else t("تحتاج إلى الإنترنت مرة واحدة فقط. ستُعاد المحاولة تلقائيًا.", "Needs internet once. We retry automatically."),
             actionLabel = t("إعادة المحاولة", "Retry"),
             onAction = {
                 scope.launch {
@@ -300,13 +324,13 @@ fun SetupWizardScreen(
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    t("التوصيل بالعربية", "Connecting to the car"),
+                    t("التوصيل بالسيارة", "Connecting to the car"),
                     fontWeight = FontWeight.Bold,
                     color = DriveBridgeColors.TextPrimary,
                 )
                 Text(
                     t(
-                        "وصّل كابل بيانات (مش شحن بس) في شاشة العربية. لما الموبايل يسألك تفتح بإيه، اختار Proton : Direct Drive واضغط \"دايماً\". الباقي بيحصل لوحده.",
+                        "وصّل كابل بيانات (وليس كابل شحن فقط) بشاشة السيارة. عندما يسألك الهاتف عن التطبيق، اختر Proton : Direct Drive واضغط \"دائمًا\". والباقي تلقائي.",
                         "Plug a data cable (not charge-only) into the car screen. When the phone asks which app to open, pick Proton : Direct Drive and tap \"Always\". The rest is automatic.",
                     ),
                     style = MaterialTheme.typography.bodySmall,
@@ -321,14 +345,26 @@ fun SetupWizardScreen(
             }
         }
 
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DriveBridgeColors.SurfaceCard),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(t("المكالمات على شاشة السيارة", "Calls on the car screen"), fontWeight = FontWeight.Bold, color = DriveBridgeColors.TextPrimary)
+                Text(CallsGuide.text(isArabic), style = MaterialTheme.typography.bodySmall, color = DriveBridgeColors.TextSecondary)
+                TextButton(onClick = { CallsGuide.openBluetooth(context) }) { Text(t("إعدادات البلوتوث", "Bluetooth settings")) }
+            }
+        }
+
         Spacer(Modifier.height(4.dp))
         OutlinedButton(
             onClick = { finished = true; onFinishSetup() },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
             shape = RoundedCornerShape(14.dp),
         ) {
             Text(
-                if (requiredDone) t("ادخل على البرنامج", "Go to the app") else t("تخطي وكمّل بعدين", "Skip for now"),
+                if (requiredDone) t("الدخول إلى التطبيق", "Go to the app") else t("تخطٍّ والمتابعة لاحقًا", "Skip for now"),
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -355,6 +391,16 @@ private fun CheckRow(
     onAction: () -> Unit,
     busy: Boolean = false,
 ) {
+    // With a large phone font a button beside the text leaves it one word per line: it goes under it.
+    val below = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+    val button: @Composable (Modifier) -> Unit = { m ->
+        Button(
+            onClick = onAction,
+            modifier = m,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(),
+        ) { Text(actionLabel, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = DriveBridgeColors.SurfaceCard),
         shape = RoundedCornerShape(18.dp),
@@ -367,20 +413,15 @@ private fun CheckRow(
         ) {
             when {
                 busy -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                done -> Icon(Icons.Rounded.CheckCircle, null, tint = DriveBridgeColors.AccentGreen)
+                done -> Icon(Icons.Rounded.CheckCircle, "✓", tint = DriveBridgeColors.AccentGreen)
                 else -> Icon(Icons.Rounded.RadioButtonUnchecked, null, tint = DriveBridgeColors.AccentAmber)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, fontWeight = FontWeight.Bold, color = DriveBridgeColors.TextPrimary)
                 Text(hint, style = MaterialTheme.typography.bodySmall, color = DriveBridgeColors.TextSecondary)
             }
-            if (!done && !busy) {
-                Button(
-                    onClick = onAction,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(),
-                ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
-            }
+            if (!done && !busy && !below) button(Modifier.width(128.dp).heightIn(min = 48.dp))
         }
+        if (!done && !busy && below) button(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp))
     }
 }

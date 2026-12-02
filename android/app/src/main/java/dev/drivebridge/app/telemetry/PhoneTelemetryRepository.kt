@@ -7,10 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -27,15 +23,19 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import dev.drivebridge.app.dashboard.DashboardPrefs
 import dev.drivebridge.app.diagnostics.DiagnosticLogger
 import dev.drivebridge.app.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -53,9 +53,6 @@ data class TelemetryState(
     val speedKmh: Int = 0,
     val speedMph: Int = 0,
     val preciseSpeedKmh: Float = 0f,
-    val longitudinalAccelMps2: Float = 0f,
-    val gForce: Float = 0f,
-    val yawRateDegPerSec: Float = 0f,
     val isDeadReckoning: Boolean = false,
     val hasGpsFix: Boolean = false,
     val locationPermissionGranted: Boolean = false,
@@ -91,7 +88,8 @@ class PhoneTelemetryRepository(
 ) {
     private val appContext = context.applicationContext
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val kalmanFilter = SpeedKalmanFilter()
+    private val speedEstimator = SpeedEstimator()
+    private var speedTicker: Job? = null
     private val weatherService = WeatherService(settingsRepository, logger)
 
     private val _state = MutableStateFlow(
@@ -106,6 +104,9 @@ class PhoneTelemetryRepository(
     var latestLocation: Location? = null
         private set
 
+    @Volatile private var lastGpsMs = 0L
+    private var headingFrom: Location? = null
+
     private val lock = Any()
     private var consumerCount = 0
     private var running = false
@@ -115,58 +116,28 @@ class PhoneTelemetryRepository(
     private var receiversRegistered = false
     private var networkCallbackRegistered = false
 
-    @Volatile private var lastAccelX = 0f
-    @Volatile private var lastAccelY = 0f
-    @Volatile private var lastAccelZ = 0f
-    @Volatile private var lastGyroZ = 0f
-    @Volatile private var lastUiEmitMs = 0L
-
-    private val sensorListener = object : SensorEventListener {
-        override fun onSensorChanged(event: SensorEvent) {
-            when (event.sensor.type) {
-                Sensor.TYPE_LINEAR_ACCELERATION -> {
-                    lastAccelX = event.values[0]
-                    lastAccelY = event.values[1]
-                    lastAccelZ = event.values[2]
-                }
-                Sensor.TYPE_GYROSCOPE -> {
-                    lastGyroZ = event.values[2]
-                }
-            }
-            val now = System.currentTimeMillis()
-            val fused = kalmanFilter.onImuSample(
-                ax = lastAccelX,
-                ay = lastAccelY,
-                az = lastAccelZ,
-                gyroYawRadPerSec = lastGyroZ,
-                nowMs = now,
-            )
-            // Throttle UI StateFlow emissions to ~12 Hz to keep Compose/Canvas smooth without churn.
-            if (now - lastUiEmitMs >= 80L) {
-                lastUiEmitMs = now
-                publishFusion(fused)
-            }
-        }
-
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-    }
-
     private val fusedLocationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val loc = result.lastLocation ?: return
-            handleLocation(loc)
+            // Its speed is smoothed (seen swinging 25-145 km/h while the GPS chip said a steady 115), so
+            // it only fills in until the satellite fix arrives or when that is lost.
+            if (System.currentTimeMillis() - lastGpsMs > GPS_FRESH_MS) handleLocation(loc)
         }
     }
 
     // Full object (not SAM) for API 26–28 compatibility.
     private val legacyLocationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            if (location.provider == LocationManager.GPS_PROVIDER) lastGpsMs = System.currentTimeMillis()
             handleLocation(location)
         }
 
         @Deprecated("Required on API < 29")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-        override fun onProviderEnabled(provider: String) = Unit
+        // A request made while location was off can stay asleep after it is turned on: ask again.
+        override fun onProviderEnabled(provider: String) {
+            if (running && provider == LocationManager.GPS_PROVIDER) startLocationUpdates()
+        }
         override fun onProviderDisabled(provider: String) = Unit
     }
 
@@ -231,14 +202,18 @@ class PhoneTelemetryRepository(
     }
 
     private fun startInternal() {
-        kalmanFilter.reset()
+        speedEstimator.reset()
         updateClockState()
         updateBatterySnapshot()
         updateNetworkState()
         registerSystemReceivers()
         registerNetworkCallback()
-        registerImuSensors()
-
+        speedTicker = repoScope.launch {
+            while (isActive) {
+                publishSpeed()
+                delay(100L)
+            }
+        }
         val granted = hasLocationPermission()
         _state.update { it.copy(locationPermissionGranted = granted) }
         if (granted) {
@@ -256,7 +231,8 @@ class PhoneTelemetryRepository(
 
     private fun stopInternal() {
         stopLocationUpdates()
-        unregisterImuSensors()
+        speedTicker?.cancel()
+        speedTicker = null
         unregisterSystemReceivers()
         unregisterNetworkCallback()
         logger.i("Telemetry", "Live hardware telemetry stopped")
@@ -267,23 +243,6 @@ class PhoneTelemetryRepository(
             PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun registerImuSensors() {
-        val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
-        val linearAccel = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-        val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        if (linearAccel != null) {
-            sm.registerListener(sensorListener, linearAccel, SensorManager.SENSOR_DELAY_GAME)
-        }
-        if (gyro != null) {
-            sm.registerListener(sensorListener, gyro, SensorManager.SENSOR_DELAY_GAME)
-        }
-    }
-
-    private fun unregisterImuSensors() {
-        val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
-        runCatching { sm.unregisterListener(sensorListener) }
     }
 
     @SuppressLint("MissingPermission")
@@ -313,17 +272,18 @@ class PhoneTelemetryRepository(
             false
         }
 
+        val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        // The GPS chip itself: true Doppler speed and heading, with no smoothing delay.
+        runCatching {
+            lm.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                0L,
+                0f,
+                legacyLocationListener,
+                Looper.getMainLooper(),
+            )
+        }
         if (!fusedStarted) {
-            val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-            runCatching {
-                lm.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    1_000L,
-                    0f,
-                    legacyLocationListener,
-                    Looper.getMainLooper(),
-                )
-            }
             runCatching {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
@@ -351,27 +311,27 @@ class PhoneTelemetryRepository(
     }
 
     private fun handleLocation(loc: Location) {
+        // Some fixes carry no heading: then it is the direction the car has actually moved.
+        val from = headingFrom
+        val moved = from?.distanceTo(loc) ?: 0f
+        val course = if (from != null && moved in 8f..200f) (from.bearingTo(loc) + 360f) % 360f else null
+        if (from == null || moved > 8f) headingFrom = loc
         latestLocation = loc
         val now = System.currentTimeMillis()
         val rawSpeedMps = if (loc.hasSpeed()) loc.speed else 0f
         val acc = if (loc.hasAccuracy()) loc.accuracy else 15f
-        val fused = kalmanFilter.onGnssSample(rawSpeedMps, acc, now)
+        speedEstimator.onFix(rawSpeedMps, now)
+        publishSpeed()
 
         _state.update { cur ->
             cur.copy(
-                speedKmh = fused.speedKmh.roundToInt(),
-                speedMph = fused.speedMph.roundToInt(),
-                preciseSpeedKmh = fused.speedKmh,
-                longitudinalAccelMps2 = fused.longitudinalAccelMps2,
-                gForce = fused.gForce,
-                yawRateDegPerSec = fused.yawRateDegPerSec,
-                isDeadReckoning = fused.isDeadReckoning,
                 hasGpsFix = true,
                 locationPermissionGranted = true,
                 latitude = loc.latitude,
                 longitude = loc.longitude,
                 altitudeMeters = if (loc.hasAltitude()) loc.altitude else cur.altitudeMeters,
-                bearingDeg = if (loc.hasBearing() && rawSpeedMps > 0.7f) loc.bearing else cur.bearingDeg,
+                // A heading of exactly 0 means "not measured" on some devices.
+                bearingDeg = if (loc.hasBearing() && loc.bearing != 0f && rawSpeedMps > 0.7f) loc.bearing else course ?: cur.bearingDeg,
                 accuracyMeters = acc,
                 lastLocationTimeMs = loc.time.takeIf { it > 0L } ?: now,
             )
@@ -386,16 +346,17 @@ class PhoneTelemetryRepository(
         }
     }
 
-    private fun publishFusion(fused: SpeedFusionSnapshot) {
-        _state.update { cur ->
-            cur.copy(
-                speedKmh = fused.speedKmh.roundToInt(),
-                speedMph = fused.speedMph.roundToInt(),
-                preciseSpeedKmh = fused.speedKmh,
-                longitudinalAccelMps2 = fused.longitudinalAccelMps2,
-                gForce = fused.gForce,
-                yawRateDegPerSec = fused.yawRateDegPerSec,
-                isDeadReckoning = fused.isDeadReckoning,
+    /** 10 times a second, but collectors only wake when the displayed number changes. */
+    private fun publishSpeed() {
+        val now = System.currentTimeMillis()
+        val kmh = speedEstimator.kmhAt(now)
+        _state.update {
+            it.copy(
+                speedKmh = kmh.roundToInt(),
+                speedMph = (kmh * 0.621371f).roundToInt(),
+                preciseSpeedKmh = kmh.roundToInt().toFloat(),
+                isDeadReckoning = speedEstimator.isDeadReckoning(now),
+                formattedTime = formatClock(now),
             )
         }
     }
@@ -489,9 +450,14 @@ class PhoneTelemetryRepository(
         _state.update { it.copy(networkKind = kind, isOnline = online) }
     }
 
+    /** 12-hour clock by default; the 24-hour switch is in the dashboard settings. */
     private fun formatClock(nowMs: Long): String =
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMs))
+        SimpleDateFormat(DashboardPrefs.clockPattern, Locale.US).format(Date(nowMs))
 
     private fun formatDate(nowMs: Long): String =
         SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(nowMs))
+
+    private companion object {
+        const val GPS_FRESH_MS = 3_000L
+    }
 }

@@ -1,0 +1,314 @@
+package dev.drivebridge.app.video
+
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Rect
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewOutlineProvider
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import dev.drivebridge.app.R
+import dev.drivebridge.app.dashboard.DashboardPrefs
+import dev.drivebridge.app.dashboard.Tokens
+import dev.drivebridge.app.media.MediaPlaybackState
+import dev.drivebridge.app.media.MediaSessionController
+import dev.drivebridge.app.radio.RadioEngine
+import dev.drivebridge.app.radio.RadioState
+import dev.drivebridge.app.safety.RoadSafetyState
+import kotlin.math.abs
+
+/**
+ * A black bubble over Android Auto, like a phone's "island", that opens downwards: [header] is the bubble,
+ * [body] slides out below it. [onMoved] runs whenever its place or size changes.
+ */
+@SuppressLint("ViewConstructor")
+abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> Unit) : FrameLayout(kit.context) {
+    protected val header = FrameLayout(context)
+    protected val body = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(0, 0, 0, kit.dp(6f))
+    }
+    private val column = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(header, LinearLayout.LayoutParams(size, size))
+        addView(body, LinearLayout.LayoutParams(size, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+    val size: Int get() = kit.dp(SIZE_DP)
+    var isOpen = false
+        private set
+    private var grow: ValueAnimator? = null
+
+    init {
+        visibility = View.GONE
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        background = kit.rounded(Color.BLACK, SIZE_DP / 2, Color.argb(70, 255, 255, 255))
+        clipToOutline = true
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, size / 2f)
+        }
+        elevation = kit.dpF(12f)
+        addView(column, LayoutParams(size, LayoutParams.WRAP_CONTENT))
+        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> onMoved() }
+    }
+
+    fun openHeight(): Int {
+        column.measure(MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY), MeasureSpec.UNSPECIFIED)
+        return column.measuredHeight
+    }
+
+    fun setOpen(open: Boolean, animate: Boolean = true) {
+        if (open == isOpen) return
+        isOpen = open
+        val full = openHeight()
+        column.layoutParams.height = full // the body is always laid out whole; the bubble only uncovers it
+        grow?.cancel()
+        val from = layoutParams.height.takeIf { it > 0 } ?: size
+        val to = if (open) full else size
+        if (!animate) return setHeight(to)
+        grow = ValueAnimator.ofInt(from, to).apply {
+            duration = if (open) 340L else 240L
+            interpolator = if (open) OvershootInterpolator(0.9f) else DecelerateInterpolator()
+            addUpdateListener { setHeight(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    private fun setHeight(h: Int) {
+        layoutParams.height = h.coerceAtLeast(size)
+        requestLayout()
+    }
+
+    protected fun moved() = onMoved()
+
+    protected fun popIn() {
+        animate().cancel()
+        visibility = View.VISIBLE
+        alpha = 0f
+        scaleX = 0.3f
+        scaleY = 0.3f
+        pivotX = size / 2f
+        pivotY = size / 2f
+        animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.6f)).withEndAction { }.start()
+    }
+
+    protected fun popOut() {
+        animate().cancel()
+        animate().alpha(0f).scaleX(0.3f).scaleY(0.3f).setDuration(200).setInterpolator(DecelerateInterpolator()).withEndAction { visibility = View.GONE; moved() }.start()
+    }
+
+    fun bounds(): Rect? {
+        if (visibility != View.VISIBLE || width == 0) return null
+        // Explicit layout + translation (getHitRect may ignore the drag translation).
+        val l = (left + translationX).toInt()
+        val t = (top + translationY).toInt()
+        return Rect(l, t, l + width, t + height)
+    }
+
+    companion object {
+        const val SIZE_DP = 60f
+    }
+}
+
+/** Radio, or the phone's music while it plays: cover in the bubble; tap for the buttons below it, drag to move it. */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone: MediaSessionController?, onMoved: () -> Unit) : BubbleView(kit, onMoved) {
+    private val eq = EqualizerBarsView(context)
+    private val cover = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    private val play: ImageView
+    private var radio = true
+    private var phonePkg = ""
+    private var hiddenPkg = ""
+    private val collapse = Runnable { open(false) }
+
+    init {
+        header.addView(cover, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { val m = kit.dp(4f); setMargins(m, m, m, m) })
+        cover.clipToOutline = true
+        cover.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) = outline.setOval(0, 0, view.width, view.height)
+        }
+        header.addView(eq, LayoutParams(kit.dp(24f), kit.dp(20f), Gravity.CENTER))
+        fun add(res: Int, label: String, tint: Int = Color.WHITE, fill: Int? = null, onClick: () -> Unit) = kit.iconButton(res, 52f, tint, fill) {
+            onClick()
+            open(true)
+        }.apply { contentDescription = label }.also { body.addView(it, LinearLayout.LayoutParams(kit.dp(52f), kit.dp(52f)).apply { bottomMargin = kit.dp(4f) }) }
+        play = add(R.drawable.ic_pd_play, if (isAr) "تشغيل أو إيقاف" else "Play or pause", Color.BLACK, Color.WHITE) {
+            when {
+                radio -> RadioEngine.togglePlay()
+                phone?.state?.value?.isPlaying == true -> phone.pause()
+                else -> phone?.play { }
+            }
+        }
+        add(R.drawable.ic_pd_next, if (isAr) "التالي" else "Next") { if (radio) RadioEngine.next() else phone?.next() }
+        add(R.drawable.ic_pd_prev, if (isAr) "السابق" else "Previous") { if (radio) RadioEngine.previous() else phone?.previous() }
+        body.addView(kit.iconButton(R.drawable.ic_pd_close, 52f, Color.parseColor(Tokens.TEXT_2)) {
+            open(false)
+            if (radio) RadioEngine.close() else hiddenPkg = phonePkg
+        }.apply { contentDescription = if (isAr) "إغلاق" else "Close" }, LinearLayout.LayoutParams(kit.dp(52f), kit.dp(52f)))
+
+        var dx = 0f
+        var dy = 0f
+        var startX = 0f
+        var startY = 0f
+        var dragged = false
+        header.setOnTouchListener { _, e ->
+            val area = parent as? View ?: return@setOnTouchListener false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dx = e.rawX - translationX; dy = e.rawY - translationY
+                    startX = e.rawX; startY = e.rawY
+                    dragged = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(e.rawX - startX) + abs(e.rawY - startY) > kit.dp(16f)) dragged = true
+                    if (dragged) {
+                        translationX = (e.rawX - dx).coerceIn(0f, (area.width - width).toFloat().coerceAtLeast(0f))
+                        translationY = (e.rawY - dy).coerceIn(0f, (area.height - height).toFloat().coerceAtLeast(0f))
+                        moved()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragged) {
+                        DashboardPrefs.update {
+                            it.copy(
+                                capsuleX = translationX / (area.width - size).coerceAtLeast(1),
+                                capsuleY = (translationY - kit.dp(10f)) / (area.height - size).coerceAtLeast(1),
+                            )
+                        }
+                        moved()
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP) open(!isOpen)
+                }
+            }
+            true
+        }
+    }
+
+    private fun open(open: Boolean) {
+        removeCallbacks(collapse)
+        setOpen(open)
+        place()
+        if (open) postDelayed(collapse, 8_000L)
+    }
+
+    fun bind(r: RadioState, m: MediaPlaybackState?) {
+        radio = r.sessionActive
+        if (m != null && m.packageName != hiddenPkg) hiddenPkg = "" // another app: show it
+        phonePkg = m?.packageName.orEmpty()
+        val show = radio || (m != null && m.packageName != hiddenPkg && (m.isPlaying || (visibility == View.VISIBLE && m.hasActiveSession)))
+        if (show != (visibility == View.VISIBLE)) {
+            visibility = if (show) View.VISIBLE else View.GONE
+            if (!show) setOpen(false, animate = false)
+            post { place() }
+        }
+        if (!show) return
+        val playing = if (radio) r.isPlaying else m?.isPlaying == true
+        header.contentDescription = if (radio) (if (isAr) "الراديو" else "Radio") else (if (isAr) "الموسيقى" else "Music")
+        if (radio) {
+            val url = r.station?.logoUrl.orEmpty()
+            if (cover.tag != url) LogoLoader.load(url, cover)
+        } else if (cover.tag !== m?.albumArt || m?.albumArt == null) {
+            cover.tag = m?.albumArt
+            cover.setImageBitmap(m?.albumArt)
+        }
+        eq.visibility = if (cover.drawable == null) View.VISIBLE else View.GONE
+        cover.alpha = if (playing) 1f else 0.5f
+        eq.color = kit.accent
+        eq.playing = playing
+        play.setImageResource(if (playing) R.drawable.ic_pd_pause else R.drawable.ic_pd_play)
+    }
+
+    /** At the saved spot (a fraction of the free area); open, it moves up if it would not fit below. */
+    fun place() {
+        val area = parent as? View ?: return
+        if (area.width == 0) return
+        val p = DashboardPrefs.current
+        val h = if (isOpen) openHeight() else size
+        translationX = (p.capsuleX * (area.width - size)).coerceIn(0f, (area.width - size).toFloat().coerceAtLeast(0f))
+        translationY = (kit.dp(10f) + p.capsuleY * (area.height - size)).coerceIn(0f, (area.height - h).toFloat().coerceAtLeast(0f))
+        moved()
+    }
+}
+
+/** Speed camera: pops in as a bubble, opens with distance and limit, closes to a bubble again, and goes. */
+@SuppressLint("ViewConstructor")
+class RadarBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit) : BubbleView(kit, onMoved) {
+    enum class Stage { HIDDEN, BUBBLE_IN, OPEN, BUBBLE_OUT }
+
+    private val distance = kit.text("", 22f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
+    private val sign = SpeedLimitBadgeView(context)
+    private val glow = EdgeGlow(kit.dpF(2.5f))
+    private var announced = false
+    private val next = Runnable { advance() }
+    var stage = Stage.HIDDEN
+        private set
+
+    init {
+        header.addView(FrameLayout(context).apply {
+            background = kit.rounded(Color.parseColor(Tokens.DANGER), 24f)
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.WHITE) }, LayoutParams(kit.dp(26f), kit.dp(26f), Gravity.CENTER))
+        }, LayoutParams(kit.dp(46f), kit.dp(46f), Gravity.CENTER))
+        body.addView(distance, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        body.addView(kit.text(if (isAr) "متر" else "m", 15f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        body.addView(sign, LinearLayout.LayoutParams(kit.dp(48f), kit.dp(48f)).apply { topMargin = kit.dp(6f) })
+        // Open again for another look, or close it.
+        setOnClickListener { if (stage == Stage.OPEN) go(Stage.BUBBLE_OUT) else if (stage != Stage.HIDDEN) go(Stage.OPEN) }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        glow.draw(canvas, width, height, kit.dpF(2.5f), size / 2f)
+        if (stage != Stage.HIDDEN) postInvalidateDelayed(50L)
+    }
+
+    fun bind(s: RoadSafetyState) {
+        s.radar?.let { r ->
+            distance.text = "${(r.distanceM / 10) * 10}"
+            sign.visibility = if (r.limitKmh == null) View.GONE else View.VISIBLE
+            sign.limitKmh = r.limitKmh
+            sign.overLimit = r.limitKmh != null && s.speedKmh > r.limitKmh + 3
+            contentDescription = (if (isAr) r.point.kind.ar else r.point.kind.en) + " ${distance.text}"
+        }
+        if (s.radarShown == announced) return
+        announced = s.radarShown
+        if (announced) go(Stage.BUBBLE_IN) else if (stage == Stage.OPEN || stage == Stage.BUBBLE_IN) go(Stage.BUBBLE_OUT)
+    }
+
+    private fun go(to: Stage) {
+        removeCallbacks(next)
+        stage = to
+        when (to) {
+            Stage.BUBBLE_IN -> {
+                setOpen(false, animate = false)
+                popIn()
+                postDelayed(next, 450L)
+            }
+            Stage.OPEN -> {
+                setOpen(true)
+                if (!announced) postDelayed(next, 5_000L) // opened by hand; otherwise the warning itself ends it
+            }
+            Stage.BUBBLE_OUT -> {
+                setOpen(false)
+                postDelayed(next, 2_500L)
+            }
+            Stage.HIDDEN -> popOut()
+        }
+        invalidate()
+    }
+
+    private fun advance() = go(
+        when (stage) {
+            Stage.BUBBLE_IN -> Stage.OPEN
+            Stage.OPEN -> Stage.BUBBLE_OUT
+            Stage.BUBBLE_OUT, Stage.HIDDEN -> Stage.HIDDEN
+        },
+    )
+}

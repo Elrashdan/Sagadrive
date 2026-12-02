@@ -150,7 +150,10 @@ class MainActivity : ComponentActivity() {
         app = application as DriveBridgeApp
 
         // On a recreate (rotation, theme, language) the old attach intent is redelivered; don't restart the car link.
-        if (savedInstanceState == null) handleIncomingUsbIntent(intent)
+        if (savedInstanceState == null) {
+            handleIncomingUsbIntent(intent)
+            if (intent?.getBooleanExtra(EXTRA_ASK_PERMISSIONS, false) == true) requestAllNeededPermissions()
+        }
 
         setContent {
             DriveBridgeTheme {
@@ -196,16 +199,29 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         app.mediaController.refreshSessions()
+        // Once the window is really visible: from then on Android lets the car service use the microphone.
+        window.decorView.postDelayed({
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) UsbLinkForegroundService.onAppVisible(this)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(false)
+        }, 1_500L)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingUsbIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_ASK_PERMISSIONS, false)) requestAllNeededPermissions()
+    }
+
+    companion object {
+        /** Sent from the car's phone screen: show the permission dialogs. */
+        const val EXTRA_ASK_PERMISSIONS = "ask_permissions"
     }
 
     private fun handleIncomingUsbIntent(intent: Intent?) {
         if (intent?.action != UsbManager.ACTION_USB_ACCESSORY_ATTACHED) return
+        // Plugged in with the phone locked: shown for a moment, else the car gets no microphone.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(true)
         val accessory: UsbAccessory? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
         } else {
@@ -217,7 +233,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestAllNeededPermissions() {
-        val missing = dev.drivebridge.app.ui.screens.SetupChecks.runtimePermissions().filter {
+        val missing = (dev.drivebridge.app.ui.screens.SetupChecks.runtimePermissions() + dev.drivebridge.app.ui.screens.SetupChecks.phonePermissions).filter {
             androidx.core.content.ContextCompat.checkSelfPermission(this, it) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         }
@@ -267,9 +283,10 @@ private fun DriveBridgeRoot(
         app.installedAppsRepository.checkMultiDisplayCapability(null, false)
     }
 
-    LaunchedEffect(settings.setupCompleted) {
+    // The saved value, not the default that shows until it is read: that reopened the setup on every start.
+    LaunchedEffect(Unit) {
         if (!initializedRoute) {
-            currentScreen = if (settings.setupCompleted) Screen.HOME else Screen.SETUP
+            if (!app.settingsRepository.currentSettings().setupCompleted) currentScreen = Screen.SETUP
             initializedRoute = true
         }
     }
@@ -311,7 +328,7 @@ private fun DriveBridgeRoot(
             Screen.CARE -> stringResource(R.string.care_title)
             Screen.HELP -> stringResource(R.string.help_title)
             Screen.ABOUT -> stringResource(R.string.about_title)
-            Screen.DASHBOARD -> if (isArabic) "معاينة الداشبورد" else "Dashboard preview"
+            Screen.DASHBOARD -> if (isArabic) "معاينة لوحة القيادة" else "Dashboard preview"
             else -> null
         }
 
@@ -398,7 +415,6 @@ private fun DriveBridgeRoot(
 
                     Screen.DASHBOARD_TAB -> dev.drivebridge.app.ui.screens.DashboardTabScreen(
                         isArabic = isArabic,
-                        onOpenCarPreview = { currentScreen = Screen.DASHBOARD },
                         onPickWallpaperFromGallery = onPickWallpaperFromGallery,
                         onUsePhoneWallpaper = onUsePhoneWallpaper,
                     )
@@ -470,6 +486,7 @@ private fun DriveBridgeRoot(
                         onOpenCare = { currentScreen = Screen.CARE },
                         onOpenNearby = { currentScreen = Screen.NEARBY },
                         onShareLogs = onShareLogs,
+                        onAllowCalls = onRequestPermissions,
                     )
 
                     Screen.HELP -> HelpScreen(

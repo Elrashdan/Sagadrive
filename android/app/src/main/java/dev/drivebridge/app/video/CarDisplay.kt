@@ -16,198 +16,149 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
-import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.TextView
+import android.widget.ImageView
 import dev.drivebridge.app.R
 import dev.drivebridge.app.care.LiveCarState
 import dev.drivebridge.app.connection.DisplayMode
+import dev.drivebridge.app.dashboard.DashboardPrefs
 import dev.drivebridge.app.diagnostics.DiagnosticLogger
-import dev.drivebridge.app.notifications.VoiceDictationHelper
 import dev.drivebridge.app.settings.FillMode
-import dev.drivebridge.app.video.keyboard.DashboardKeyboardController
-import dev.drivebridge.app.video.keyboard.DashboardKeyboardPopupView
-import dev.drivebridge.app.video.keyboard.KeyboardActionKind
-import dev.drivebridge.app.video.keyboard.KeyboardInputMode
-import dev.drivebridge.app.video.keyboard.KeyboardLanguage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Presentation rendering decoded Android Auto H.264 video onto the VirtualDisplay.
+ * The one window on the car screen: Android Auto's video at the bottom, its floating controls above
+ * it, and the dashboard on top. Switching only hides or shows the dashboard, so it is instant and
+ * Android Auto's video surface (and its decoder) is never torn down.
  */
-class AaCarPresentation(
+class CarPresentation(
     outerContext: Context,
     display: Display,
     private val fillMode: FillMode,
     private val aaWidth: Int,
     private val aaHeight: Int,
-    private val isArabic: Boolean,
+    private val settingsProvider: () -> dev.drivebridge.app.settings.AppSettings,
     private val onVideoSurfaceReady: (Surface?) -> Unit,
+    private val buildDashboard: (Context, InfotainmentTab) -> InfotainmentDashboardView,
 ) : Presentation(outerContext, display) {
 
-    private var keyboardOverlay: TouchKeyboardView? = null
+    private val dashboardHost = FrameLayout(context)
+    private val aaChrome = FrameLayout(context)
     private var overlayLayer: AaOverlayLayer? = null
+    private var dashboardView: InfotainmentDashboardView? = null
+    private var watchJob: Job? = null
+    private var builtDock = DashboardPrefs.current.dockSide
+    private var builtScale = DashboardPrefs.current.textScale
+    private var builtRevision = DashboardPrefs.current.uiRevision
+    private var builtLang: dev.drivebridge.app.settings.AppLanguage? = null
+    private var mode = DisplayMode.DASHBOARD
 
-    /** Called from the car-link thread: does this touch belong to a capsule/banner over Android Auto? */
-    fun overlayHit(x: Int, y: Int): Boolean = overlayLayer?.hitTest(x, y) == true
+    private fun match() = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = FrameLayout(context).apply {
-            setBackgroundColor(Color.BLACK)
-        }
-
         val metrics = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
+        val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+
         val video = CarDisplay.videoRect(metrics.widthPixels, metrics.heightPixels, aaWidth, aaHeight, fillMode)
-        val surfaceView = SurfaceView(context).apply {
-            val lp = FrameLayout.LayoutParams(video.width(), video.height(), Gravity.CENTER)
-            layoutParams = lp
+        root.addView(SurfaceView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(video.width(), video.height(), Gravity.CENTER)
             holder.addCallback(object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) {
-                    onVideoSurfaceReady(holder.surface)
-                }
-
-                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                    onVideoSurfaceReady(holder.surface)
-                }
-
-                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                    onVideoSurfaceReady(null)
-                }
+                override fun surfaceCreated(holder: SurfaceHolder) = onVideoSurfaceReady(holder.surface)
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                override fun surfaceDestroyed(holder: SurfaceHolder) = onVideoSurfaceReady(null)
             })
-        }
-
-        root.addView(surfaceView)
+        })
 
         // Car touches arrive as coordinates, not view clicks: the service hit-tests the same rect.
         val button = CarDisplay.switchButtonRect(metrics.widthPixels, metrics.heightPixels)
-        val switchLabel = TextView(context).apply {
-            text = context.getString(R.string.car_switch_to_dashboard)
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = button.height() / 4f
-                setColor(Color.parseColor("#B30B1220"))
-            }
-        }
-        root.addView(
-            switchLabel,
+        aaChrome.addView(
+            ImageView(context).apply {
+                setImageResource(R.drawable.ic_pd_dashboard)
+                setColorFilter(Color.WHITE)
+                contentDescription = context.getString(R.string.car_switch_to_dashboard)
+                val pad = button.height() / 4
+                setPadding(pad, pad, pad, pad)
+                background = GradientDrawable().apply {
+                    cornerRadius = button.height() / 2f
+                    setColor(Color.parseColor("#B30B1220"))
+                    setStroke(2, Color.parseColor("#40FFFFFF"))
+                }
+            },
             // Absolute LEFT so an Arabic (RTL) layout does not mirror it away from the hit-test rect.
             FrameLayout.LayoutParams(button.width(), button.height(), Gravity.TOP or Gravity.LEFT).apply {
                 leftMargin = button.left
                 topMargin = button.top
             },
         )
-        // Radio capsule, radar warning and notification pill float above the Android Auto video.
-        val scale = CarScreenGeometry.computeDashboardUiScale(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
-        overlayLayer = AaOverlayLayer(context, isArabic, scale).also {
-            root.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        }
+        root.addView(aaChrome, match())
+        root.addView(dashboardHost, match())
         setContentView(root)
-    }
 
-    fun showTouchKeyboard(onKey: (String) -> Unit, onDismiss: () -> Unit) {
-        val decor = window?.decorView as? ViewGroup ?: return
-        if (keyboardOverlay == null) {
-            keyboardOverlay = TouchKeyboardView(context, onKey = onKey, onClose = {
-                hideTouchKeyboard()
-                onDismiss()
-            })
-            decor.addView(
-                keyboardOverlay,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-        }
-        keyboardOverlay?.show()
-    }
+        buildOverlay()
+        rebuildDashboard(InfotainmentTab.COCKPIT)
+        show(mode)
 
-    fun hideTouchKeyboard() {
-        keyboardOverlay?.dismiss()
-    }
-}
-
-/**
- * Live Android Infotainment Presentation rendered on the car's VirtualDisplay.
- * Powered by real phone sensors, live OSM map tiles, Open-Meteo weather, MediaSession controls,
- * real installed Android apps, built-in browser, global Arabic/English pop-up keyboard, and
- * smartwatch-style two-way notifications.
- */
-class DashboardPresentation(
-    outerContext: Context,
-    display: Display,
-    private val telemetryRepository: dev.drivebridge.app.telemetry.PhoneTelemetryRepository,
-    private val mediaController: dev.drivebridge.app.media.MediaSessionController,
-    private val appsRepository: dev.drivebridge.app.apps.InstalledAppsRepository,
-    private val liveStateProvider: () -> LiveCarState,
-    private val settingsProvider: () -> dev.drivebridge.app.settings.AppSettings,
-    private val onSwitchDisplayMode: (DisplayMode) -> Unit,
-    private val onLaunchApp: (packageName: String, allowPhoneFallback: Boolean) -> dev.drivebridge.app.apps.AppLaunchResult,
-) : Presentation(outerContext, display) {
-
-    var dashboardView: InfotainmentDashboardView? = null
-        private set
-    private var stopPrefs: (() -> Unit)? = null
-    private var builtDock = dev.drivebridge.app.dashboard.DashboardPrefs.current.dockSide
-    private var builtScale = dev.drivebridge.app.dashboard.DashboardPrefs.current.textScale
-    private var builtRevision = dev.drivebridge.app.dashboard.DashboardPrefs.current.uiRevision
-    private var builtLang: dev.drivebridge.app.settings.AppLanguage? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        build(InfotainmentTab.COCKPIT)
-        // Dock side or text size changed (car Settings or phone): rebuild the dashboard in place.
-        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-            dev.drivebridge.app.dashboard.DashboardPrefs.state.collect { p ->
-                if (p.dockSide != builtDock || p.textScale != builtScale || p.uiRevision != builtRevision) {
-                    builtDock = p.dockSide
-                    builtScale = p.textScale
-                    builtRevision = p.uiRevision
-                    build(InfotainmentTab.SETTINGS)
+        // Dock side, text size or language changed (car Settings or phone): rebuild in place.
+        watchJob = CoroutineScope(Dispatchers.Main).launch {
+            launch {
+                DashboardPrefs.state.collect { p ->
+                    if (p.dockSide != builtDock || p.textScale != builtScale || p.uiRevision != builtRevision) {
+                        builtDock = p.dockSide
+                        builtScale = p.textScale
+                        builtRevision = p.uiRevision
+                        rebuildDashboard(InfotainmentTab.SETTINGS)
+                    }
                 }
             }
-        }
-        // Interface language changed on the phone (ع/EN): rebuild in the new language.
-        val langJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
             while (true) {
-                kotlinx.coroutines.delay(1_000L)
-                val lang = settingsProvider().language
-                if (lang != builtLang) build(InfotainmentTab.COCKPIT)
+                delay(1_000L)
+                if (settingsProvider().language != builtLang) rebuildDashboard(InfotainmentTab.COCKPIT)
             }
         }
-        stopPrefs = { job.cancel(); langJob.cancel() }
     }
 
     override fun onStop() {
-        stopPrefs?.invoke()
-        stopPrefs = null
+        watchJob?.cancel()
+        watchJob = null
         super.onStop()
     }
 
-    private fun build(initialTab: InfotainmentTab) {
-        builtLang = settingsProvider().language
+    private fun buildOverlay() {
+        val metrics = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
+        val scale = CarScreenGeometry.computeDashboardUiScale(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        overlayLayer?.let { aaChrome.removeView(it) }
+        overlayLayer = AaOverlayLayer(context, settingsProvider().language == dev.drivebridge.app.settings.AppLanguage.AR, scale)
+            .also { aaChrome.addView(it, match()) }
+    }
+
+    private fun rebuildDashboard(initialTab: InfotainmentTab) {
+        val lang = settingsProvider().language
+        if (builtLang != null && builtLang != lang) buildOverlay()
+        builtLang = lang
         // Text size from the dashboard settings scales every sp on the car screen.
         val cfg = android.content.res.Configuration(context.resources.configuration).apply {
-            fontScale = dev.drivebridge.app.dashboard.DashboardPrefs.current.textScale
+            fontScale = DashboardPrefs.current.textScale
+            setLocale(java.util.Locale(if (lang == dev.drivebridge.app.settings.AppLanguage.AR) "ar" else "en"))
         }
         val scaled = android.view.ContextThemeWrapper(context, context.theme).apply { applyOverrideConfiguration(cfg) }
-        val view = InfotainmentDashboardView(
-            context = scaled,
-            initialTab = initialTab,
-            telemetryRepository = telemetryRepository,
-            mediaController = mediaController,
-            appsRepository = appsRepository,
-            liveCarStateProvider = liveStateProvider,
-            settingsProvider = settingsProvider,
-            onSwitchDisplayMode = onSwitchDisplayMode,
-            onLaunchApp = onLaunchApp,
-        )
-        dashboardView = view
-        setContentView(view)
+        dashboardHost.removeAllViews()
+        dashboardView = buildDashboard(scaled, initialTab).also { dashboardHost.addView(it, match()) }
     }
+
+    /** Dashboard or Android Auto, instantly. */
+    fun show(mode: DisplayMode) {
+        this.mode = mode
+        dashboardHost.visibility = if (mode == DisplayMode.DASHBOARD) View.VISIBLE else View.GONE
+        aaChrome.visibility = if (mode == DisplayMode.ANDROID_AUTO) View.VISIBLE else View.GONE
+    }
+
+    /** Called from the car-link thread: does this touch belong to a control floating over Android Auto? */
+    fun overlayHit(x: Int, y: Int): Boolean = overlayLayer?.hitTest(x, y) == true
 
     fun showTransientBanner(message: String, fallbackPkg: String? = null) {
         dashboardView?.showTransientBanner(message, fallbackPkg)
@@ -217,75 +168,8 @@ class DashboardPresentation(
 }
 
 /**
- * Upgraded full Arabic & English automotive pop-up keyboard view backed by
- * [DashboardKeyboardController] and [DashboardKeyboardPopupView]. Preserves the
- * `(context, onKey, onClose)` callback contract for standalone callers like [AaCarPresentation].
- */
-class TouchKeyboardView(
-    context: Context,
-    private val onKey: (String) -> Unit,
-    private val onClose: () -> Unit,
-    defaultLanguage: KeyboardLanguage = KeyboardLanguage.AR,
-) : FrameLayout(context) {
-
-    private val controller = DashboardKeyboardController(defaultLanguage = defaultLanguage)
-    private val voiceHelper = VoiceDictationHelper(context)
-    private val popupView: DashboardKeyboardPopupView
-    private var lastText: String = ""
-
-    init {
-        val dm = context.resources.displayMetrics
-        val scale = CarScreenGeometry.computeDashboardUiScale(
-            displayWidth = dm.widthPixels.coerceAtLeast(800),
-            displayHeight = dm.heightPixels.coerceAtLeast(480),
-            densityDpi = dm.densityDpi,
-        )
-        popupView = DashboardKeyboardPopupView(context, controller, voiceHelper, scale)
-        addView(popupView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-    }
-
-    fun show(
-        initialText: String = "",
-        inputMode: KeyboardInputMode = KeyboardInputMode.TEXT,
-        actionKind: KeyboardActionKind = KeyboardActionKind.DONE,
-    ) {
-        lastText = initialText
-        visibility = View.VISIBLE
-        controller.openCallbackSession(
-            initialText = initialText,
-            inputMode = inputMode,
-            actionKind = actionKind,
-            onTextChanged = { updated ->
-                if (updated.length > lastText.length && updated.startsWith(lastText)) {
-                    onKey(updated.substring(lastText.length))
-                } else if (updated.length < lastText.length) {
-                    repeat(lastText.length - updated.length) { onKey("\b") }
-                }
-                lastText = updated
-            },
-            onSubmit = { onClose() },
-            onDismiss = {
-                visibility = View.GONE
-                onClose()
-            },
-        )
-    }
-
-    fun dismiss() {
-        controller.hide()
-        visibility = View.GONE
-    }
-
-    override fun onDetachedFromWindow() {
-        voiceHelper.stop()
-        super.onDetachedFromWindow()
-    }
-}
-
-/**
- * Manages the VirtualDisplay feeding CarVideoEncoder and switches seamlessly between
- * [DisplayMode.ANDROID_AUTO], [DisplayMode.DASHBOARD] (Live Infotainment), and
- * [DisplayMode.APP_HOST] (hosting real installed Android apps on the VirtualDisplay).
+ * Manages the VirtualDisplay feeding CarVideoEncoder and what it shows: [DisplayMode.ANDROID_AUTO],
+ * [DisplayMode.DASHBOARD], or [DisplayMode.APP_HOST] (a real Android app on the VirtualDisplay).
  */
 class CarDisplay(
     private val context: Context,
@@ -293,8 +177,7 @@ class CarDisplay(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var virtualDisplay: VirtualDisplay? = null
-    @Volatile private var activePresentation: Presentation? = null
-    private var activeMode: DisplayMode = DisplayMode.ANDROID_AUTO
+    @Volatile private var presentation: CarPresentation? = null
     private var aaWidth: Int = 800
     private var aaHeight: Int = 480
     private var touchDownTimeMs: Long = 0L
@@ -389,58 +272,49 @@ class CarDisplay(
         onLaunchApp: (packageName: String, allowPhoneFallback: Boolean) -> dev.drivebridge.app.apps.AppLaunchResult,
         onAaSurfaceReady: (Surface?) -> Unit,
     ) {
-        activeMode = mode
         val display = virtualDisplay?.display ?: return
         mainHandler.post {
-            runCatching { activePresentation?.dismiss() }
-            activePresentation = when (mode) {
-                DisplayMode.ANDROID_AUTO -> AaCarPresentation(
-                    outerContext = context,
-                    display = display,
-                    fillMode = fillMode,
-                    aaWidth = aaWidth,
-                    aaHeight = aaHeight,
-                    isArabic = settingsProvider().language == dev.drivebridge.app.settings.AppLanguage.AR,
-                    onVideoSurfaceReady = onAaSurfaceReady,
-                )
-                DisplayMode.DASHBOARD -> {
-                    onAaSurfaceReady(null)
-                    DashboardPresentation(
-                        outerContext = context,
-                        display = display,
+            if (mode == DisplayMode.APP_HOST) {
+                // Nothing of ours may cover the real Android app on this display.
+                runCatching { presentation?.dismiss() }
+                presentation = null
+                logger.i("CarDisplay", "VirtualDisplay #${display.displayId} in APP_HOST mode")
+                return@post
+            }
+            val current = presentation ?: CarPresentation(
+                outerContext = context,
+                display = display,
+                fillMode = fillMode,
+                aaWidth = aaWidth,
+                aaHeight = aaHeight,
+                settingsProvider = settingsProvider,
+                onVideoSurfaceReady = onAaSurfaceReady,
+                buildDashboard = { ctx, tab ->
+                    InfotainmentDashboardView(
+                        context = ctx,
+                        initialTab = tab,
                         telemetryRepository = telemetryRepository,
                         mediaController = mediaController,
                         appsRepository = appsRepository,
-                        liveStateProvider = liveStateProvider,
+                        liveCarStateProvider = liveStateProvider,
                         settingsProvider = settingsProvider,
                         onSwitchDisplayMode = onSwitchDisplayMode,
                         onLaunchApp = onLaunchApp,
                     )
+                },
+            )
+            runCatching {
+                if (presentation == null) {
+                    current.show()
+                    presentation = current
                 }
-                DisplayMode.APP_HOST -> {
-                    // Dismiss opaque presentation so the real Android app launched onto
-                    // virtualDisplay.display.displayId is unobstructed on the car screen.
-                    onAaSurfaceReady(null)
-                    null
-                }
-            }
-            if (activePresentation != null) {
-                runCatching {
-                    activePresentation?.show()
-                    logger.i("CarDisplay", "Presentation active: $mode")
-                }.onFailure { err ->
-                    logger.e("CarDisplay", "Failed to show presentation $mode", err)
-                }
-            } else {
-                logger.i("CarDisplay", "VirtualDisplay #${display.displayId} in APP_HOST mode")
-            }
+                current.show(mode)
+                logger.i("CarDisplay", "Showing $mode")
+            }.onFailure { err -> logger.e("CarDisplay", "Failed to show $mode", err) }
         }
     }
 
-    /**
-     * Converts raw CarbitLink touch coordinates (0 = DOWN, 1 = UP, 2 = MOVE) into standard Android
-     * [android.view.MotionEvent]s dispatched to the active [DashboardPresentation] view hierarchy.
-     */
+    /** Car touch (0 = DOWN, 1 = UP, 2 = MOVE, car-display pixels) → Android touch on our window. */
     fun dispatchCarTouch(x: Int, y: Int, action: Int) {
         val motionAction = when (action) {
             0 -> android.view.MotionEvent.ACTION_DOWN
@@ -449,7 +323,7 @@ class CarDisplay(
             else -> return
         }
         mainHandler.post {
-            val decor = activePresentation?.window?.decorView ?: return@post
+            val decor = presentation?.window?.decorView ?: return@post
             val now = android.os.SystemClock.uptimeMillis()
             if (motionAction == android.view.MotionEvent.ACTION_DOWN) {
                 touchDownTimeMs = now
@@ -462,34 +336,29 @@ class CarDisplay(
                 y.toFloat(),
                 0,
             )
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
             runCatching { decor.dispatchTouchEvent(event) }
             event.recycle()
         }
     }
 
-    /** True when a car touch lands on a capsule/banner drawn over Android Auto. Thread-safe. */
-    fun aaOverlayHit(x: Int, y: Int): Boolean = (activePresentation as? AaCarPresentation)?.overlayHit(x, y) == true
+    /** True when a car touch lands on a control drawn over Android Auto. Thread-safe. */
+    fun aaOverlayHit(x: Int, y: Int): Boolean = presentation?.overlayHit(x, y) == true
 
     fun showDashboardBanner(message: String, fallbackPackage: String? = null) {
-        mainHandler.post {
-            (activePresentation as? DashboardPresentation)?.showTransientBanner(message, fallbackPackage)
-        }
+        mainHandler.post { presentation?.showTransientBanner(message, fallbackPackage) }
     }
 
     fun handleBackKey(): Boolean {
-        var handled = false
-        val pres = activePresentation as? DashboardPresentation
-        if (pres != null) {
-            mainHandler.post { pres.navigateBack() }
-            handled = true
-        }
-        return handled
+        val pres = presentation ?: return false
+        mainHandler.post { pres.navigateBack() }
+        return true
     }
 
     fun stop() {
         mainHandler.post {
-            runCatching { activePresentation?.dismiss() }
-            activePresentation = null
+            runCatching { presentation?.dismiss() }
+            presentation = null
         }
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null

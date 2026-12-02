@@ -4,11 +4,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import dev.drivebridge.app.dashboard.DashboardPrefs
 import dev.drivebridge.app.telemetry.TelemetryState
 import kotlinx.coroutines.CoroutineScope
@@ -18,12 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -31,30 +25,80 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class LimitSource { ROAD, FALLBACK }
+/** ROAD = the sign's value from the map, ESTIMATE = usual limit for this kind of road, UNKNOWN = no alerts. */
+enum class LimitSource { ROAD, ESTIMATE, UNKNOWN }
 
-data class RadarPoint(val id: String, val lat: Double, val lng: Double, val maxSpeed: Int?, val user: Boolean)
+enum class RadarKind(val ar: String, val en: String) {
+    FIXED("رادار سرعة ثابت", "Speed camera"),
+    SIGNAL("كاميرا إشارة مرور", "Red-light camera"),
+    SECTION("رادار متوسط السرعة", "Average-speed camera"),
+    OTHER("كاميرا مخالفات", "Traffic camera"),
+    SAVED("رادار محفوظ", "Saved camera"),
+    ;
+
+    companion object {
+        /** OpenStreetMap `enforcement=*`; a plain speed-camera node has none. */
+        fun fromOsm(enforcement: String?) = when (enforcement) {
+            null, "", "maxspeed" -> FIXED
+            "traffic_signals" -> SIGNAL
+            "average_speed" -> SECTION
+            else -> OTHER
+        }
+    }
+}
+
+data class RadarPoint(
+    val id: String, val lat: Double, val lng: Double, val maxSpeed: Int?, val user: Boolean,
+    val kind: RadarKind = if (user) RadarKind.SAVED else RadarKind.FIXED,
+)
 
 data class RadarAlert(val point: RadarPoint, val distanceM: Int, val limitKmh: Int?)
 
 data class RoadSafetyState(
     val speedKmh: Int = 0,
     val limitKmh: Int? = null,
-    val limitSource: LimitSource = LimitSource.FALLBACK,
+    val limitSource: LimitSource = LimitSource.UNKNOWN,
+    val roadName: String = "",
     val overLimit: Boolean = false,
     val radar: RadarAlert? = null,
+    /** The warning capsule: only for a few seconds when a camera is first announced. */
+    val radarShown: Boolean = false,
+    /** The car's place on its road, for drawing. */
+    val snap: RoadSnap? = null,
     val camerasNearby: Int = 0,
     val tripMeters: Double = 0.0,
 )
 
+class RoadSnap(val lat: Double, val lng: Double, val bearing: Double, val fixMs: Long)
+
+/** In front of the car and near its line, not on the next street: [off] degrees from the heading. */
+internal fun cameraAhead(distanceM: Double, off: Double) = off <= 45.0 && distanceM * sin(Math.toRadians(off)) <= 60 + 0.1 * distanceM
+
+internal fun parseCameras(lines: Sequence<String>): List<RadarPoint> = lines.mapNotNull { line ->
+    val p = line.split(',')
+    RadarPoint("osm-node-${p[0]}", p.getOrNull(1)?.toDoubleOrNull() ?: return@mapNotNull null, p.getOrNull(2)?.toDoubleOrNull() ?: return@mapNotNull null, p.getOrNull(3)?.toIntOrNull(), user = false)
+}.toList()
+
+internal fun radarAnnouncement(alert: RadarAlert, speedKmh: Int, ar: Boolean): String {
+    val d = (alert.distanceM / 50 * 50).coerceAtLeast(50)
+    val lim = alert.limitKmh
+    val over = lim != null && speedKmh > lim + 3
+    return if (ar) {
+        "انتبه، ${alert.point.kind.ar} بعد $d متر" + (lim?.let { "، السرعة القصوى $it" } ?: "") + if (over) "، خفّف السرعة" else ""
+    } else {
+        "${alert.point.kind.en} in $d meters" + (lim?.let { ", limit $it" } ?: "") + if (over) ", slow down" else ""
+    }
+}
+
 /**
  * Live road speed limit + Radarbot-style speed-camera alerts, all from OpenStreetMap (free, no key).
  *
- * - Speed limit: Overpass `way[highway][maxspeed]` around the car, cached per ~200 m grid cell in
- *   SQLite (works offline on roads already driven); untagged roads use the user's fallback limit.
- * - Cameras: Overpass `highway=speed_camera` nodes and `enforcement=maxspeed` relations within
- *   5 km, cached in SQLite, plus points the user saved. Only cameras AHEAD (±45° of the heading)
- *   raise an alert.
+ * - Speed limit: every main road in the surrounding ~3 km square is downloaded once (kept 30 days in
+ *   SQLite, works offline), and [RoadTracker] follows the one being driven. Roads without a tagged limit
+ *   show the usual limit of their class (the city limit inside cities) and never alert.
+ * - Cameras: Egypt's are shipped in assets/cameras_eg.csv (works offline), refreshed from Overpass
+ *   within 5 km and cached in SQLite, plus points the user saved. Only cameras AHEAD (±45° of the
+ *   heading, close to its line) raise an alert: spoken kind and distance once, then [RadarBeeper] near it.
  */
 object RoadSafetyEngine {
     private val main = Handler(Looper.getMainLooper())
@@ -72,22 +116,66 @@ object RoadSafetyEngine {
     private var camFetchLat = 0.0
     private var camFetchLng = 0.0
     private var camFetchAt = 0L
-    private val limitCells = HashMap<String, Int>() // -1 = untagged road
-    private var lastLimitQueryAt = 0L
-    private var limitInFlight = false
-    @Volatile private var roadLimit: Int? = null
+    private val roadCells = java.util.concurrent.ConcurrentHashMap<String, List<RoadWay>>()
+    private val cellsInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val cellRetryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val tracker = RoadTracker()
+    private var road: RoadWay? = null
+    private var match: RoadTracker.Match? = null
+    private var snap: RoadSnap? = null
+    private var inCity = false
+    private var lastMatchMs = 0L
+    private var lastFixMs = 0L
+    private var lastStepMs = 0L
+    private val postedLimit: Int? get() = road?.let { corrected(it) ?: it.maxSpeed }
+
+    /** Without the roads around (backup lookup) there is no telling city from highway, so no guess. */
+    private val roadLimit: Int? get() = postedLimit ?: road?.takeIf { it.pts.isNotEmpty() }?.let { RoadMatcher.estimate(it.highway) }
+        ?.let { if (inCity) minOf(it, RoadMatcher.CITY_LIMIT) else it }
+    private val corrections by lazy { appContext?.getSharedPreferences("limit_corrections", Context.MODE_PRIVATE) }
+
+    /** A named road is corrected along its whole length (the map splits it into many short pieces). */
+    private fun correctionKey(w: RoadWay) = if (w.name.isBlank()) "id:${w.id}" else "${w.highway}:${w.name}"
+    private fun corrected(w: RoadWay): Int? = corrections?.getInt(correctionKey(w), 0)?.takeIf { it > 0 }
+
+    /** The driver taps the sign when the map is wrong: next usual limit, and after 120 back to the map's own. */
+    fun correctLimit(): String {
+        val w = road ?: return if (arabic()) "لا يوجد طريق معروف هنا بعد" else "No known road here yet"
+        val steps = listOf(40, 50, 60, 70, 80, 90, 100, 110, 120)
+        val next = if (corrected(w) == 120) null else steps.firstOrNull { it > (roadLimit ?: 0) } ?: steps.first()
+        corrections?.edit()?.apply { if (next == null) remove(correctionKey(w)) else putInt(correctionKey(w), next) }?.apply()
+        return when {
+            next == null -> if (arabic()) "تم الرجوع إلى حد الخريطة" else "Back to the map's limit"
+            arabic() -> "حد السرعة لهذا الطريق: $next كم/س"
+            else -> "Limit for this road: $next km/h"
+        }
+    }
+
+    private var limitBefore: Pair<String, Int>? = null // road and its correction (0 = none) before the driver started changing it
+
+    fun beginLimitEdit() {
+        limitBefore = road?.let { correctionKey(it) to (corrected(it) ?: 0) }
+    }
+
+    fun undoLimitEdit() {
+        val (key, value) = limitBefore ?: return
+        corrections?.edit()?.apply { if (value == 0) remove(key) else putInt(key, value) }?.apply()
+    }
 
     // Alert bookkeeping
-    private var announcedId: String? = null
-    private var chimedNearId: String? = null
+    private var announced: RadarPoint? = null
+    private var announcedAt = 0L
+    private var announcedSeenAt = 0L
+    private var beeper: RadarBeeper? = null
+    private var demoStart = 0L
     private var lastOverChimeAt = 0L
     private var wasOver = false
+    private var overSince = 0L
     private var tripLat: Double? = null
     private var tripLng: Double? = null
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 80) }.getOrNull() }
 
     fun start(context: Context, telemetryProvider: () -> TelemetryState, isArabic: () -> Boolean) {
         if (started) return
@@ -96,14 +184,21 @@ object RoadSafetyEngine {
         telemetry = telemetryProvider
         arabic = isArabic
         db = Db(context.applicationContext)
-        io.launch { cameras = db?.loadCameras().orEmpty() }
+        beeper = RadarBeeper { ttsReady && tts?.isSpeaking == true }
+        io.launch {
+            val byId = LinkedHashMap<String, RadarPoint>()
+            runCatching { context.assets.open("cameras_eg.csv").bufferedReader().useLines { parseCameras(it) } }.getOrDefault(emptyList()).forEach { byId[it.id] = it }
+            db?.loadCameras().orEmpty().forEach { byId[it.id] = it }
+            cameras.forEach { byId[it.id] = it }
+            cameras = byId.values.toList()
+        }
         main.post(tick)
     }
 
     private val tick = object : Runnable {
         override fun run() {
             runCatching { step() }
-            main.postDelayed(this, 1_000L)
+            main.postDelayed(this, 250L) // a new GPS fix is used at once
         }
     }
 
@@ -124,6 +219,17 @@ object RoadSafetyEngine {
         return true
     }
 
+    /** Settings' "Try it": a pretend camera comes closer for 15 seconds. */
+    fun playDemo() {
+        announced = null
+        demoStart = System.currentTimeMillis()
+    }
+
+    private fun demoAlert(leadM: Int): RadarAlert? {
+        val left = 1.0 - (System.currentTimeMillis() - demoStart) / 15_000.0
+        return if (left <= 0) null else RadarAlert(RadarPoint("demo", 0.0, 0.0, 60, user = false), (leadM * left).roundToInt(), 60)
+    }
+
     fun userPoints(): List<RadarPoint> = cameras.filter { it.user }
 
     fun deleteUserPoint(id: String) {
@@ -133,6 +239,15 @@ object RoadSafetyEngine {
 
     private fun step() {
         val t = telemetry?.invoke() ?: return
+        if (t.activeConsumers == 0) { // no car and no preview: GPS is off
+            beeper?.stop()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val newFix = t.lastLocationTimeMs != lastFixMs
+        if (!newFix && now - lastStepMs < 1_000L) return
+        lastFixMs = t.lastLocationTimeMs
+        lastStepMs = now
         val prefs = DashboardPrefs.current
         val lat = t.latitude
         val lng = t.longitude
@@ -150,28 +265,35 @@ object RoadSafetyEngine {
             tripLng = lng
             if (t.isOnline) {
                 maybeFetchCameras(lat, lng)
-                maybeFetchLimit(lat, lng)
             }
-            roadLimit = lookupCell(lat, lng)
+            if (newFix) updateRoad(lat, lng, t)
         }
 
-        val limit = roadLimit ?: prefs.fallbackLimitKmh
-        val source = if (roadLimit != null) LimitSource.ROAD else LimitSource.FALLBACK
-        val over = speed > limit + 3
+        val limit = roadLimit
+        val source = when {
+            limit == null -> LimitSource.UNKNOWN
+            postedLimit != null -> LimitSource.ROAD
+            else -> LimitSource.ESTIMATE
+        }
+        // Never on a guess: the limit is posted, GPS is good, and no other road the car may be on allows this speed.
+        val allowed = match?.plausible?.mapNotNull { corrected(it) ?: it.maxSpeed ?: RoadMatcher.estimate(it.highway) }?.maxOrNull()
+        val overNow = source == LimitSource.ROAD && allowed != null && speed > allowed + 3 && t.accuracyMeters <= 30f && !t.isDeadReckoning
+        if (!overNow) overSince = 0L else if (overSince == 0L) overSince = now
+        val over = overNow && now - overSince >= 3_000L // one bad speed reading is not speeding
         if (over && prefs.overspeedChime) {
-            val now = System.currentTimeMillis()
-            if (!wasOver || now - lastOverChimeAt > 10_000L) {
+            if (!wasOver || now - lastOverChimeAt > 60_000L) {
                 lastOverChimeAt = now
-                beep(ToneGenerator.TONE_PROP_BEEP2, 180)
+                AlertBell.ring()
             }
         }
         wasOver = over
 
-        val alert = if (prefs.radarEnabled && lat != null && lng != null) findRadarAhead(lat, lng, t, prefs.radarLeadMeters) else null
-        handleAlertAudio(alert, prefs.radarVoice, prefs.radarChime)
+        val alert = demoAlert(prefs.radarLeadMeters)
+            ?: if (prefs.radarEnabled && lat != null && lng != null) findRadarAhead(lat, lng, t, prefs.radarLeadMeters) else null
+        handleAlertAudio(alert, speed, prefs)
 
         val nearby = if (lat != null && lng != null) cameras.count { haversine(lat, lng, it.lat, it.lng) < 5_000 } else 0
-        _state.value = RoadSafetyState(speed, limit, source, over, alert, nearby, trip)
+        _state.value = RoadSafetyState(speed, limit, source, road?.name.orEmpty(), over, alert, alert != null && now - announcedAt < RADAR_SHOW_MS, snap, nearby, trip)
     }
 
     private fun findRadarAhead(lat: Double, lng: Double, t: TelemetryState, leadM: Int): RadarAlert? {
@@ -182,40 +304,31 @@ object RoadSafetyEngine {
             if (d > leadM) continue
             if (moving) {
                 val brg = bearing(lat, lng, c.lat, c.lng)
-                if (angleDiff(brg, t.bearingDeg.toDouble()) > 45.0) continue
+                if (!cameraAhead(d, RoadMatcher.angleDiff(brg, t.bearingDeg.toDouble()))) continue
             } else continue // parked: no alerts (heading is unreliable when stopped)
             if (best == null || d < best.distanceM) {
-                best = RadarAlert(c, d.roundToInt(), c.maxSpeed ?: roadLimit)
+                best = RadarAlert(c, d.roundToInt(), c.maxSpeed ?: postedLimit)
             }
         }
         return best
     }
 
-    private fun handleAlertAudio(alert: RadarAlert?, voice: Boolean, chime: Boolean) {
-        if (alert == null) {
-            announcedId = null
-            chimedNearId = null
-            return
+    private fun handleAlertAudio(alert: RadarAlert?, speedKmh: Int, prefs: dev.drivebridge.app.dashboard.DashPrefs) {
+        if (alert == null || !prefs.radarChime) beeper?.stop()
+        if (alert == null) return
+        // Said once per camera: not again after a red light, nor for its twin on the other carriageway.
+        val now = System.currentTimeMillis()
+        val before = announced
+        val same = before != null && now - announcedSeenAt < 120_000L &&
+            (before.id == alert.point.id || haversine(before.lat, before.lng, alert.point.lat, alert.point.lng) < 100)
+        announcedSeenAt = now
+        if (!same) {
+            announced = alert.point
+            announcedAt = now
+            AlertBell.ring()
+            if (prefs.radarVoice) radarAnnouncement(alert, speedKmh, arabic()).let { text -> main.postDelayed({ speak(text) }, if (prefs.alertBell) 700L else 0L) }
         }
-        val id = alert.point.id
-        if (announcedId != id) {
-            announcedId = id
-            if (chime) beep(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 350)
-            if (voice) speak(announcement(alert))
-        } else if (alert.distanceM < 150 && chimedNearId != id) {
-            chimedNearId = id
-            if (chime) beep(ToneGenerator.TONE_PROP_BEEP, 220)
-        }
-    }
-
-    fun announcement(alert: RadarAlert): String {
-        val d = (alert.distanceM / 50) * 50
-        val lim = alert.limitKmh
-        return if (arabic()) {
-            "تحذير: رادار ثابت بعد $d متر" + (lim?.let { "، السرعة القصوى $it" } ?: "")
-        } else {
-            "Speed camera in $d meters" + (lim?.let { ", limit $it" } ?: "")
-        }
+        if (prefs.radarChime) beeper?.update(alert.distanceM, RadarBeeper.beepFromM(speedKmh, prefs.radarLeadMeters))
     }
 
     private fun speak(text: String) {
@@ -224,23 +337,46 @@ object RoadSafetyEngine {
             tts = TextToSpeech(ctx) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
-                    tts?.language = if (arabic()) Locale("ar") else Locale.US
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "radar")
+                    tts?.setAudioAttributes(AlertDucking.attributes)
+                    tts?.setOnUtteranceProgressListener(utterances)
+                    say(text)
                 }
             }
             return
         }
-        if (!ttsReady) return
+        if (ttsReady) say(text)
+    }
+
+    private var utterance = 0
+    private val voiceEnd = Runnable { AlertDucking.set(false) }
+
+    private fun say(text: String) {
+        val id = "${++utterance}" // a newer sentence cuts the older one, whose end must not bring the music back
+        AlertDucking.set(true)
+        main.removeCallbacks(voiceEnd)
+        main.postDelayed(voiceEnd, 30_000L) // in case the speech engine dies without saying so
         tts?.language = if (arabic()) Locale("ar") else Locale.US
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "radar")
+        if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) voiceEnded(id)
+    }
+
+    private fun voiceEnded(id: String?) = main.post {
+        if (id == "$utterance") {
+            main.removeCallbacks(voiceEnd)
+            voiceEnd.run()
+        }
+    }
+
+    private val utterances = object : UtteranceProgressListener() {
+        override fun onStart(id: String?) = Unit
+        override fun onDone(id: String?) { voiceEnded(id) }
+        @Deprecated("Deprecated in Java")
+        override fun onError(id: String?) { voiceEnded(id) }
+        override fun onError(id: String?, errorCode: Int) { voiceEnded(id) }
+        override fun onStop(id: String?, interrupted: Boolean) { voiceEnded(id) }
     }
 
     /** Reads [text] aloud (used by notifications "Read aloud"). */
     fun readAloud(text: String) = speak(text)
-
-    private fun beep(toneType: Int, ms: Int) {
-        runCatching { tone?.startTone(toneType, ms) }
-    }
 
     // ------------------------------------------------------------------ Overpass
 
@@ -254,18 +390,23 @@ object RoadSafetyEngine {
         io.launch {
             val q = "[out:json][timeout:15];(" +
                 "node[\"highway\"=\"speed_camera\"](around:5000,$lat,$lng);" +
-                "relation[\"type\"=\"enforcement\"][\"enforcement\"=\"maxspeed\"](around:5000,$lat,$lng);" +
+                "relation[\"type\"=\"enforcement\"](around:5000,$lat,$lng);" +
                 ");out center tags;"
             val found = runCatching {
-                val arr = overpass(q).getJSONArray("elements")
+                val arr = Overpass.query(q).getJSONArray("elements")
                 (0 until arr.length()).mapNotNull { i ->
                     val e = arr.getJSONObject(i)
                     val la = if (e.has("lat")) e.getDouble("lat") else e.optJSONObject("center")?.optDouble("lat") ?: return@mapNotNull null
                     val lo = if (e.has("lon")) e.getDouble("lon") else e.optJSONObject("center")?.optDouble("lon") ?: return@mapNotNull null
-                    val ms = e.optJSONObject("tags")?.optString("maxspeed")?.takeWhile { it.isDigit() }?.toIntOrNull()
-                    RadarPoint("osm-${e.optString("type")}-${e.optLong("id")}", la, lo, ms, user = false)
+                    val tags = e.optJSONObject("tags")
+                    val ms = tags?.optString("maxspeed")?.takeWhile { it.isDigit() }?.toIntOrNull()
+                    RadarPoint("osm-${e.optString("type")}-${e.optLong("id")}", la, lo, ms, user = false, kind = RadarKind.fromOsm(tags?.optString("enforcement")))
                 }
-            }.getOrNull() ?: return@launch
+            }.getOrNull()
+            if (found == null) { // servers busy: try again in a minute, not in half an hour
+                main.post { camFetchAt = System.currentTimeMillis() - 29 * 60_000L }
+                return@launch
+            }
             db?.saveCameras(found)
             val byId = LinkedHashMap<String, RadarPoint>()
             cameras.forEach { byId[it.id] = it }
@@ -274,51 +415,92 @@ object RoadSafetyEngine {
         }
     }
 
-    private fun cellKey(lat: Double, lng: Double) = "${floor(lat * 500).toLong()}_${floor(lng * 500).toLong()}"
-
-    private fun lookupCell(lat: Double, lng: Double): Int? {
-        val v = limitCells[cellKey(lat, lng)] ?: return roadLimit.takeIf { limitInFlight }
-        return v.takeIf { it > 0 }
+    private fun updateRoad(lat: Double, lng: Double, t: TelemetryState) {
+        val row = floor(lat / CELL_DEG).toInt()
+        val col = floor(lng / CELL_DEG).toInt()
+        // The square the car is in, plus the one it is heading to (about 45 s ahead at 120 km/h).
+        val rad = Math.toRadians(t.bearingDeg.toDouble())
+        val ahead = CELL_DEG * 0.5
+        val here = "${row}_$col"
+        loadCell(row, col, t.isOnline)
+        if (t.speedKmh >= 8) {
+            loadCell(floor((lat + cos(rad) * ahead) / CELL_DEG).toInt(), floor((lng + sin(rad) * ahead) / CELL_DEG).toInt(), t.isOnline)
+        }
+        val ways = roadCells[here]
+        if (ways == null) { // not downloaded (servers busy): ask which single road this is
+            match = null
+            snap = null
+            locateBackup(lat, lng, t)
+            return
+        }
+        val now = System.currentTimeMillis()
+        match = tracker.update(ways, lat, lng, t.bearingDeg.toDouble(), t.speedKmh, t.accuracyMeters)
+        val m = match
+        snap = m?.takeIf { it.offM <= t.accuracyMeters.coerceIn(20f, 35f) }?.let { RoadSnap(it.lat, it.lng, it.bearing, t.lastLocationTimeMs) }
+        if (m != null) {
+            road = m.way
+            inCity = RoadMatcher.inCity(ways, lat, lng)
+            lastMatchMs = now
+        } else if (now - lastMatchMs > 8_000L) {
+            road = null // really off the known roads, not just one bad fix
+        }
     }
 
-    private fun maybeFetchLimit(lat: Double, lng: Double) {
-        val key = cellKey(lat, lng)
-        if (limitCells.containsKey(key) || limitInFlight) return
+    /** [t] as the map should draw it: on the route while navigating, else on the road being driven. */
+    fun onRoad(t: TelemetryState): TelemetryState {
+        val lat = t.latitude ?: return t
+        val lng = t.longitude ?: return t
+        dev.drivebridge.app.nav.Navigator.place(lat, lng)?.let { p ->
+            if (p.offM < 35 && RoadMatcher.angleDiff(p.bearing, t.bearingDeg.toDouble()) < 60) return t.copy(latitude = p.lat, longitude = p.lng, bearingDeg = p.bearing.toFloat())
+        }
+        val s = _state.value.snap?.takeIf { t.lastLocationTimeMs - it.fixMs < 1_500L } ?: return t
+        return t.copy(latitude = s.lat, longitude = s.lng, bearingDeg = s.bearing.toFloat())
+    }
+
+    private var backupAt = 0L
+    private var backupLat = 0.0
+    private var backupLng = 0.0
+
+    private fun locateBackup(lat: Double, lng: Double, t: TelemetryState) {
         val now = System.currentTimeMillis()
-        if (now - lastLimitQueryAt < 6_000L) return
-        lastLimitQueryAt = now
-        limitInFlight = true
+        if (!t.isOnline || t.speedKmh < 8 || now - backupAt < 6_000L || haversine(lat, lng, backupLat, backupLng) < 100) return
+        backupAt = now
+        backupLat = lat
+        backupLng = lng
         io.launch {
-            val cached = db?.loadCell(key)
-            val value = cached ?: runCatching {
-                val q = "[out:json][timeout:8];way(around:35,$lat,$lng)[\"highway\"][\"maxspeed\"];out tags 3;"
-                val arr = overpass(q).getJSONArray("elements")
-                if (arr.length() == 0) -1
-                else arr.getJSONObject(0).getJSONObject("tags").optString("maxspeed").takeWhile { it.isDigit() }.toIntOrNull() ?: -1
-            }.getOrNull()
-            main.post {
-                limitInFlight = false
-                if (value != null) {
-                    limitCells[key] = value
-                    if (cached == null) io.launch { db?.saveCell(key, value) }
+            val found = runCatching { RoadLocate.at(lat, lng, t.bearingDeg) }
+            main.post { if (found.isSuccess) road = found.getOrNull() }
+        }
+    }
+
+    private fun loadCell(row: Int, col: Int, online: Boolean) {
+        val key = "${row}_$col"
+        if (roadCells.containsKey(key) || (cellRetryAt[key] ?: 0L) > System.currentTimeMillis() || !cellsInFlight.add(key)) return
+        io.launch {
+            try {
+                var json = db?.loadRoads(key)
+                if (json == null && online) {
+                    // A margin around the square so a road on its edge still matches.
+                    val s = row * CELL_DEG - 0.002
+                    val w = col * CELL_DEG - 0.002
+                    val q = "[out:json][timeout:25];way($s,$w,${s + CELL_DEG + 0.004},${w + CELL_DEG + 0.004})" +
+                        "[highway~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street)(_link)?$\"];out tags geom;"
+                    json = RoadMatcher.compact(Overpass.query(q).getJSONArray("elements")).toString().also { db?.saveRoads(key, it) }
                 }
+                if (json != null) {
+                    if (roadCells.size > 12) roadCells.clear()
+                    roadCells[key] = RoadMatcher.parse(org.json.JSONArray(json))
+                }
+            } catch (_: Exception) {
+                cellRetryAt[key] = System.currentTimeMillis() + 20_000L
+            } finally {
+                cellsInFlight.remove(key)
             }
         }
     }
 
-    private fun overpass(q: String): JSONObject {
-        val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(q, "UTF-8"))
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8_000
-            readTimeout = 15_000
-            setRequestProperty("User-Agent", "ProtonDirectDrive/1.6")
-        }
-        try {
-            return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private const val CELL_DEG = 0.03
+    private const val RADAR_SHOW_MS = 5_000L
 
     // ------------------------------------------------------------------ geometry
 
@@ -340,25 +522,29 @@ object RoadSafetyEngine {
         return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
     }
 
-    fun angleDiff(a: Double, b: Double): Double {
-        val d = abs(a - b) % 360.0
-        return if (d > 180) 360 - d else d
-    }
-
     // ------------------------------------------------------------------ SQLite cache
 
-    private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "road_safety.db", null, 1) {
+    private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "road_safety.db", null, 4) {
         override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL("CREATE TABLE cameras(id TEXT PRIMARY KEY, lat REAL, lng REAL, maxspeed INTEGER, user INTEGER, at INTEGER)")
-            db.execSQL("CREATE TABLE cells(cell TEXT PRIMARY KEY, lim INTEGER, at INTEGER)")
+            db.execSQL("CREATE TABLE cameras(id TEXT PRIMARY KEY, lat REAL, lng REAL, maxspeed INTEGER, user INTEGER, at INTEGER, kind TEXT)")
+            createRoads(db)
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            db.execSQL("DROP TABLE IF EXISTS cells") // v1's one-limit-per-200 m cache; saved cameras are kept
+            createRoads(db)
+            if (oldVersion < 3) db.execSQL("ALTER TABLE cameras ADD COLUMN kind TEXT")
+            db.execSQL("DELETE FROM roads") // v4 also keeps residential streets
+        }
 
-        fun loadCameras(): List<RadarPoint> = readableDatabase.rawQuery("SELECT id,lat,lng,maxspeed,user FROM cameras", null).use { c ->
+        private fun createRoads(db: SQLiteDatabase) =
+            db.execSQL("CREATE TABLE IF NOT EXISTS roads(cell TEXT PRIMARY KEY, json TEXT, at INTEGER)")
+
+        fun loadCameras(): List<RadarPoint> = readableDatabase.rawQuery("SELECT id,lat,lng,maxspeed,user,kind FROM cameras", null).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    add(RadarPoint(c.getString(0), c.getDouble(1), c.getDouble(2), if (c.isNull(3)) null else c.getInt(3), c.getInt(4) == 1))
+                    val p = RadarPoint(c.getString(0), c.getDouble(1), c.getDouble(2), if (c.isNull(3)) null else c.getInt(3), c.getInt(4) == 1)
+                    add(RadarKind.entries.firstOrNull { it.name == c.getString(5) }?.let { p.copy(kind = it) } ?: p)
                 }
             }
         }
@@ -371,7 +557,7 @@ object RoadSafetyEngine {
                     w.insertWithOnConflict("cameras", null, ContentValues().apply {
                         put("id", p.id); put("lat", p.lat); put("lng", p.lng)
                         if (p.maxSpeed != null) put("maxspeed", p.maxSpeed) else putNull("maxspeed")
-                        put("user", if (p.user) 1 else 0); put("at", System.currentTimeMillis())
+                        put("user", if (p.user) 1 else 0); put("at", System.currentTimeMillis()); put("kind", p.kind.name)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
                 w.setTransactionSuccessful()
@@ -384,15 +570,14 @@ object RoadSafetyEngine {
             writableDatabase.delete("cameras", "id=?", arrayOf(id))
         }
 
-        /** Cached limit for a cell, valid for 7 days (-1 = untagged road). */
-        fun loadCell(cell: String): Int? = readableDatabase.rawQuery(
-            "SELECT lim FROM cells WHERE cell=? AND at>?",
-            arrayOf(cell, (System.currentTimeMillis() - 7L * 86_400_000L).toString()),
-        ).use { c -> if (c.moveToFirst()) c.getInt(0) else null }
+        fun loadRoads(cell: String): String? = readableDatabase.rawQuery(
+            "SELECT json FROM roads WHERE cell=? AND at>?",
+            arrayOf(cell, (System.currentTimeMillis() - 30L * 86_400_000L).toString()),
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
-        fun saveCell(cell: String, lim: Int) {
-            writableDatabase.insertWithOnConflict("cells", null, ContentValues().apply {
-                put("cell", cell); put("lim", lim); put("at", System.currentTimeMillis())
+        fun saveRoads(cell: String, json: String) {
+            writableDatabase.insertWithOnConflict("roads", null, ContentValues().apply {
+                put("cell", cell); put("json", json); put("at", System.currentTimeMillis())
             }, SQLiteDatabase.CONFLICT_REPLACE)
         }
     }

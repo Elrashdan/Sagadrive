@@ -84,7 +84,8 @@ object RadioEngine {
         RadioStation("p-nogoum", "نجوم إف إم", searchName = "Nogoum FM", country = "EG"),
         RadioStation("p-nile", "نايل إف إم", searchName = "Nile FM", country = "EG"),
         RadioStation("p-mega", "ميجا إف إم", searchName = "Mega FM", country = "EG"),
-        RadioStation("p-quran", "إذاعة القرآن الكريم", searchName = "Quran Kareem", country = "EG"),
+        // Fixed stream: a search by name returned other Quran stations instead of the Cairo broadcast.
+        RadioStation("p-quran", "القرآن الكريم - القاهرة", url = "https://stream.radiojar.com/8s5u5tpdtwzuv", country = "EG"),
         RadioStation("p-masr", "راديو مصر", searchName = "Radio Masr", country = "EG"),
         RadioStation("p-mix", "ميكس إف إم", searchName = "Mix FM", country = ""),
         RadioStation("p-9090", "راديو 9090", searchName = "9090", country = "EG"),
@@ -100,7 +101,9 @@ object RadioEngine {
             (0 until arr.length()).map { RadioStation.fromJson(arr.getJSONObject(it)) }
         }.getOrNull() ?: presets.take(6)
         val last = p.getString("last", null)?.let { runCatching { RadioStation.fromJson(JSONObject(it)) }.getOrNull() }
-        _state.value = _state.value.copy(favorites = favs, station = last)
+        // A preset with a fixed stream replaces whatever an older version had resolved for it.
+        fun current(s: RadioStation) = presets.firstOrNull { it.id == s.id && it.url.isNotBlank() } ?: s
+        _state.value = _state.value.copy(favorites = favs.map(::current), station = last?.let(::current))
     }
 
     private fun ensurePlayer(): ExoPlayer {
@@ -183,6 +186,8 @@ object RadioEngine {
     }
 
     fun pause() = main.post { player?.pause() }
+
+    fun setVolume(v: Float) = main.post { player?.volume = v }
 
     fun next() = step(+1)
     fun previous() = step(-1)

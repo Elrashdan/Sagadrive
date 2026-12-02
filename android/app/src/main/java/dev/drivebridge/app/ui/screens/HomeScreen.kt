@@ -135,7 +135,7 @@ fun HomeScreen(
                 Text("PROTON", color = Px.Chrome, fontSize = 12.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Medium)
                 Text(
                     when (state) {
-                        HomeState.CONNECTED -> t("متصل بالساجا", "Connected to your Saga")
+                        HomeState.CONNECTED -> t("متصل بسيارة ساجا", "Connected to your Saga")
                         else -> "Direct Drive"
                     },
                     color = Px.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
@@ -181,23 +181,23 @@ fun HomeScreen(
                 working = state == HomeState.WORKING,
                 centerTitle = when (state) {
                     HomeState.ATTENTION -> t("لمسة واحدة", "One tap")
-                    HomeState.WORKING -> t("بيتصل…", "Connecting…")
-                    else -> t("جاهز", "Ready")
+                    HomeState.WORKING -> t("جارٍ الاتصال…", "Connecting…")
+                    else -> if (aaOk || cableOk || screenOk) t("جاهز", "Ready") else t("غير متصل", "Not connected")
                 },
                 centerSub = "${listOf(aaOk, cableOk, screenOk).count { it }}/3",
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 when (state) {
-                    HomeState.ATTENTION -> if (aaProblem) t("أندرويد أوتو مش بيرد", "Android Auto isn't answering")
-                    else t("محتاجين لمسة منك", "Needs a quick tap")
-                    HomeState.WORKING -> t("بنوصل بشاشة العربية", "Connecting to the car screen")
-                    else -> t("وصّل الموبايل بالساجا", "Plug your phone into your Saga")
+                    HomeState.ATTENTION -> if (aaProblem) t("أندرويد أوتو لا يستجيب", "Android Auto isn't answering")
+                    else t("مطلوب إجراء منك", "Needs a quick tap")
+                    HomeState.WORKING -> t("جارٍ الاتصال بشاشة السيارة", "Connecting to the car screen")
+                    else -> t("وصّل الهاتف بسيارة ساجا", "Plug your phone into your Saga")
                 },
                 color = Px.Text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
             )
             Text(
-                detail.ifBlank { t("كابل بيانات في منفذ الشاشة، والباقي أوتوماتيك", "A data cable into the screen's port. The rest is automatic.") },
+                detail.ifBlank { t("كابل بيانات في منفذ الشاشة، والباقي تلقائي", "A data cable into the screen's port. The rest is automatic.") },
                 color = Px.Muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 4.dp, start = 12.dp, end = 12.dp),
             )
@@ -210,22 +210,22 @@ fun HomeScreen(
                 state == HomeState.ATTENTION && aaProblem ->
                     PrimaryButton(t("افتح أندرويد أوتو", "Open Android Auto"), onOpenAndroidAuto)
                 state == HomeState.ATTENTION && snapshot.phase == ConnectionPhase.WIFI_OFF ->
-                    PrimaryButton(t("شغّل الواي فاي", "Turn on Wi-Fi"), onOpenWifiSettings)
+                    PrimaryButton(t("تشغيل الواي فاي", "Turn on Wi-Fi"), onOpenWifiSettings)
                 state == HomeState.ATTENTION || state == HomeState.READY ->
-                    PrimaryButton(t("اتصل بالعربية", "Connect to the car"), onConnectUsb)
+                    PrimaryButton(t("الاتصال بالسيارة", "Connect to the car"), onConnectUsb)
                 else -> Unit
             }
             if (state == HomeState.WORKING) SecondaryButton(t("إلغاء", "Cancel"), onDisconnect)
         }
 
         // What the car screen looks like (theme, radio and cameras live in the Dashboard tab)
-        SectionTitle(t("شاشة العربية", "Car screen"))
+        SectionTitle(t("شاشة السيارة", "Car screen"))
         DashboardPreviewCard(isArabic, onOpenDashboardPreview)
 
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             LinkText(t("شاشة لاسلكية", "Wireless screen"), Icons.Rounded.Wifi, onOpenNearby)
-            LinkText(t("إرسال اللوج", "Send logs"), Icons.Rounded.BugReport, onShareLogs)
+            LinkText(t("إرسال السجلات", "Send logs"), Icons.Rounded.BugReport, onShareLogs)
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -255,7 +255,7 @@ private fun ConnectedBody(
             .padding(4.dp),
     ) {
         Segment(t("أندرويد أوتو", "Android Auto"), showingAa, Modifier.weight(1f)) { onSwitchDisplayMode(DisplayMode.ANDROID_AUTO) }
-        Segment(t("داشبورد", "Dashboard"), !showingAa, Modifier.weight(1f)) { onSwitchDisplayMode(DisplayMode.DASHBOARD) }
+        Segment(t("لوحة القيادة", "Dashboard"), !showingAa, Modifier.weight(1f)) { onSwitchDisplayMode(DisplayMode.DASHBOARD) }
     }
 
     Spacer(Modifier.height(12.dp))
@@ -263,7 +263,7 @@ private fun ConnectedBody(
         Box(Modifier.size(8.dp).clip(CircleShape).background(Px.Blue))
         Spacer(Modifier.width(6.dp))
         Text(
-            snapshot.connectedCarName.ifBlank { t("شاشة العربية", "Car screen") } + " · " + t("الاتصال شغال", "link is up"),
+            snapshot.connectedCarName.ifBlank { t("شاشة السيارة", "Car screen") } + " · " + t("الاتصال يعمل", "link is up"),
             color = Px.Muted, fontSize = 13.sp,
         )
     }
@@ -304,7 +304,7 @@ private fun StatusRing(
         }
         Box(Modifier.size(132.dp).clip(CircleShape).background(Px.Card), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(centerTitle, color = if (attention) Px.AmberText else Px.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(centerTitle, color = if (attention) Px.AmberText else Px.Text, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 14.dp))
                 Text(centerSub, color = Px.Muted, fontSize = 12.sp)
             }
         }
@@ -322,9 +322,9 @@ private fun StepsCard(isArabic: Boolean, aaOk: Boolean, cableOk: Boolean, screen
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        StepRow(Icons.Rounded.Map, t("أندرويد أوتو", "Android Auto"), aaOk, t("جاهز", "Ready"), t("مستني", "Waiting"))
-        StepRow(Icons.Rounded.Usb, t("الكابل", "Cable"), cableOk, t("متوصّل", "Plugged in"), t("مستني", "Waiting"))
-        StepRow(Icons.Rounded.Tv, t("شاشة العربية", "Car screen"), screenOk, t("متصلة", "Linked"), "—")
+        StepRow(Icons.Rounded.Map, t("أندرويد أوتو", "Android Auto"), aaOk, t("جاهز", "Ready"), t("في الانتظار", "Waiting"))
+        StepRow(Icons.Rounded.Usb, t("الكابل", "Cable"), cableOk, t("موصول", "Plugged in"), t("في الانتظار", "Waiting"))
+        StepRow(Icons.Rounded.Tv, t("شاشة السيارة", "Car screen"), screenOk, t("متصلة", "Linked"), "—")
     }
 }
 
@@ -383,12 +383,12 @@ private fun SecondaryButton(label: String, onClick: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(54.dp)
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, Color(0xFF3A4246), RoundedCornerShape(16.dp))
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Px.Chrome, fontWeight = FontWeight.Medium, fontSize = 15.sp) }
+    ) { Text(label, color = Px.Chrome, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
 }
 
 @Composable
@@ -430,8 +430,8 @@ private fun WallpaperPicker(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(t("خلفية شاشة العربية", "Car screen wallpaper"), color = Px.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text(t("بتظهر ورا الكروت الزجاجية في الداشبورد", "Shows behind the glass cards on the dashboard"), color = Px.Muted, fontSize = 13.sp)
+            Text(t("خلفية شاشة السيارة", "Car screen wallpaper"), color = Px.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(t("تظهر خلف البطاقات الزجاجية في لوحة القيادة", "Shows behind the glass cards on the dashboard"), color = Px.Muted, fontSize = 13.sp)
             thumbs.chunked(2).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { (w, img) ->
@@ -464,7 +464,7 @@ private fun WallpaperPicker(
                 }
             }
             SecondaryButton(t("صورة من المعرض", "Photo from gallery"), onGallery)
-            SecondaryButton(t("خلفية الموبايل", "Phone wallpaper"), onPhone)
+            SecondaryButton(t("خلفية الهاتف", "Phone wallpaper"), onPhone)
             Text(
                 t("تم", "Done"), color = Px.Blue, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
                 modifier = Modifier.align(Alignment.End).clip(RoundedCornerShape(10.dp)).clickable { onDismiss() }.padding(10.dp),

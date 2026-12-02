@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,7 +58,7 @@ fun PhoneTabBar(isArabic: Boolean, selected: PhoneTab?, onSelect: (PhoneTab) -> 
     ) {
         listOf(
             Triple(PhoneTab.HOME, Icons.Rounded.DirectionsCar, if (isArabic) "الاتصال" else "Connect"),
-            Triple(PhoneTab.DASHBOARD, Icons.Rounded.Dashboard, if (isArabic) "الداشبورد" else "Dashboard"),
+            Triple(PhoneTab.DASHBOARD, Icons.Rounded.Dashboard, if (isArabic) "لوحة القيادة" else "Dashboard"),
             Triple(PhoneTab.SETTINGS, Icons.Rounded.Settings, if (isArabic) "الإعدادات" else "Settings"),
         ).forEach { (tab, icon, label) ->
             val on = tab == selected
@@ -65,7 +67,7 @@ fun PhoneTabBar(isArabic: Boolean, selected: PhoneTab?, onSelect: (PhoneTab) -> 
                     .weight(1f)
                     .clip(RoundedCornerShape(22.dp))
                     .background(if (on) accent.copy(alpha = 0.16f) else Color.Transparent)
-                    .clickable { onSelect(tab) }
+                    .selectable(on, role = Role.Tab) { onSelect(tab) }
                     .padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -82,9 +84,9 @@ fun ScreenHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? 
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(Glass.CardHi).clickable { onBack() },
+                Modifier.size(48.dp).clip(CircleShape).background(Glass.CardHi).clickable(role = Role.Button) { onBack() },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Glass.Text) }
+            ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (title.any { it in 'ا'..'ي' }) "رجوع" else "Back", tint = Glass.Text) }
             Spacer(Modifier.width(12.dp))
         }
         Column {
@@ -98,18 +100,18 @@ fun ScreenHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? 
 @Composable
 fun DashboardTabScreen(
     isArabic: Boolean,
-    onOpenCarPreview: () -> Unit,
     onPickWallpaperFromGallery: () -> Unit,
     onUsePhoneWallpaper: () -> Unit,
+    startSection: Int = 0,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
         ScreenHeader(
-            if (isArabic) "الداشبورد" else "Dashboard",
-            if (isArabic) "شكل شاشة العربية والراديو والرادار" else "Car screen look, radio and speed cameras",
+            if (isArabic) "لوحة القيادة" else "Dashboard",
+            if (isArabic) "ما يظهر ويعمل على شاشة السيارة" else "What the car screen shows and does",
         )
-        CompanionSections(isArabic, onOpenCarPreview, onPickWallpaperFromGallery, onUsePhoneWallpaper)
+        CompanionSections(isArabic, onPickWallpaperFromGallery, onUsePhoneWallpaper, startSection)
         Spacer(Modifier.height(24.dp))
     }
 }

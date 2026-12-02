@@ -27,7 +27,11 @@ class MapTileCache(private val context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val diskDir = File(appContext.cacheDir, "dark_tiles_2x").apply { mkdirs() }
+    private val diskDir = File(appContext.cacheDir, "osm_tiles").apply { mkdirs() }
+
+    init {
+        scope.launch { File(appContext.cacheDir, "dark_tiles_2x").deleteRecursively() }
+    }
 
     private val memoryCache = object : LruCache<String, Bitmap>(48) {}
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
@@ -74,15 +78,13 @@ class MapTileCache(private val context: Context) {
 
     private fun downloadAndCache(z: Int, x: Int, y: Int): Bitmap? {
         return runCatching {
-            // Dark basemap (CARTO Dark Matter, OpenStreetMap data) to match the cockpit design.
-            val sub = "abcd"[(x + y) % 4]
-            // @2x = 512px retina tiles drawn into 256px cells: crisper streets and Arabic labels.
-            val url = URL("https://$sub.basemaps.cartocdn.com/dark_all/$z/$x/$y@2x.png")
+            // Only used where the vector map cannot run. CARTO's free tiles now demand an API key.
+            val url = URL("https://tile.openstreetmap.org/$z/$x/$y.png")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 5_000
                 readTimeout = 5_000
-                setRequestProperty("User-Agent", "DriveBridge-Android-Infotainment/1.0")
+                setRequestProperty("User-Agent", "ProtonDirectDrive/1.7 (dev.drivebridge.app)")
             }
             try {
                 if (conn.responseCode !in 200..299) return null

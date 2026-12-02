@@ -89,6 +89,8 @@ class DiagnosticLogger(private val context: Context) {
     private var nextSniffId = 1L
     private var bytesSentWindow = 0L
     private var bytesWindowStart = System.currentTimeMillis()
+    private val rxPackets = java.util.concurrent.atomic.AtomicLong()
+    private val txFrames = java.util.concurrent.atomic.AtomicLong()
 
     val decodeFpsCounter = FpsCounter()
     val encodeFpsCounter = FpsCounter()
@@ -99,7 +101,7 @@ class DiagnosticLogger(private val context: Context) {
     private val _sniffedPackets = MutableStateFlow<List<SniffedPacket>>(emptyList())
     val sniffedPackets: StateFlow<List<SniffedPacket>> = _sniffedPackets.asStateFlow()
 
-    private val _snifferEnabled = MutableStateFlow(true)
+    private val _snifferEnabled = MutableStateFlow(false) // per-packet hex on the link thread: Developer Tools turns it on
     val snifferEnabled: StateFlow<Boolean> = _snifferEnabled.asStateFlow()
 
     private val _perf = MutableStateFlow(PerfSnapshot())
@@ -164,7 +166,7 @@ class DiagnosticLogger(private val context: Context) {
         if (direction == SniffDirection.TX) {
             recordTxBytes(actualLen)
         } else {
-            _perf.value = _perf.value.copy(rxPackets = _perf.value.rxPackets + 1)
+            rxPackets.incrementAndGet()
         }
 
         if (!_snifferEnabled.value || actualLen == 0) return
@@ -200,17 +202,15 @@ class DiagnosticLogger(private val context: Context) {
     }
 
     fun recordDecodedVideoFrame() {
-        val fps = decodeFpsCounter.onFrame()
-        _perf.value = _perf.value.copy(aaDecodeFps = fps)
+        decodeFpsCounter.onFrame()
     }
 
     fun recordEncodedCarFrame() {
-        val fps = encodeFpsCounter.onFrame()
-        _perf.value = _perf.value.copy(carEncodeFps = fps)
+        encodeFpsCounter.onFrame()
     }
 
     fun recordCarTxFrame() {
-        _perf.value = _perf.value.copy(txFrames = _perf.value.txFrames + 1)
+        txFrames.incrementAndGet()
     }
 
     private fun recordTxBytes(byteCount: Int) {
@@ -221,7 +221,13 @@ class DiagnosticLogger(private val context: Context) {
             val kbps = ((bytesSentWindow * 8L) / elapsed).toInt()
             bytesSentWindow = 0L
             bytesWindowStart = now
-            _perf.value = _perf.value.copy(txKbps = kbps)
+            _perf.value = _perf.value.copy(
+                txKbps = kbps,
+                aaDecodeFps = decodeFpsCounter.currentFps(),
+                carEncodeFps = encodeFpsCounter.currentFps(),
+                rxPackets = rxPackets.get(),
+                txFrames = txFrames.get(),
+            )
         }
     }
 
@@ -240,7 +246,7 @@ class DiagnosticLogger(private val context: Context) {
     }
 
     fun readCrashMarker(): String? = runCatching {
-        if (crashMarkerFile.exists()) crashMarkerFile.readText().take(800) else null
+        if (crashMarkerFile.exists()) crashMarkerFile.readText().take(8_000) else null
     }.getOrNull()
 
     fun clearCrashMarker() {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -187,7 +188,7 @@ private fun SummaryTab(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(if (isArabic) "اسم السيارة" else "Car Name") },
+                label = { Text(if (isArabic) "اسم السيارة" else "Car Name", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -195,14 +196,14 @@ private fun SummaryTab(
                 OutlinedTextField(
                     value = plate,
                     onValueChange = { plate = it },
-                    label = { Text(if (isArabic) "رقم اللوحة" else "Plate Number") },
+                    label = { Text(if (isArabic) "رقم اللوحة" else "Plate", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = odo,
                     onValueChange = { odo = it.filter(Char::isDigit) },
-                    label = { Text(if (isArabic) "العداد (كم)" else "Odometer (km)") },
+                    label = { Text(if (isArabic) "العداد (كم)" else "Odometer (km)", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -210,7 +211,7 @@ private fun SummaryTab(
             OutlinedTextField(
                 value = inspection,
                 onValueChange = { inspection = it },
-                label = { Text(if (isArabic) "موعد الفحص / الرخصة (YYYY-MM-DD)" else "Inspection Due Date (YYYY-MM-DD)") },
+                label = { Text(if (isArabic) "موعد الفحص (YYYY-MM-DD)" else "Inspection due (YYYY-MM-DD)", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -225,7 +226,7 @@ private fun SummaryTab(
                         )
                     )
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text(if (isArabic) "حفظ بيانات السيارة" else "Save Car Profile", fontWeight = FontWeight.Bold)
@@ -258,7 +259,7 @@ private fun MaintenanceTab(
             OutlinedTextField(
                 value = type,
                 onValueChange = { type = it },
-                label = { Text(if (isArabic) "نوع الصيانة (مثل: تغيير زيت)" else "Service Type (e.g. Oil Change)") },
+                label = { Text(if (isArabic) "نوع الصيانة (مثل: تغيير زيت)" else "Service Type (e.g. Oil Change)", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -266,14 +267,14 @@ private fun MaintenanceTab(
                 OutlinedTextField(
                     value = km,
                     onValueChange = { km = it.filter(Char::isDigit) },
-                    label = { Text(if (isArabic) "العداد (كم)" else "Odometer km") },
+                    label = { Text(if (isArabic) "العداد (كم)" else "Odometer km", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = cost,
                     onValueChange = { cost = it },
-                    label = { Text(if (isArabic) "التكلفة" else "Cost") },
+                    label = { Text(if (isArabic) "التكلفة" else "Cost", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -281,14 +282,14 @@ private fun MaintenanceTab(
             OutlinedTextField(
                 value = workshop,
                 onValueChange = { workshop = it },
-                label = { Text(if (isArabic) "الورشة / المركز" else "Workshop") },
+                label = { Text(if (isArabic) "الورشة / المركز" else "Workshop", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text(if (isArabic) "ملاحظات" else "Notes") },
+                label = { Text(if (isArabic) "ملاحظات" else "Notes", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 modifier = Modifier.fillMaxWidth(),
             )
             Button(
@@ -378,21 +379,21 @@ private fun FuelTab(
                 OutlinedTextField(
                     value = km,
                     onValueChange = { km = it.filter(Char::isDigit) },
-                    label = { Text(if (isArabic) "العداد كم" else "Odo km") },
+                    label = { Text(if (isArabic) "العداد كم" else "Odo km", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = liters,
                     onValueChange = { liters = it },
-                    label = { Text(if (isArabic) "اللتر" else "Liters") },
+                    label = { Text(if (isArabic) "اللتر" else "Liters", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = cost,
                     onValueChange = { cost = it },
-                    label = { Text(if (isArabic) "السعر" else "Cost") },
+                    label = { Text(if (isArabic) "السعر" else "Cost", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -473,14 +474,14 @@ private fun ExpensesTab(
                 OutlinedTextField(
                     value = category,
                     onValueChange = { category = it },
-                    label = { Text(if (isArabic) "الفئة (غسيل/رسوم)" else "Category") },
+                    label = { Text(if (isArabic) "الفئة (غسيل/رسوم)" else "Category", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1.4f),
                 )
                 OutlinedTextField(
                     value = amount,
                     onValueChange = { amount = it },
-                    label = { Text(if (isArabic) "المبلغ" else "Amount") },
+                    label = { Text(if (isArabic) "المبلغ" else "Amount", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -488,7 +489,7 @@ private fun ExpensesTab(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text(if (isArabic) "ملاحظات" else "Notes") },
+                label = { Text(if (isArabic) "ملاحظات" else "Notes", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -508,7 +509,7 @@ private fun ExpensesTab(
                         category = ""; amount = ""; notes = ""
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text(if (isArabic) "حفظ المصروف" else "Save Expense")
@@ -573,21 +574,21 @@ private fun WorkshopsTab(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(if (isArabic) "اسم الورشة" else "Workshop Name") },
+                label = { Text(if (isArabic) "اسم الورشة" else "Workshop Name", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = phone,
                 onValueChange = { phone = it },
-                label = { Text(if (isArabic) "رقم الهاتف" else "Phone") },
+                label = { Text(if (isArabic) "رقم الهاتف" else "Phone", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = address,
                 onValueChange = { address = it },
-                label = { Text(if (isArabic) "العنوان" else "Address") },
+                label = { Text(if (isArabic) "العنوان" else "Address", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -605,7 +606,7 @@ private fun WorkshopsTab(
                         editingId = null; name = ""; phone = ""; address = ""
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text(if (isArabic) "حفظ الورشة" else "Save Workshop")
@@ -670,14 +671,14 @@ private fun SosTab(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(if (isArabic) "الاسم (ونش/طوارئ)" else "Name") },
+                    label = { Text(if (isArabic) "الاسم (ونش/طوارئ)" else "Name", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it },
-                    label = { Text(if (isArabic) "الرقم" else "Phone") },
+                    label = { Text(if (isArabic) "الرقم" else "Phone", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -689,7 +690,7 @@ private fun SosTab(
                         name = ""; phone = ""
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text(if (isArabic) "إضافة جهة طوارئ" else "Add Emergency Contact")

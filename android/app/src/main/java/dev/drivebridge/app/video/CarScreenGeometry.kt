@@ -20,14 +20,6 @@ object CarScreenGeometry {
 
     data class Point(val x: Int, val y: Int)
 
-    data class AaRadioMiniBarLayout(
-        val container: Box,
-        val prevButton: Box,
-        val playPauseButton: Box,
-        val nextButton: Box,
-        val labelBox: Box,
-    )
-
     /**
      * Calibrated 7-inch automotive cockpit sizing tokens for a given physical resolution,
      * VirtualDisplay densityDpi, and user-adjustable scale multiplier (0.85x / 1.0x / 1.15x).
@@ -136,55 +128,7 @@ object CarScreenGeometry {
         val dpScale = densityDpi.coerceIn(120, 320) / 160f
         val margin = (10f * dpScale).roundToInt().coerceAtLeast(8)
         val h = (48f * dpScale).roundToInt().coerceIn(40, (displayHeight * 0.14f).toInt().coerceAtLeast(44))
-        val w = (124f * dpScale).roundToInt().coerceAtMost((displayWidth * 0.22f).toInt().coerceAtLeast(100))
-        return Box(displayWidth - w - margin, margin, displayWidth - margin, margin + h)
-    }
-
-    /**
-     * Compact Top-Center floating Live Radio mini-bar inside the 10 dp top bezel safe inset
-     * over Android Auto. Guaranteed not to overlap [switchButton] at 800×480, 1024×600, or 1280×720.
-     */
-    fun aaRadioMiniBar(
-        displayWidth: Int,
-        displayHeight: Int,
-        densityDpi: Int = recommendedDensityDpi(displayWidth, displayHeight),
-    ): AaRadioMiniBarLayout {
-        val dpScale = densityDpi.coerceIn(120, 320) / 160f
-        val margin = (10f * dpScale).roundToInt().coerceAtLeast(8)
-        val switchBox = switchButton(displayWidth, displayHeight, densityDpi)
-        val h = switchBox.height
-        val btnW = (46f * dpScale).roundToInt().coerceAtLeast(40)
-        val gap = (6f * dpScale).roundToInt().coerceAtLeast(4)
-
-        val desiredW = (displayWidth * 0.44f).roundToInt()
-            .coerceIn((290f * dpScale).roundToInt(), (420f * dpScale).roundToInt())
-        val maxRight = switchBox.left - margin
-        val maxAvailW = (maxRight - margin).coerceAtLeast(btnW * 3 + gap * 4 + 60)
-        val pillW = desiredW.coerceAtMost(maxAvailW)
-
-        // Center horizontally in the full display, nudging left only if needed to clear switchBox.
-        val centeredLeft = (displayWidth - pillW) / 2
-        val left = centeredLeft.coerceAtMost(maxRight - pillW).coerceAtLeast(margin)
-        val top = margin
-        val right = left + pillW
-        val bottom = top + h
-
-        val nextRight = right - gap
-        val nextLeft = nextRight - btnW
-        val playRight = nextLeft - gap
-        val playLeft = playRight - btnW
-        val prevRight = playLeft - gap
-        val prevLeft = prevRight - btnW
-
-        val labelBox = Box(left + gap * 2, top, (prevLeft - gap).coerceAtLeast(left + gap * 2), bottom)
-
-        return AaRadioMiniBarLayout(
-            container = Box(left, top, right, bottom),
-            prevButton = Box(prevLeft, top, prevRight, bottom),
-            playPauseButton = Box(playLeft, top, playRight, bottom),
-            nextButton = Box(nextLeft, top, nextRight, bottom),
-            labelBox = labelBox,
-        )
+        return Box(displayWidth - h - margin, margin, displayWidth - margin, margin + h) // a round button
     }
 
     /** Where the Android Auto picture lands: FILL stretches, FIT letterboxes, AUTO_CROP covers and crops. */

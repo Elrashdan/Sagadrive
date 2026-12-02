@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +82,7 @@ class CarPreviewActivity : ComponentActivity() {
         app = application as DriveBridgeApp
         app.telemetryRepository.acquire()
         app.mediaController.start()
+        latestSettings = kotlinx.coroutines.runBlocking { app.settingsRepository.currentSettings() } // the dashboard is built once, in this language
 
         keyboardController = DashboardKeyboardController(defaultLanguage = KeyboardLanguage.AR)
 
@@ -168,8 +170,10 @@ class CarPreviewActivity : ComponentActivity() {
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(
                                         onClick = { previewMode = DisplayMode.DASHBOARD },
                                         colors = ButtonDefaults.buttonColors(
@@ -217,8 +221,7 @@ class CarPreviewActivity : ComponentActivity() {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxHeight()
-                                    .aspectRatio(carAspect)
+                                    .aspectRatio(carAspect) // the largest frame that fits both ways
                                     .background(DriveBridgeColors.BgCanvas)
                                     .onSizeChanged { previewFrameSize = it }
                                     .pointerInteropFilter { ev ->
@@ -234,9 +237,10 @@ class CarPreviewActivity : ComponentActivity() {
                             ) {
                                 if (previewMode == DisplayMode.DASHBOARD) {
                                     AndroidView(
-                                        factory = { ctx ->
+                                        factory = { phone -> dev.drivebridge.app.video.CarPreviewFrame(phone) { ctx ->
                                             InfotainmentDashboardView(
                                                 context = ctx,
+                                                carSize = 1024 to 592,
                                                 telemetryRepository = app.telemetryRepository,
                                                 mediaController = app.mediaController,
                                                 appsRepository = app.installedAppsRepository,
@@ -267,7 +271,7 @@ class CarPreviewActivity : ComponentActivity() {
                                                 },
                                                 keyboardController = keyboardController,
                                             )
-                                        },
+                                        } },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {

@@ -16,6 +16,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import dev.drivebridge.app.R
 import dev.drivebridge.app.dashboard.DashboardPrefs
+import dev.drivebridge.app.media.MediaPlaybackState
+import dev.drivebridge.app.media.MediaSessionController
 import dev.drivebridge.app.dashboard.Tokens
 import dev.drivebridge.app.radio.RadioEngine
 import dev.drivebridge.app.radio.RadioState
@@ -25,8 +27,8 @@ import dev.drivebridge.app.video.keyboard.KeyboardActionKind
 import dev.drivebridge.app.video.keyboard.KeyboardInputMode
 
 /**
- * Media & Internet Radio screen: now playing on the start side, stations (favourites, Egyptian
- * presets, live Radio Browser search, custom stream URL) on the end side.
+ * Media screen: now playing on the start side; on the end side radio stations (favourites, Egyptian
+ * presets, live Radio Browser search, custom stream URL) or the phone's music apps.
  */
 @SuppressLint("ViewConstructor")
 class CarMediaPanel(
@@ -35,16 +37,26 @@ class CarMediaPanel(
     private val keyboard: DashboardKeyboardController,
     private val onVolume: (Boolean) -> Unit,
     private val volumeText: () -> String,
+    private val phone: MediaSessionController,
+    iconOf: (String) -> android.graphics.drawable.Drawable?,
+    private val onOpenApp: (String) -> Unit,
     private val onBanner: (String) -> Unit,
 ) : LinearLayout(kit.context) {
 
     private val logo = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val name = kit.text("", 22f, bold = true)
-    private val now = kit.secondary("", 14f, 2)
+    private val now = kit.secondary("", 17f, 2)
     private val eq = EqualizerBarsView(context)
     private val playBtn: ImageView
     private val favBtn: ImageView
-    private val vol = kit.text("", 15f, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
+    private val closeBtn: ImageView
+    private val glyph = ImageView(context)
+    private val stationsCol = LinearLayout(context).apply { orientation = VERTICAL }
+    private val phoneMusic = PhoneMusicView(kit, isAr, phone, iconOf, onOpenApp)
+    private val sourceBar: LinearLayout
+    private val radio: Boolean get() = DashboardPrefs.current.mediaSourceRadio
+    private var barRadio = radio
+    private val vol = kit.text("", 18f, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
     private val listTitle = kit.sectionLabel("")
     private val grid = GridLayout(context).apply { columnCount = 2 }
     private val search: EditText
@@ -67,7 +79,7 @@ class CarMediaPanel(
             background = kit.rounded(Color.parseColor("#2C2C2E"), 22f)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_radio); setColorFilter(Color.parseColor(Tokens.TEXT_3)) },
+            addView(glyph.apply { setColorFilter(Color.parseColor(Tokens.TEXT_3)) },
                 FrameLayout.LayoutParams(kit.dp(44f), kit.dp(44f), Gravity.CENTER))
             addView(logo, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
@@ -79,30 +91,35 @@ class CarMediaPanel(
 
         // Transport: previous station · play/pause · next station (never mirrored)
         val transport = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        transport.addView(kit.iconButton(R.drawable.ic_pd_prev, 52f) { RadioEngine.previous() })
-        playBtn = kit.iconButton(R.drawable.ic_pd_play, 64f, kit.onAccent, kit.accent) { RadioEngine.togglePlay() }
+        transport.addView(kit.iconButton(R.drawable.ic_pd_prev, 60f) { if (radio) RadioEngine.previous() else phone.previous() }.apply { contentDescription = t("السابق", "Previous") })
+        playBtn = kit.iconButton(R.drawable.ic_pd_play, 64f, kit.onAccent, kit.accent) {
+            when {
+                radio -> RadioEngine.togglePlay()
+                phone.state.value.isPlaying -> phone.pause()
+                else -> phone.play(onOpenApp)
+            }
+        }.apply { contentDescription = t("تشغيل أو إيقاف", "Play or pause") }
         transport.addView(playBtn, LayoutParams(kit.dp(64f), kit.dp(64f)).apply { setMargins(kit.dp(18f), 0, kit.dp(18f), 0) })
-        transport.addView(kit.iconButton(R.drawable.ic_pd_next, 52f) { RadioEngine.next() })
+        transport.addView(kit.iconButton(R.drawable.ic_pd_next, 60f) { if (radio) RadioEngine.next() else phone.next() }.apply { contentDescription = t("التالي", "Next") })
         np.addView(transport)
 
         // Volume − [speaker 33%] +   ·   favourite   ·   stop
         val bottom = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        bottom.addView(kit.iconButton(R.drawable.ic_pd_vol_down, 38f) { onVolume(false); vol.text = volumeText() })
+        bottom.addView(kit.iconButton(R.drawable.ic_pd_vol_down, 46f) { onVolume(false); vol.text = volumeText() }.apply { contentDescription = t("خفض الصوت", "Volume down") })
         bottom.addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_speaker); setColorFilter(Color.parseColor(Tokens.TEXT_2)) },
-                LayoutParams(kit.dp(18f), kit.dp(18f)).apply { marginEnd = kit.dp(4f) })
             addView(vol)
-        }, LayoutParams(kit.dp(66f), LayoutParams.WRAP_CONTENT))
-        bottom.addView(kit.iconButton(R.drawable.ic_pd_vol_up, 38f) { onVolume(true); vol.text = volumeText() })
-        bottom.addView(View(context), LayoutParams(0, 1, 1f))
-        favBtn = kit.iconButton(R.drawable.ic_pd_star, 38f) {
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        bottom.addView(kit.iconButton(R.drawable.ic_pd_vol_up, 46f) { onVolume(true); vol.text = volumeText() }.apply { contentDescription = t("رفع الصوت", "Volume up") })
+        favBtn = kit.iconButton(R.drawable.ic_pd_star, 46f) {
             RadioEngine.state.value.station?.let { RadioEngine.toggleFavorite(it); lastKey = "" }
-        }
-        bottom.addView(favBtn)
-        bottom.addView(kit.iconButton(R.drawable.ic_pd_close, 38f) { RadioEngine.close() }.apply {
+        }.apply { contentDescription = t("المفضلة", "Favourite") }
+        bottom.addView(favBtn.apply { (layoutParams as LayoutParams).marginStart = kit.dp(4f) })
+        closeBtn = kit.iconButton(R.drawable.ic_pd_close, 46f) { RadioEngine.close() }.apply {
+            contentDescription = t("إيقاف الراديو", "Stop the radio")
             (layoutParams as LayoutParams).marginStart = kit.dp(8f)
-        })
+        }
+        bottom.addView(closeBtn)
         np.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(14f) })
         addView(np, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = kit.dp(10f) })
 
@@ -112,12 +129,18 @@ class CarMediaPanel(
             background = kit.glassBg(this, 24f)
             setPadding(kit.dp(12f), kit.dp(12f), kit.dp(12f), 0)
         }
+        sourceBar = kit.segmented(listOf(t("الهاتف", "Phone"), t("الراديو", "Radio")), { if (radio) 1 else 0 }) { i ->
+            DashboardPrefs.update { it.copy(mediaSourceRadio = i == 1) }
+            barRadio = radio
+        }
+        stations.addView(sourceBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val searchRow = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         search = EditText(context).apply {
-            hint = t("دوّر على محطة (نجوم، قرآن، BBC…)", "Find a station (Nogoum, Quran, BBC…)")
+                typeface = CarType.regular(context)
+            hint = t("ابحث عن محطة", "Find a station")
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor(Tokens.TEXT_2))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -130,15 +153,17 @@ class CarMediaPanel(
         searchRow.addView(kit.pill(t("+ رابط", "+ URL")) { askCustomUrl() }.apply {
             (layoutParams as LayoutParams).marginStart = kit.dp(8f)
         })
-        stations.addView(searchRow)
-        stations.addView(listTitle.apply { setPadding(kit.dp(6f), kit.dp(12f), kit.dp(6f), kit.dp(4f)) })
+        stationsCol.addView(searchRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(10f) })
+        stationsCol.addView(listTitle.apply { setPadding(kit.dp(6f), kit.dp(12f), kit.dp(6f), kit.dp(4f)) })
         val sc = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
             setPadding(0, 0, 0, kit.dp(20f))
             addView(grid)
         }
-        stations.addView(sc, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        stationsCol.addView(sc, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        stations.addView(stationsCol, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        stations.addView(phoneMusic, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(stations, LayoutParams(0, LayoutParams.MATCH_PARENT, 1.35f))
     }
 
@@ -146,11 +171,11 @@ class CarMediaPanel(
         val query = q.trim()
         keyboard.hide()
         if (query.isEmpty()) { results = null; lastKey = ""; return }
-        onBanner(t("بدوّر على «$query»…", "Searching \"$query\"…"))
+        onBanner(t("جارٍ البحث عن «$query»…", "Searching \"$query\"…"))
         RadioEngine.searchAsync(query) { list ->
             results = list
             lastKey = ""
-            if (list.isEmpty()) onBanner(t("مالقيتش محطات بالاسم ده", "No stations found"))
+            if (list.isEmpty()) onBanner(t("لم يُعثر على محطات بهذا الاسم", "No stations found"))
         }
     }
 
@@ -171,16 +196,46 @@ class CarMediaPanel(
         )
     }
 
-    fun bind(state: RadioState) {
+    fun bind(state: RadioState, media: MediaPlaybackState) {
+        if (barRadio != radio) { // switched from the card: show it on the bar too
+            barRadio = radio
+            kit.renderSegmented(sourceBar, if (radio) 1 else 0)
+        }
+        stationsCol.visibility = if (radio) View.VISIBLE else View.GONE
+        phoneMusic.visibility = if (radio) View.GONE else View.VISIBLE
+        favBtn.visibility = if (radio) View.VISIBLE else View.GONE
+        closeBtn.visibility = favBtn.visibility
+        glyph.setImageResource(if (radio) R.drawable.ic_pd_radio else R.drawable.ic_pd_music)
+        if (radio) bindRadio(state) else bindPhone(media)
+    }
+
+    private fun bindPhone(m: MediaPlaybackState) {
+        name.text = when {
+            m.needsNotificationAccess -> t("فعّل قراءة الإشعارات", "Turn on notification access")
+            m.hasActiveSession -> m.title.ifBlank { m.appName }
+            else -> m.lastTitle.ifBlank { t("لا يوجد تشغيل", "Not playing") }
+        }
+        now.text = if (m.hasActiveSession) listOf(m.artist, m.appName).filter { it.isNotBlank() }.joinToString(" · ")
+        else listOf(m.lastArtist, m.lastApp).filter { it.isNotBlank() }.joinToString(" · ")
+        logo.tag = m.albumArt ?: "phone" // anything but a station's address, so a late logo is not drawn here
+        logo.setImageBitmap(m.albumArt)
+        eq.color = kit.accent
+        eq.playing = m.isPlaying
+        playBtn.setImageResource(if (m.isPlaying) R.drawable.ic_pd_pause else R.drawable.ic_pd_play)
+        vol.text = volumeText()
+        phoneMusic.bind(m)
+    }
+
+    private fun bindRadio(state: RadioState) {
         val st = state.station
         name.text = st?.name ?: t("راديو الإنترنت", "Internet radio")
         now.text = when {
-            state.error == "NOT_FOUND" -> t("المحطة مش متاحة دلوقتي، جرّب غيرها", "Station unavailable, try another")
-            state.error != null -> t("البث وقف. دوس تشغيل تاني", "Stream stopped. Tap play to retry")
-            state.isBuffering -> t("بيحمّل…", "Buffering…")
+            state.error == "NOT_FOUND" -> t("المحطة غير متاحة الآن، جرّب غيرها", "Station unavailable, try another")
+            state.error != null -> t("توقف البث. اضغط تشغيل مرة أخرى", "Stream stopped. Tap play to retry")
+            state.isBuffering -> t("جارٍ التحميل…", "Buffering…")
             state.nowPlaying.isNotBlank() -> state.nowPlaying
-            st == null -> t("اختار محطة من القايمة", "Pick a station from the list")
-            else -> if (state.isPlaying) t("على الهوا", "Live") else t("متوقف", "Paused")
+            st == null -> t("اختر محطة من القائمة", "Pick a station from the list")
+            else -> if (state.isPlaying) t("على الهواء", "Live") else t("متوقف", "Paused")
         }
         if (logo.tag != st?.logoUrl) LogoLoader.load(st?.logoUrl.orEmpty(), logo)
         eq.color = kit.accent
@@ -195,7 +250,7 @@ class CarMediaPanel(
         val key = shown.joinToString { it.id } + "|" + st?.id + state.favorites.size + (results != null)
         if (key == lastKey) return
         lastKey = key
-        listTitle.text = if (results != null) t("نتايج البحث (${shown.size})", "Results (${shown.size})") else t("المفضلة والمحطات المصرية", "Favourites & Egyptian stations")
+        listTitle.text = if (results != null) t("نتائج البحث (${shown.size})", "Results (${shown.size})") else t("المفضلة والمحطات المصرية", "Favourites & Egyptian stations")
         grid.removeAllViews()
         shown.take(48).forEach { s -> grid.addView(tile(s, s.id == st?.id), GridLayout.LayoutParams().apply { width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f) }) }
     }
@@ -214,9 +269,10 @@ class CarMediaPanel(
         addView(img, LayoutParams(kit.dp(38f), kit.dp(38f)).apply { marginEnd = kit.dp(8f) })
         LogoLoader.load(s.logoUrl, img)
         addView(TextView(context).apply {
+                typeface = CarType.regular(context)
             text = s.name
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -229,7 +285,7 @@ class CarMediaPanel(
         }
         setOnLongClickListener {
             RadioEngine.toggleFavorite(s)
-            onBanner(if (RadioEngine.isFavorite(s.id)) t("اتضافت للمفضلة", "Added to favourites") else t("اتشالت من المفضلة", "Removed from favourites"))
+            onBanner(if (RadioEngine.isFavorite(s.id)) t("أُضيفت إلى المفضلة", "Added to favourites") else t("أُزيلت من المفضلة", "Removed from favourites"))
             lastKey = ""
             true
         }

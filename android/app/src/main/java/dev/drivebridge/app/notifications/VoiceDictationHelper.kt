@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +14,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import dev.drivebridge.app.service.UsbLinkForegroundService
 
 /**
  * Main-thread wrapper around Android's built-in [SpeechRecognizer] for hands-free voice
@@ -20,6 +24,19 @@ class VoiceDictationHelper(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var focus: AudioFocusRequest? = null
+
+    /** Music from the car speakers was being transcribed: pause it while listening. */
+    private fun quietTheCar() {
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+            )
+            .setOnAudioFocusChangeListener { }
+            .build()
+        if (runCatching { audio.requestAudioFocus(request) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = request
+    }
 
     fun canDictate(): Boolean {
         val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -33,6 +50,17 @@ class VoiceDictationHelper(private val context: Context) {
         onPartialResult: (String) -> Unit,
         onFinalResult: (String) -> Unit,
         onError: (String) -> Unit,
+    ) = listen(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry = true)
+
+    private fun log(s: String) = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Microphone", "Dashboard: $s")
+
+    private fun listen(
+        arabicLocale: Boolean,
+        onListeningChanged: (Boolean) -> Unit,
+        onPartialResult: (String) -> Unit,
+        onFinalResult: (String) -> Unit,
+        onError: (String) -> Unit,
+        firstTry: Boolean,
     ) {
         mainHandler.post {
             if (!canDictate()) {
@@ -43,6 +71,7 @@ class VoiceDictationHelper(private val context: Context) {
                 return@post
             }
             stopInternal()
+            quietTheCar()
             val sr = runCatching { SpeechRecognizer.createSpeechRecognizer(context.applicationContext) }
                 .getOrNull()
             if (sr == null) {
@@ -52,19 +81,53 @@ class VoiceDictationHelper(private val context: Context) {
             recognizer = sr
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = onListeningChanged(true)
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBeginningOfSpeech() { log("speech heard") }
+                override fun onRmsChanged(rmsdB: Float) {
+                    loudest = maxOf(loudest, rmsdB)
+                }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = onListeningChanged(false)
 
+                private var heard = ""
+                private var loudest = -100f
+
                 override fun onError(error: Int) {
+                    if (recognizer !== sr) return // an older attempt reporting late
+                    log("error $error, loudest=${loudest.toInt()} dB, allowed=${UsbLinkForegroundService.micReady}, plain=${!firstTry}")
                     onListeningChanged(false)
-                    val msg = if (arabicLocale) "لم يتم التقاط الصوت (رمز $error)" else "Speech error ($error)"
-                    onError(msg)
                     stopInternal()
+                    // Nothing more came, but words were already recognised: use them instead of failing.
+                    if (heard.isNotEmpty()) {
+                        onFinalResult(heard)
+                        return
+                    }
+                    // Busy for a moment, or this phone's recogniser refuses the extra options: once more, plainly.
+                    if (firstTry && error in RETRY) {
+                        mainHandler.postDelayed({ listen(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry = false) }, 400L)
+                        return
+                    }
+                    if (!UsbLinkForegroundService.micReady && error !in NETWORK) {
+                        onError(
+                            if (arabicLocale) "الميكروفون متوقف لأن التطبيق في الخلفية. افتح التطبيق على الهاتف مرة واحدة ثم حاول"
+                            else "The microphone is off because the app is in the background. Open the app on the phone once, then try again",
+                        )
+                        return
+                    }
+                    onError(
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                                if (arabicLocale) "لم أسمع شيئًا. اضغط على الميكروفون وحاول مرة أخرى" else "Didn't hear anything. Tap the microphone and try again"
+                            in NETWORK ->
+                                if (arabicLocale) "الإملاء الصوتي يحتاج إلى الإنترنت" else "Voice typing needs the internet"
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                                if (arabicLocale) "الميكروفون مشغول الآن، حاول بعد لحظات" else "The microphone is busy, try again in a moment"
+                            else -> if (arabicLocale) "تعذر الإملاء الصوتي (رمز $error)" else "Voice typing failed ($error)"
+                        },
+                    )
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (recognizer !== sr) return
                     onListeningChanged(false)
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -83,7 +146,10 @@ class VoiceDictationHelper(private val context: Context) {
                         ?.firstOrNull()
                         ?.trim()
                         .orEmpty()
-                    if (partial.isNotEmpty()) onPartialResult(partial)
+                    if (partial.isNotEmpty()) {
+                        heard = partial
+                        onPartialResult(partial)
+                    }
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -94,7 +160,17 @@ class VoiceDictationHelper(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (arabicLocale) "ar-EG" else "en-US")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                if (!firstTry) return@apply
+                // A driver pauses between words; the default cut sentences in half.
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2_000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3_000L)
+                // Drivers mix English names and words into Arabic speech (Android 14+).
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, arrayListOf("ar-EG", "en-US"))
+                putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
             }
+            log("listening, service=${android.provider.Settings.Secure.getString(context.contentResolver, "voice_recognition_service")}, allowed=${UsbLinkForegroundService.micReady}")
             runCatching { sr.startListening(intent) }.onFailure { err ->
                 onListeningChanged(false)
                 onError(err.message ?: "Speech error")
@@ -107,10 +183,20 @@ class VoiceDictationHelper(private val context: Context) {
         mainHandler.post { stopInternal() }
     }
 
+    private companion object {
+        val NETWORK = setOf(SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER)
+        val RETRY = setOf(
+            SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+        )
+    }
+
     private fun stopInternal() {
         runCatching { recognizer?.stopListening() }
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
+        focus?.let { f -> runCatching { audio.abandonAudioFocusRequest(f) } }
+        focus = null
     }
 }

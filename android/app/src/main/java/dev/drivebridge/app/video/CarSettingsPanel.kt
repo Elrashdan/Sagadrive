@@ -15,6 +15,7 @@ import dev.drivebridge.app.connection.ConnectionPhase
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.dashboard.AccentPreset
 import dev.drivebridge.app.dashboard.DashboardPrefs
+import dev.drivebridge.app.dashboard.indexOr
 import dev.drivebridge.app.dashboard.DockSide
 import dev.drivebridge.app.dashboard.Tokens
 import dev.drivebridge.app.safety.RoadSafetyEngine
@@ -58,6 +59,8 @@ class CarSettingsPanel(
         }
         addView(side, LayoutParams(kit.dp(232f), LayoutParams.MATCH_PARENT).apply { marginEnd = kit.dp(10f) })
         scroll.setPadding(0, 0, 0, kit.dp(24f))
+        // The glass shows the wallpaper behind it: a card that moved must be drawn again, all of it.
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> for (i in 0 until body.childCount) body.getChildAt(i).invalidate() }
         scroll.addView(body, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         renderCats()
@@ -79,7 +82,7 @@ class CarSettingsPanel(
                     setImageResource(c.icon)
                     setColorFilter(if (on) kit.accent else Color.parseColor(Tokens.TEXT_2))
                 }, LayoutParams(kit.dp(22f), kit.dp(22f)).apply { marginEnd = kit.dp(12f) })
-                addView(kit.text(if (isAr) c.ar else c.en, 15f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2), bold = on))
+                addView(kit.text(if (isAr) c.ar else c.en, 18f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2), bold = on))
                 setOnClickListener { current = c; renderCats(); renderBody(); scroll.scrollTo(0, 0) }
             }, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(52f)).apply { bottomMargin = kit.dp(4f) })
         }
@@ -101,7 +104,7 @@ class CarSettingsPanel(
     // ------------------------------------------------------------------ Appearance
 
     private fun look() {
-        body.addView(kit.sectionLabel(t("خلفية الداشبورد", "Wallpaper")))
+        body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
         val grid = GridLayout(context).apply { columnCount = 4 }
         val choice = DashboardWallpaper.choice(context)
         DashboardWallpaper.builtIns.forEach { b ->
@@ -118,7 +121,7 @@ class CarSettingsPanel(
                     clipToOutline = true
                     outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
                 }, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(62f)))
-                addView(kit.text(if (isAr) b.nameAr else b.nameEn, 12f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2)).apply {
+                addView(kit.text(if (isAr) b.nameAr else b.nameEn, 15f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2)).apply {
                     gravity = Gravity.CENTER
                     setPadding(0, kit.dp(4f), 0, 0)
                 })
@@ -127,11 +130,14 @@ class CarSettingsPanel(
             grid.addView(tile, GridLayout.LayoutParams().apply { width = 0; columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f) })
         }
         body.addView(kit.group(grid.apply { setPadding(kit.dp(8f), kit.dp(8f), kit.dp(8f), kit.dp(4f)) },
-            kit.settingRow(t("صورة من الموبايل", "Photo from your phone"),
-                t("اختارها من الموبايل: الرئيسية ← خلفية الداشبورد ← من المعرض", "Pick it on the phone: Home → Dashboard wallpaper → Gallery"), null)))
+            kit.settingRow(t("صورة من الهاتف", "Photo from your phone"),
+                t("اخترها من الهاتف: لوحة القيادة ← المظهر ← صورة من المعرض", "Pick it on the phone: Dashboard → Look → From gallery"), null)))
 
+        body.addView(kit.sectionLabel(t("القيادة ليلًا", "Night driving")))
+        body.addView(kit.group(kit.toggleRow(t("وضع الليل التلقائي", "Automatic night mode"), t("تعتيم لوحة القيادة من الغروب إلى الشروق", "Dims the dashboard from sunset to sunrise"),
+            { DashboardPrefs.current.nightDim }) { v -> DashboardPrefs.update { it.copy(nightDim = v) } }))
         body.addView(kit.sectionLabel(t("شفافية الزجاج", "Glass translucency")))
-        val label = kit.secondary(opacityLabel(), 13f, 1)
+        val label = kit.secondary(opacityLabel(), 16f, 1)
         body.addView(kit.group(LinearLayout(context).apply {
             orientation = VERTICAL
             setPadding(kit.dp(16f), kit.dp(12f), kit.dp(16f), kit.dp(12f))
@@ -154,7 +160,7 @@ class CarSettingsPanel(
                 addView(View(context).apply {
                     background = kit.rounded(a.color, 20f, if (on) Color.WHITE else null).apply { if (on) setStroke(kit.dp(3f), Color.WHITE) }
                 }, LayoutParams(kit.dp(40f), kit.dp(40f)))
-                addView(kit.text(if (isAr) a.labelAr else a.labelEn, 12f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2)).apply {
+                addView(kit.text(if (isAr) a.labelAr else a.labelEn, 15f, if (on) Color.WHITE else Color.parseColor(Tokens.TEXT_2)).apply {
                     gravity = Gravity.CENTER; setPadding(0, kit.dp(6f), 0, 0)
                 })
                 setOnClickListener { DashboardPrefs.update { it.copy(accent = a) }; renderCats(); renderBody(); invalidateTree(rootView) }
@@ -165,7 +171,7 @@ class CarSettingsPanel(
 
     private fun opacityLabel(): String {
         val pct = (DashboardPrefs.current.glassOpacity * 100).toInt()
-        return t("كثافة الزجاج: $pct٪ (أعلى = أوضح للقراءة)", "Glass density: $pct% (higher = easier to read)")
+        return t("كثافة الزجاج: $pct٪ (الأعلى أوضح للقراءة)", "Glass density: $pct% (higher = easier to read)")
     }
 
     private fun invalidateTree(v: View?) {
@@ -191,23 +197,42 @@ class CarSettingsPanel(
         }))
         body.addView(kit.sectionLabel(t("مكان الشريط الجانبي", "Dock position")))
         val dock = kit.segmented(
-            listOf(t("تلقائي", "Auto"), t("شمال (جنب السواق)", "Left (driver)"), t("يمين", "Right")),
+            listOf(t("تلقائي", "Auto"), t("يسار (جهة السائق)", "Left (driver)"), t("يمين", "Right")),
             { DashboardPrefs.current.dockSide.ordinal },
         ) { i -> DashboardPrefs.update { it.copy(dockSide = DockSide.values()[i]) } }
         body.addView(kit.group(LinearLayout(context).apply {
             orientation = VERTICAL
             setPadding(kit.dp(14f), kit.dp(14f), kit.dp(14f), kit.dp(14f))
             addView(dock)
-            addView(kit.secondary(t("الخريطة بتفضل جنب الشريط، أقرب حاجة لإيدك.", "The map always sits next to the dock, closest to your hand.")).apply {
+            addView(kit.secondary(t("تبقى الخريطة بجوار الشريط، الأقرب إلى يدك.", "The map always sits next to the dock, closest to your hand.")).apply {
                 setPadding(kit.dp(4f), kit.dp(10f), 0, 0)
             })
         }))
-        body.addView(kit.sectionLabel(t("حجم الكلام والأيقونات", "Text & icon size")))
-        val sizes = listOf(0.9f, 1.0f, 1.15f)
+        body.addView(kit.group(
+            kit.toggleRow(t("نظام 24 ساعة", "24-hour clock"), t("عند إيقافه تظهر الساعة بنظام 12 ساعة", "Off shows a 12-hour clock"),
+                { DashboardPrefs.current.clock24h }) { v -> DashboardPrefs.update { it.copy(clock24h = v) } },
+        ))
+        body.addView(kit.sectionLabel(t("حجم واجهة Android Auto", "Android Auto size")))
+        val aaSizes = listOf(200, 240, 280)
         body.addView(kit.group(LinearLayout(context).apply {
+            orientation = VERTICAL
             setPadding(kit.dp(14f), kit.dp(14f), kit.dp(14f), kit.dp(14f))
             addView(kit.segmented(listOf(t("صغير", "Small"), t("عادي", "Normal"), t("كبير", "Large")),
-                { sizes.indexOfFirst { kotlin.math.abs(it - DashboardPrefs.current.textScale) < 0.03f }.coerceAtLeast(1) },
+                { aaSizes.indexOr(DashboardPrefs.current.aaDpi, 1) },
+            ) { i ->
+                DashboardPrefs.update { it.copy(aaDpi = aaSizes[i]) }
+                dev.drivebridge.app.aa.AaReconnectBus.requestReconnect("Android Auto size")
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(kit.secondary(t("يُعاد تشغيل Android Auto مرة واحدة لتطبيق الحجم.", "Android Auto restarts once to apply the size.")).apply {
+                setPadding(kit.dp(4f), kit.dp(10f), 0, 0)
+            })
+        }))
+        body.addView(kit.sectionLabel(t("حجم النص والأيقونات", "Text & icon size")))
+        val sizes = listOf(0.9f, 1.0f, 1.12f, 1.25f)
+        body.addView(kit.group(LinearLayout(context).apply {
+            setPadding(kit.dp(14f), kit.dp(14f), kit.dp(14f), kit.dp(14f))
+            addView(kit.segmented(listOf(t("صغير", "Small"), t("عادي", "Normal"), t("كبير", "Large"), t("كبير جدًا", "Largest")),
+                { sizes.indices.minByOrNull { kotlin.math.abs(sizes[it] - DashboardPrefs.current.textScale) } ?: 1 },
             ) { i -> DashboardPrefs.update { it.copy(textScale = sizes[i]) } }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }))
     }
@@ -218,17 +243,17 @@ class CarSettingsPanel(
         body.addView(kit.sectionLabel(t("يوتيوب والفيديو", "YouTube & video")))
         body.addView(kit.group(
             kit.toggleRow(
-                t("إلغاء حماية وتشغيل يوتيوب أثناء القيادة", "Bypass YouTube playback & driving lock"),
-                t("يشغّل الفيديو والصوت وإنت ماشي، ومايوقفش يوتيوب لما الصفحة تختفي. للراكب أو للاستماع بس — عينك على الطريق.",
+                t("تشغيل يوتيوب أثناء القيادة", "Bypass YouTube playback & driving lock"),
+                t("يشغّل الفيديو والصوت أثناء الحركة ولا يوقف يوتيوب عند إخفاء الصفحة. للراكب أو للاستماع فقط — انتبه للطريق.",
                     "Plays video and audio while moving and stops YouTube pausing in the background. For passengers or listening only: eyes on the road."),
                 { DashboardPrefs.current.youtubeUnlock },
             ) { v -> DashboardPrefs.update { it.copy(youtubeUnlock = v) } },
         ))
-        body.addView(kit.sectionLabel(t("كارت الميديا في الرئيسية", "Home media card")))
+        body.addView(kit.sectionLabel(t("بطاقة الوسائط في الرئيسية", "Home media card")))
         body.addView(kit.group(
             LinearLayout(context).apply {
                 setPadding(kit.dp(14f), kit.dp(14f), kit.dp(14f), kit.dp(14f))
-                addView(kit.segmented(listOf(t("ميديا الموبايل", "Phone media"), t("راديو الإنترنت", "Internet radio")),
+                addView(kit.segmented(listOf(t("وسائط الهاتف", "Phone media"), t("راديو الإنترنت", "Internet radio")),
                     { if (DashboardPrefs.current.mediaSourceRadio) 1 else 0 },
                 ) { i -> DashboardPrefs.update { it.copy(mediaSourceRadio = i == 1) } }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             },
@@ -238,60 +263,59 @@ class CarSettingsPanel(
     // ------------------------------------------------------------------ Radar & speed
 
     private fun radar() {
-        val p = DashboardPrefs.current
         body.addView(kit.sectionLabel(t("تنبيهات الرادار", "Speed camera alerts")))
         body.addView(kit.group(
-            kit.toggleRow(t("تنبيه الرادارات اللي قدامك", "Alert for cameras ahead"),
-                t("من خرايط OpenStreetMap المجانية، وبس الرادارات اللي في اتجاهك.", "From free OpenStreetMap data, only cameras in your direction."),
+            kit.toggleRow(t("التنبيه إلى الرادارات أمامك", "Alert for cameras ahead"),
+                t("من خرائط OpenStreetMap، للرادارات أمامك فقط. قد تنقص بعض الرادارات.", "OpenStreetMap data, only cameras ahead. Some may be missing."),
                 { DashboardPrefs.current.radarEnabled }) { v -> DashboardPrefs.update { it.copy(radarEnabled = v) } },
             LinearLayout(context).apply {
                 orientation = VERTICAL
                 setPadding(kit.dp(16f), kit.dp(10f), kit.dp(16f), kit.dp(14f))
-                addView(kit.text(t("نبّهني قبلها بـ", "Warn me at"), 16f, bold = true).apply { setPadding(0, 0, 0, kit.dp(8f)) })
+                addView(kit.text(t("التنبيه قبل الرادار بـ", "Warn me at"), 19f, bold = true).apply { setPadding(0, 0, 0, kit.dp(8f)) })
                 val leads = listOf(300, 500, 800)
-                addView(kit.segmented(leads.map { "$it ${t("م", "m")}" }, { leads.indexOf(DashboardPrefs.current.radarLeadMeters).coerceAtLeast(1) }) { i ->
+                addView(kit.segmented(leads.map { "$it ${t("م", "m")}" }, { leads.indexOr(DashboardPrefs.current.radarLeadMeters, 1) }) { i ->
                     DashboardPrefs.update { it.copy(radarLeadMeters = leads[i]) }
                 })
             },
-            kit.toggleRow(t("تنبيه صوتي بالكلام", "Spoken warning"), t("«تحذير: رادار ثابت بعد 400 متر»", "\"Speed camera in 400 meters\""),
+            kit.toggleRow(t("تحذير منطوق", "Spoken warning"), t("«انتبه، رادار سرعة ثابت بعد 400 متر»", "\"Speed camera in 400 meters\""),
                 { DashboardPrefs.current.radarVoice }) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } },
-            kit.toggleRow(t("نغمة التنبيه", "Alert chime"), null, { DashboardPrefs.current.radarChime }) { v ->
+            kit.toggleRow(t("نغمة الاقتراب", "Approach beeps"), t("نغمة خفيفة قرب الرادار فقط، تعلو كلما اقتربت.", "Soft beeps near the camera only, louder as you get closer."), { DashboardPrefs.current.radarChime }) { v ->
                 DashboardPrefs.update { it.copy(radarChime = v) }
             },
-            kit.toggleRow(t("نغمة لما أعدّي السرعة", "Chime when over the limit"), null, { DashboardPrefs.current.overspeedChime }) { v ->
+            kit.settingRow(t("تجربة التنبيه", "Try the alert"), t("رادار وهمي يقترب لمدة 15 ثانية.", "A pretend camera comes closer for 15 seconds."),
+                rowButton(t("تجربة", "Try")) { RoadSafetyEngine.playDemo() }),
+            kit.toggleRow(t("جرس التنبيهات", "Alert bell"), t("جرس خفيف مع الرسائل والرادار وتجاوز السرعة.", "A soft bell with messages, cameras and over-speed."), { DashboardPrefs.current.alertBell }) { v ->
+                DashboardPrefs.update { it.copy(alertBell = v) }
+                dev.drivebridge.app.safety.AlertBell.ring()
+            },
+            kit.toggleRow(t("نغمة عند تجاوز السرعة", "Chime when over the limit"), null, { DashboardPrefs.current.overspeedChime }) { v ->
                 DashboardPrefs.update { it.copy(overspeedChime = v) }
             },
         ))
 
-        body.addView(kit.sectionLabel(t("حد السرعة", "Speed limit")))
-        val limitTv = kit.text("${p.fallbackLimitKmh}", 20f, bold = true).apply { gravity = Gravity.CENTER; minWidth = kit.dp(56f) }
-        val stepper = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            addView(kit.iconButton(R.drawable.ic_pd_remove, 40f) {
-                DashboardPrefs.update { it.copy(fallbackLimitKmh = (it.fallbackLimitKmh - 10).coerceAtLeast(30)) }
-                limitTv.text = "${DashboardPrefs.current.fallbackLimitKmh}"
-            })
-            addView(limitTv)
-            addView(kit.iconButton(R.drawable.ic_pd_add, 40f) {
-                DashboardPrefs.update { it.copy(fallbackLimitKmh = (it.fallbackLimitKmh + 10).coerceAtMost(140)) }
-                limitTv.text = "${DashboardPrefs.current.fallbackLimitKmh}"
-            })
-        }
         body.addView(kit.group(
-            kit.settingRow(t("الحد الافتراضي", "Default limit"), t("لما الطريق مالوش حد سرعة في الخريطة (كم/س)", "Used when the road has no limit on the map (km/h)"), stepper),
+            kit.settingRow(t("حد السرعة", "Speed limit"),
+              t("يُقرأ من الخريطة للطريق الذي تسير عليه. الإطار المتقطع يعني حدًا تقديريًا، ولا يصدر عنه إنذار. اضغط مطولًا على العلامة لتصحيح الحد، وسيُحفظ لهذا الطريق.",
+                "Read from the map for the road you are on. A dashed ring is an estimate and never warns. Long-press the sign to correct it; the road remembers."), null),
+        ))
+
+        body.addView(kit.group(
+            kit.toggleRow(t("حالة المرور على الخريطة", "Traffic on the map"),
+                if (DashboardPrefs.current.trafficKey.isBlank()) t("أضف مفتاح TomTom المجاني من الهاتف: لوحة القيادة ثم الأماكن.", "Add a free TomTom key on the phone: Dashboard, then Places.")
+                else t("أخضر: سالك، برتقالي: بطيء، أحمر: مزدحم.", "Green: clear, orange: slow, red: jammed."),
+                { DashboardPrefs.current.traffic }) { v -> DashboardPrefs.update { it.copy(traffic = v) } },
         ))
 
         body.addView(kit.sectionLabel(t("الرحلة ونقاط الرادار", "Trip & radar points")))
         val saved = RoadSafetyEngine.userPoints().size
         body.addView(kit.group(
-            kit.settingRow(t("عدّاد الرحلة", "Trip meter"), null, kit.pill(t("تصفير الرحلة", "Reset trip")) {
-                RoadSafetyEngine.resetTrip(); onBanner(t("اتصفّر عدّاد الرحلة", "Trip reset"))
+            kit.settingRow(t("عدّاد الرحلة", "Trip meter"), null, rowButton(t("تصفير الرحلة", "Reset trip")) {
+                RoadSafetyEngine.resetTrip(); onBanner(t("تم تصفير عدّاد الرحلة", "Trip reset"))
             }),
-            kit.settingRow(t("رادار مش على الخريطة؟", "Camera missing from the map?"),
+            kit.settingRow(t("رادار غير موجود على الخريطة؟", "Camera missing from the map?"),
                 t("احفظ مكانك الحالي كرادار. محفوظ: $saved", "Save where you are as a camera. Saved: $saved"),
-                kit.pill(t("رادار هنا", "Camera here"), filled = true) {
-                    onBanner(if (RoadSafetyEngine.markRadarHere()) t("اتحفظ الرادار هنا", "Camera saved here") else t("مستني إشارة GPS", "Waiting for GPS"))
+                rowButton(t("رادار هنا", "Camera here"), filled = true) {
+                    onBanner(if (RoadSafetyEngine.markRadarHere()) t("تم حفظ الرادار هنا", "Camera saved here") else t("في انتظار إشارة GPS", "Waiting for GPS"))
                     renderBody()
                 }),
         ))
@@ -303,15 +327,15 @@ class CarSettingsPanel(
         val snap = app.connectionState.snapshot.value
         val perf = app.logger.perf.value
         val linked = snap.carScreenLinked || snap.phase == ConnectionPhase.CONNECTED
-        body.addView(kit.sectionLabel(t("الحالة دلوقتي", "Live status")))
+        body.addView(kit.sectionLabel(t("الحالة الآن", "Live status")))
         body.addView(kit.group(
-            statusRow(t("شاشة العربية (USB)", "Car screen (USB)"), if (linked) t("متصلة", "Linked") else t("مش متصلة", "Not linked"), linked,
+            statusRow(t("شاشة السيارة (USB)", "Car screen (USB)"), if (linked) t("متصلة", "Linked") else t("غير متصلة", "Not linked"), linked,
                 snap.connectedCarName.ifBlank { "${snap.carWidth}×${snap.carHeight}" }),
-            statusRow("Android Auto", if (snap.aaServerReachable) t("شغّال", "Running") else t("مش شغّال", "Not running"), snap.aaServerReachable,
-                if (snap.displayMode == DisplayMode.ANDROID_AUTO) t("معروض دلوقتي", "On screen now") else null),
+            statusRow("Android Auto", if (snap.aaServerReachable) t("يعمل", "Running") else t("لا يعمل", "Not running"), snap.aaServerReachable,
+                if (snap.displayMode == DisplayMode.ANDROID_AUTO) t("معروض الآن", "On screen now") else null),
             statusRow(t("الصورة", "Video"), "${perf.carEncodeFps} fps · ${perf.txKbps} kbps", perf.carEncodeFps > 0, null),
         ))
-        val logBox = kit.text("", 12f, Color.parseColor(Tokens.TEXT_2), lines = 400).apply {
+        val logBox = kit.text("", 15f, Color.parseColor(Tokens.TEXT_2), lines = 400).apply {
             typeface = android.graphics.Typeface.MONOSPACE
             textDirection = View.TEXT_DIRECTION_LTR
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -324,20 +348,26 @@ class CarSettingsPanel(
             addView(kit.pill(t("سجل التشخيص", "Diagnostics log")) {
                 logBox.text = app.logger.logs.value.takeLast(60).joinToString("\n") { it.formatLine() }
                 logBox.visibility = if (logBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            })
+            }, LayoutParams(0, kit.dp(48f), 1f))
             addView(View(context), LayoutParams(kit.dp(10f), 1))
-            addView(kit.pill(t("افتح Android Auto", "Open Android Auto"), filled = true) { onSwitchMode(DisplayMode.ANDROID_AUTO) })
+            addView(kit.pill(t("افتح Android Auto", "Open Android Auto"), filled = true) { onSwitchMode(DisplayMode.ANDROID_AUTO) }, LayoutParams(0, kit.dp(48f), 1f))
         }
         body.addView(kit.group(actions, logBox))
     }
 
+    /** The button at the end of a settings row: one size in every row. */
+    private fun rowButton(label: String, filled: Boolean = false, onClick: () -> Unit) =
+        kit.pill(label, filled, 48f, onClick).apply { minWidth = kit.dp(132f); setPadding(kit.dp(12f), 0, kit.dp(12f), 0) }
+
     private fun statusRow(title: String, value: String, ok: Boolean, sub: String?): LinearLayout {
         val pillView = TextView(context).apply {
+                typeface = CarType.regular(context)
             text = value
+            minWidth = kit.dp(132f)
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 16f
             gravity = Gravity.CENTER
-            textDirection = View.TEXT_DIRECTION_LOCALE
+            textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR)
             setPadding(kit.dp(12f), kit.dp(4f), kit.dp(12f), kit.dp(4f))
             background = kit.rounded(Color.parseColor(if (ok) "#3330D158" else "#33FF9F0A"), 12f, Color.parseColor(if (ok) Tokens.OK else Tokens.WARN))
         }

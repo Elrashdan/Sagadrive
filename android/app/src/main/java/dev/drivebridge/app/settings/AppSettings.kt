@@ -97,11 +97,19 @@ object InfotainmentDefaults {
     )
 
     val DEFAULT_QUICK_REPLIES_AR: List<String> = listOf(
+        "أقود السيارة الآن، سأتصل بك عند الوصول",
+        "أنا في الطريق الآن",
+        "حسنًا، سأرد عليك بعد قليل",
+        "اقتربت من الوصول",
+    )
+
+    /** Colloquial defaults saved by versions before 1.7. */
+    val OLD_QUICK_REPLIES_AR: Map<String, String> = listOf(
         "أنا سايق، هكلمك لما أوصل",
         "في الطريق دلوقتي",
         "تمام، شوية وأرد عليك",
         "وصلت تقريباً",
-    )
+    ).zip(DEFAULT_QUICK_REPLIES_AR).toMap()
 
     val DEFAULT_QUICK_REPLIES_EN: List<String> = listOf(
         "Driving now, will call back",
@@ -123,7 +131,7 @@ data class AppSettings(
     val railSide: RailSide = RailSide.LEFT, // CarPlay-style bar on the driver side (left-hand drive)
     val fps: Int = 30,
     val orientation: CarOrientation = CarOrientation.LANDSCAPE,
-    val fillMode: FillMode = FillMode.AUTO_CROP,
+    val fillMode: FillMode = FillMode.FILL,
     val audioRoute: AudioRoute = AudioRoute.BLUETOOTH_OR_SPEAKER,
     val aaHost: String = "127.0.0.1",
     val aaPort: Int = 5277,
@@ -197,9 +205,10 @@ class SettingsRepository(private val context: Context) {
         val AUTO_DPI_NORMALIZATION = booleanPreferencesKey("auto_dpi_normalization")
         val UI_SCALE_MULTIPLIER = stringPreferencesKey("ui_scale_multiplier")
         val RAIL_SIDE = stringPreferencesKey("rail_side")
-        val FPS = intPreferencesKey("fps")
+        // v2: 60 fps overloaded the phone and "crop" cut Android Auto's edges; older saved values are not reused.
+        val FPS = intPreferencesKey("fps_v2")
         val ORIENTATION = stringPreferencesKey("orientation")
-        val FILL_MODE = stringPreferencesKey("fill_mode")
+        val FILL_MODE = stringPreferencesKey("fill_mode_v2")
         val AUDIO_ROUTE = stringPreferencesKey("audio_route")
         val AA_HOST = stringPreferencesKey("aa_host")
         val AA_PORT = intPreferencesKey("aa_port")
@@ -242,7 +251,7 @@ class SettingsRepository(private val context: Context) {
             railSide = enumOrDefault(prefs[Keys.RAIL_SIDE], RailSide.LEFT),
             fps = prefs[Keys.FPS] ?: 30,
             orientation = enumOrDefault(prefs[Keys.ORIENTATION], CarOrientation.LANDSCAPE),
-            fillMode = enumOrDefault(prefs[Keys.FILL_MODE], FillMode.AUTO_CROP),
+            fillMode = enumOrDefault(prefs[Keys.FILL_MODE], FillMode.FILL),
             audioRoute = enumOrDefault(prefs[Keys.AUDIO_ROUTE], AudioRoute.BLUETOOTH_OR_SPEAKER),
             aaHost = prefs[Keys.AA_HOST] ?: "127.0.0.1",
             aaPort = prefs[Keys.AA_PORT] ?: 5277,
@@ -271,7 +280,7 @@ class SettingsRepository(private val context: Context) {
             customQuickRepliesAr = parseStringList(
                 prefs[Keys.QUICK_REPLIES_AR_JSON],
                 InfotainmentDefaults.DEFAULT_QUICK_REPLIES_AR,
-            ),
+            ).map { InfotainmentDefaults.OLD_QUICK_REPLIES_AR[it] ?: it },
             customQuickRepliesEn = parseStringList(
                 prefs[Keys.QUICK_REPLIES_EN_JSON],
                 InfotainmentDefaults.DEFAULT_QUICK_REPLIES_EN,

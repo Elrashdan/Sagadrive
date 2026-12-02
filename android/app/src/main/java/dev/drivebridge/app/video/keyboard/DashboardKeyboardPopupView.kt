@@ -1,5 +1,7 @@
 package dev.drivebridge.app.video.keyboard
 
+import dev.drivebridge.app.video.CarType
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -159,9 +161,10 @@ class DashboardKeyboardPopupView(
         }
 
         previewTextView = TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.parseColor(COLOR_TEXT_PRIMARY))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = CarType.bold(context)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
             gravity = Gravity.CENTER_VERTICAL
@@ -191,10 +194,11 @@ class DashboardKeyboardPopupView(
 
         // 2. Safety Lock Banner (only shown when moving above configured threshold or voice error)
         safetyBannerView = TextView(context).apply {
+                typeface = CarType.regular(context)
             visibility = View.GONE
             setTextColor(Color.parseColor("#FDE68A"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = CarType.bold(context)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             background = roundedDrawable("#33220A", dpF(8f), strokeColor = COLOR_AMBER, strokeWidthPx = 1)
@@ -299,7 +303,7 @@ class DashboardKeyboardPopupView(
         previewTextView.textDirection = if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
         val previewDisplay = when {
             state.isDictating && state.voicePartial.isNotBlank() -> "🎤 ${state.voicePartial}"
-            state.isDictating -> if (isAr) "🎤 جاري الاستماع…" else "🎤 Listening…"
+            state.isDictating -> if (isAr) "🎤 جارٍ الاستماع…" else "🎤 Listening…"
             session.text.isEmpty() -> state.hint.ifBlank {
                 if (isAr) "اكتب هنا…" else "Type here…"
             }
@@ -371,10 +375,11 @@ class DashboardKeyboardPopupView(
         val chipH = dp(32f).coerceAtLeast(30)
         chips.forEach { (label, isQuickReply) ->
             val chip = TextView(context).apply {
+                typeface = CarType.regular(context)
                 text = label
                 setTextColor(Color.parseColor(if (isQuickReply) COLOR_TEAL else COLOR_TEXT_PRIMARY))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = CarType.bold(context)
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
                     fillHex = if (isQuickReply) "#132D3F" else "#162438",
@@ -473,6 +478,7 @@ class DashboardKeyboardPopupView(
         val radius = dpF(8f)
 
         val tv = TextView(context).apply {
+                typeface = CarType.regular(context)
             text = spec.label
             setTextColor(Color.parseColor(textColorHex))
             setTextSize(
@@ -483,7 +489,7 @@ class DashboardKeyboardPopupView(
                     else -> fontSp
                 },
             )
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = CarType.bold(context)
             gravity = Gravity.CENTER
             maxLines = 1
             background = keyDrawable(normalFill, radius, strokeHex)
@@ -584,10 +590,11 @@ class DashboardKeyboardPopupView(
         val btnSize = dp(38f).coerceAtLeast(36)
         alternates.forEach { alt ->
             val altView = TextView(context).apply {
+                typeface = CarType.regular(context)
                 text = alt
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                typeface = CarType.bold(context)
                 gravity = Gravity.CENTER
                 background = roundedDrawable(COLOR_KEY_BG, dpF(8f), strokeColor = COLOR_TEAL, strokeWidthPx = 1)
                 layoutParams = LinearLayout.LayoutParams(btnSize + dp(8f), btnSize).apply {
@@ -601,6 +608,7 @@ class DashboardKeyboardPopupView(
             alternatesBar.addView(altView)
         }
         val closeBtn = TextView(context).apply {
+                typeface = CarType.regular(context)
             text = "✕"
             setTextColor(Color.parseColor(COLOR_TEXT_MUTED))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -626,10 +634,11 @@ class DashboardKeyboardPopupView(
         stroke: String = "#30343B",
         onClick: () -> Unit,
     ): TextView = TextView(context).apply {
+                typeface = CarType.regular(context)
         text = label
         setTextColor(Color.WHITE)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        typeface = CarType.bold(context)
         gravity = Gravity.CENTER
         background = roundedDrawable(accentFill, dpF(10f), strokeColor = stroke, strokeWidthPx = 1)
         layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
@@ -653,8 +662,9 @@ class DashboardKeyboardPopupView(
     /** Magnified bubble above the pressed key, so the driver sees which key was hit. */
     private fun showKeyPreview(key: View, label: String) {
         val bubble = keyPreview ?: TextView(context).apply {
+                typeface = CarType.regular(context)
             setTextColor(Color.parseColor(COLOR_TEXT_PRIMARY))
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = CarType.bold(context)
             gravity = Gravity.CENTER
             background = keyDrawable("#3A3F47", dpF(10f), "#4A4F58")
             elevation = dpF(8f)

@@ -56,6 +56,11 @@ class AaWireTest {
     }
 
     @Test
+    fun microphoneAnswerCarriesBothRequiredFields() {
+        org.junit.Assert.assertArrayEquals(byteArrayOf(0x08, 0, 0x10, 0), AaProtobuf.buildMicResponse())
+    }
+
+    @Test
     fun channelZeroVersionRequestUsesSpecificFlag0x03() {
         val out = ByteArrayOutputStream()
         val payload = AaFraming.packTypedPayload(AaMessageType.VERSION_REQUEST, AaProtobuf.buildVersionRequest(1, 6))

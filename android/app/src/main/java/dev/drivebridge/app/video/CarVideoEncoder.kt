@@ -67,6 +67,8 @@ class CarVideoEncoder(private val logger: DiagnosticLogger) {
             logger.i("CarVideoEncoder", "Started H.264 encoder ${alignedW}x${alignedH}@${safeFps}fps")
 
             drainJob = scope.launch(Dispatchers.IO) {
+                // The codec may be stopped at any point in here (car unplugged): that ends the loop, not the app.
+                try {
                 val info = MediaCodec.BufferInfo()
                 while (isActive) {
                     val outIndex = try {
@@ -119,6 +121,10 @@ class CarVideoEncoder(private val logger: DiagnosticLogger) {
                         encoder.releaseOutputBuffer(outIndex, false)
                     }
                 }
+                } catch (err: IllegalStateException) { // includes MediaCodec.CodecException and cancellation
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    logger.i("CarVideoEncoder", "Encoder drain ended: ${err.message}")
+                }
             }
             surface
         }.onFailure { err ->
@@ -144,6 +150,9 @@ class CarVideoEncoder(private val logger: DiagnosticLogger) {
             // NO_FRAME replies to its frame requests.
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
             setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            // The phone panel runs at 120 Hz and the virtual display follows it: the field log shows 120
+            // frames/s going to the car. Drop the excess before encoding.
+            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
             if (includeProfileHints) {
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
@@ -169,7 +178,11 @@ class CarVideoEncoder(private val logger: DiagnosticLogger) {
     }
 
     fun stop() {
-        drainJob?.cancel()
+        drainJob?.let { job ->
+            job.cancel()
+            // Let it leave the codec before the codec goes away.
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(150L) { job.join() } }
+        }
         drainJob = null
         val surface = inputSurface
         inputSurface = null

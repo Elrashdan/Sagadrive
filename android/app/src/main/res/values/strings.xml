@@ -78,6 +78,7 @@
     <string name="notif_channel_desc">Keeps USB and Android Auto projection alive in the background</string>
     <string name="notif_title">Proton : Direct Drive Active</string>
     <string name="notif_text_connected">Connected to car screen</string>
+    <string name="notif_text_mic">Microphone off. Tap here to turn it on for the car.</string>
     <string name="notif_text_connecting">Connecting to car screen…</string>
 
     <!-- Nearby -->

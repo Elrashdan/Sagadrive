@@ -11,3 +11,7 @@ signing/
 # Local machine settings and secrets (Google Maps key)
 local.properties
 android/local.properties
+
+# Gradle/Kotlin caches
+.gradle/
+.kotlin/
