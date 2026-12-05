@@ -18,6 +18,21 @@ class NavRouteTest {
         meters = 2077.0, seconds = 208.0,
     )
 
+    @Test fun mapGreysTheDrivenShareOfTheRoute() {
+        // The map measures its route 0..1 (meters = 1) to grey the part behind the arrow.
+        val line = NavRoute(listOf(30.0 to 31.0, 30.0 to 31.001, 30.0 to 31.003), emptyList(), 1.0, 0.0)
+        assertEquals(0.5, line.locate(30.0001, 31.0015).alongM, 0.01)
+        assertEquals(1.0, line.locate(30.0, 31.004).alongM, 1e-9)
+        assertEquals(0.0, line.locate(30.0, 30.999).alongM, 1e-9)
+    }
+
+    @Test
+    fun straightOnIsNotSpoken() {
+        val t = NavTracker(NavRoute(route.points, route.steps.toMutableList().also { it[1] = NavStep("new name", "straight", "شارع ب", "", 0, 1113.2) }, route.meters, route.seconds))
+        assertFalse(t.update(30.0082, 31.0, 60, 1_000).say)
+        assertFalse(t.update(30.0095, 31.0, 60, 3_000).say)
+    }
+
     @Test
     fun measuresAlongTheRoute() {
         val p = route.locate(30.005, 31.0001)

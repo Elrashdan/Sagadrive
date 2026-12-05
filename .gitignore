@@ -15,3 +15,6 @@ android/local.properties
 # Gradle/Kotlin caches
 .gradle/
 .kotlin/
+
+# Python caches
+__pycache__/

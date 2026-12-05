@@ -9,6 +9,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -210,8 +212,23 @@ class DriveNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private var lastCallLog: String? = null
+
+    /** Ringing → answered often changes no notification; the phone's sound mode does. */
+    private val modeListener by lazy {
+        AudioManager.OnModeChangedListener { mode ->
+            val dev = if (Build.VERSION.SDK_INT >= 31) audio?.communicationDevice else null
+            // Could it go to the car at all? A car with phone calls on lists a Bluetooth call device (type 7).
+            val can = if (Build.VERSION.SDK_INT >= 31) audio?.availableCommunicationDevices?.joinToString { "${it.productName}/${it.type}" } else null
+            (application as? DriveBridgeApp)?.logger?.i("Call", "sound mode $mode, call sound on ${dev?.productName ?: "-"} (type ${dev?.type ?: "-"}), could use: ${can ?: "-"}")
+            refreshActiveNotifications()
+        }
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        if (Build.VERSION.SDK_INT >= 31) runCatching { audio?.addOnModeChangedListener(mainExecutor, modeListener) }
         NotificationBridge.attachService(this)
         (application as? DriveBridgeApp)?.let { app ->
             app.logger.i("Notifications", "DriveNotificationListenerService connected")
@@ -232,6 +249,7 @@ class DriveNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        if (Build.VERSION.SDK_INT >= 31) runCatching { audio?.removeOnModeChangedListener(modeListener) }
         NotificationBridge.detachService(this)
         super.onListenerDisconnected()
     }
@@ -266,8 +284,17 @@ class DriveNotificationListenerService : NotificationListenerService() {
         val handles = HashMap<String, NotificationActionHandles>()
         var headsUp: CarNotification? = null
 
-        val calls = raw.mapNotNull { sbn -> CallControl.read(sbn, resolveAppIcon(sbn.packageName)) }
-        NotificationBridge.publishCall(calls.firstOrNull { it.ringing } ?: calls.firstOrNull())
+        val mode = audio?.mode ?: AudioManager.MODE_NORMAL
+        val calls = raw.mapNotNull { sbn -> CallControl.read(sbn, resolveAppIcon(sbn.packageName), mode) }
+        val call = calls.firstOrNull { it.ringing } ?: calls.firstOrNull()
+        // Which buttons the call notification really carries (owner 2026-12-03: Samsung shows Speaker once expanded).
+        val buttons = call?.let { c -> raw.firstOrNull { it.key == c.key }?.notification?.actions?.joinToString(",") { a -> a.title?.toString().orEmpty() } }
+        val seen = call?.let { "${it.packageName} ringing=${it.ringing} mode=$mode buttons=[$buttons] speaker=${it.speaker != null}" }
+        if (seen != lastCallLog) {
+            lastCallLog = seen
+            (application as? DriveBridgeApp)?.logger?.i("Call", seen ?: "no call")
+        }
+        NotificationBridge.publishCall(call)
 
         raw.sortedByDescending { it.postTime }.forEach { sbn ->
             val converted = convertNotification(sbn) ?: return@forEach

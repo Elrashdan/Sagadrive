@@ -227,6 +227,11 @@ class CarSettingsPanel(
                 setPadding(kit.dp(4f), kit.dp(10f), 0, 0)
             })
         }))
+        body.addView(kit.group(
+            kit.toggleRow(t("Android Auto خفيف (800×480)", "Light Android Auto (800×480)"),
+                t("أخف على الهاتف وصورة أنعم قليلًا. يُطبَّق عند التوصيل التالي بالسيارة.", "Easier on the phone, a slightly softer picture. Applies the next time you plug in."),
+                { DashboardPrefs.current.aaLight }) { v -> DashboardPrefs.update { it.copy(aaLight = v) } },
+        ))
         body.addView(kit.sectionLabel(t("حجم النص والأيقونات", "Text & icon size")))
         val sizes = listOf(0.9f, 1.0f, 1.12f, 1.25f)
         body.addView(kit.group(LinearLayout(context).apply {

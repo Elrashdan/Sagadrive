@@ -15,8 +15,8 @@ android {
         applicationId = "dev.drivebridge.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "1.20.0"
+        versionCode = 62
+        versionName = "1.24.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Optional backup routing: a free OpenRouteService key (email sign-up) as ORS_API_KEY=... in
@@ -59,6 +59,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     packaging {
@@ -69,6 +70,9 @@ android {
 }
 
 dependencies {
+    // Shizuku: shell rights for the "phone microphone in calls" switch (calls/PhoneMic.kt).
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
 

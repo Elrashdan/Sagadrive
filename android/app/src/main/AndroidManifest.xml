@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -50,6 +51,7 @@
         <package android:name="com.facebook.orca" />
         <package android:name="com.anghami" />
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.samsung.SMT" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -112,6 +114,17 @@
             android:foregroundServiceType="connectedDevice|location|microphone" />
 
         <service
+            android:name=".calls.SpeakerPressService"
+            android:exported="false"
+            android:label="@string/speaker_press_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/speaker_press" />
+        </service>
+
+        <service
             android:name=".notifications.DriveNotificationListenerService"
             android:exported="true"
             android:label="@string/notification_listener_label"
@@ -139,5 +152,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- Shizuku hands its binder to the app through this provider (calls/PhoneMic.kt). -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

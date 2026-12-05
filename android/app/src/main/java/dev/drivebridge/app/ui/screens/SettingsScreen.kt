@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -175,6 +176,55 @@ fun SettingsScreen(
                 if (settings.audioRoute == AudioRoute.ALWAYS_SPEAKER) 1 else 0) { i ->
                 onUpdateSettings { it.copy(audioRoute = if (i == 1) AudioRoute.ALWAYS_SPEAKER else AudioRoute.BLUETOOTH_OR_SPEAKER) }
             }
+            // Reading messages aloud: which of the phone's speech engines (the recorded voice still says nav and cameras).
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val dash by dev.drivebridge.app.dashboard.DashboardPrefs.state.collectAsState()
+            val engines = androidx.compose.runtime.remember {
+                ctx.packageManager.queryIntentServices(android.content.Intent(android.speech.tts.TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+                    .also { all -> (ctx.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Voice", "engine services: " + all.joinToString { s -> "${s.serviceInfo.name} exported=${s.serviceInfo.exported} needs=${s.serviceInfo.permission}" }) }
+                    // An engine that only its maker's apps may open cannot be chosen (Android would quietly use Google instead).
+                    .filter { s -> s.serviceInfo.exported && s.serviceInfo.permission.let { p -> p == null || ctx.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED } }
+                    .map { val pkg = it.serviceInfo.packageName
+                        pkg to if (pkg == "com.google.android.tts") "Google" else it.loadLabel(ctx.packageManager).toString() } // real names: Samsung may have two (Bixby)
+                    .distinctBy { it.first }
+                    .also { list -> (ctx.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Voice", "engines: " + list.joinToString { "${it.first}=${it.second}" }) }
+            }
+            // A choice saved before 1.21.7 may be an engine the app cannot open: back to the default.
+            androidx.compose.runtime.LaunchedEffect(engines) {
+                if (dash.ttsEngine.isNotBlank() && engines.none { it.first == dash.ttsEngine }) dev.drivebridge.app.dashboard.DashboardPrefs.update { it.copy(ttsEngine = "") }
+            }
+            if (engines.size > 1) {
+                Spacer(Modifier.height(14.dp))
+                Label(t("محرك قراءة الرسائل", "Voice for reading messages"))
+                // One row per engine (real names can be long; the package tells two Samsung ones apart).
+                val chosen = dash.ttsEngine.ifBlank { "com.google.android.tts" }
+                engines.forEach { (pkg, name) ->
+                    ToggleRow(name, pkg, pkg == chosen) { on -> if (on) dev.drivebridge.app.dashboard.DashboardPrefs.update { it.copy(ttsEngine = pkg) } }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            ButtonRow {
+                GhostButton(t("تجربة القراءة", "Try the voice"), Modifier.weight(1f)) {
+                    dev.drivebridge.app.safety.RoadSafetyEngine.readAloud(t("تسلم ايدك يا حبيبي، أنا في الطريق وجاي على طول", "Thanks a lot, I'm on my way"), ar)
+                    // Say which engine and voice really read it, and when the chosen engine has no Arabic voice on this phone.
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        val by = dev.drivebridge.app.safety.RoadSafetyEngine.spokenBy
+                        val parts = by.split(" / ")
+                        val name = engines.firstOrNull { it.first == parts.getOrNull(0) }?.second ?: parts.getOrNull(0).orEmpty()
+                        val msg = when {
+                            by.isBlank() -> t("لم يبدأ محرك القراءة بعد، جرّب مرة أخرى", "The speech engine has not started yet, try again")
+                            parts.getOrNull(0) != dash.ttsEngine.ifBlank { "com.google.android.tts" } ->
+                                t("لم يقبل الهاتف تشغيل المحرك المختار، فقرأ $name بدلًا منه", "The phone did not start the chosen engine, $name read instead")
+                            "no " in by -> t("محرك $name ليس فيه صوت عربي على هذا الهاتف: نزّله من «أصوات المحرك»", "$name has no voice for this language on this phone: download it from Engine voices")
+                            else -> t("قرأ: $name، الصوت ${parts.getOrNull(1).orEmpty()}", "Read by $name, voice ${parts.getOrNull(1).orEmpty()}")
+                        }
+                        android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                    }, 2_500L)
+                }
+                GhostButton(t("أصوات المحرك", "Engine voices"), Modifier.weight(1f)) {
+                    runCatching { ctx.startActivity(android.content.Intent("com.android.settings.TTS_SETTINGS").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
         }
 
         // ---- Calls
@@ -183,9 +233,40 @@ fun SettingsScreen(
             Hint(CallsGuide.text(ar))
             Spacer(Modifier.height(10.dp))
             val ctx = androidx.compose.ui.platform.LocalContext.current
+            val dash by dev.drivebridge.app.dashboard.DashboardPrefs.state.collectAsState()
+            ToggleRow(
+                t("مايك الهاتف في المكالمات (تجريبي)", "Phone microphone in calls (test)"),
+                t("الصوت من سماعات السيارة، وصوتك من مايك الهاتف. يحتاج Shizuku، و«المكالمات» مفعّلة في بلوتوث السيارة.",
+                    "Sound from the car's speakers, your voice from the phone's microphone. Needs Shizuku and Calls on in the car's Bluetooth."),
+                dash.phoneMicForCalls,
+            ) { v ->
+                dev.drivebridge.app.calls.PhoneMic.apply(ctx, v, ar) { shown, raw ->
+                    (ctx.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("PhoneMic", "${if (v) "on" else "off"}: $raw")
+                    if (!v || dev.drivebridge.app.calls.PhoneMic.worked(raw)) dev.drivebridge.app.dashboard.DashboardPrefs.update { it.copy(phoneMicForCalls = v) }
+                    android.widget.Toast.makeText(ctx, shown, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            ToggleRow(
+                t("صوت المكالمة من التطبيق (تجربة)", "Call sound through the app (test)"),
+                t("اقفل «المكالمات» في بلوتوث السيارة. المكالمة تبقى على الهاتف، والتطبيق يُسمعك المتصل من سماعات السيارة، وصوتك من مايك الهاتف. يحتاج Shizuku.",
+                    "Turn Calls off in the car's Bluetooth. The call stays on the phone; the app plays the caller in the car, your voice goes through the phone's mic. Needs Shizuku."),
+                dash.callViaApp,
+            ) { v ->
+                dev.drivebridge.app.dashboard.DashboardPrefs.update { it.copy(callViaApp = v) }
+                if (v && !runCatching { rikka.shizuku.Shizuku.pingBinder() }.getOrDefault(false))
+                    android.widget.Toast.makeText(ctx, t("Shizuku غير مشغّل: افتحه واضغط تشغيل قبل المكالمة", "Shizuku is not running: start it before the call"), android.widget.Toast.LENGTH_LONG).show()
+            }
+            Spacer(Modifier.height(6.dp))
             ButtonRow {
                 GhostButton(t("السماح بالمكالمات", "Allow calls"), Modifier.weight(1f)) { onAllowCalls() }
                 GhostButton(t("إعدادات البلوتوث", "Bluetooth settings"), Modifier.weight(1f)) { CallsGuide.openBluetooth(ctx) }
+            }
+            Spacer(Modifier.height(6.dp))
+            // Owner 2026-12-03: Android refuses the phone speaker to other apps; this presses the call screen's button.
+            ButtonRow {
+                GhostButton(t("زر سبيكر المكالمة (إمكانية الوصول)", "Call speaker button (Accessibility)"), Modifier.weight(1f)) {
+                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
             }
         }
 

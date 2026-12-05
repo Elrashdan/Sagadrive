@@ -188,8 +188,6 @@ class InfotainmentDashboardView(
     private lateinit var driveCard: View
     private val drivePlace = android.graphics.Rect() // the drive card's last place on the home screen
     private var reply: ReplyState? = null
-    private var callShownUntil = 0L
-    private var callShownKey = ""
     private lateinit var btnFullscreen: ImageView
     private lateinit var navBanner: NavBannerView
     private lateinit var navBar: NavBarView
@@ -201,7 +199,6 @@ class InfotainmentDashboardView(
     private var waitingPlace: Poi? = null // a search result picked before GPS was ready
     private var searchSeq = 0 // only the newest search may show its results
     private var drawnRoute: dev.drivebridge.app.nav.NavRoute? = null
-    private var trimmedSegment = -1
     private var drawnPhase = dev.drivebridge.app.nav.NavPhase.IDLE
     private lateinit var radarCard: RadarCardView
 
@@ -325,7 +322,7 @@ class InfotainmentDashboardView(
 
     private var glassMapCard: ViewGroup? = null
 
-    /** Twice a second: a 1/8-size grab of the map, blurred, then the cards on it redraw. */
+    /** Every 1.5 s: a 1/8-size grab of the map, blurred, then the cards on it redraw. */
     private val mapGlassTick = object : Runnable {
         override fun run() {
             val card = glassMapCard
@@ -338,7 +335,7 @@ class InfotainmentDashboardView(
                     for (i in 0 until card.childCount) card.getChildAt(i).takeIf { it !== map }?.let(::redraw)
                 }
             }
-            mainHandler.postDelayed(this, 500L)
+            mainHandler.postDelayed(this, 1_500L)
         }
     }
 
@@ -714,13 +711,13 @@ class InfotainmentDashboardView(
         }
         searchRow.addView(ImageView(context).apply {
             setImageResource(R.drawable.ic_pd_search)
-            setColorFilter(Color.parseColor(Cp.TEXT_2))
+            setColorFilter(Color.WHITE)
         }, LinearLayout.LayoutParams(dp(20f), dp(20f)).apply { marginEnd = dp(8f) })
         etMapSearch = EditText(context).apply {
                 typeface = CarType.regular(context)
             hint = if (isAr) "إلى أين؟" else "Where to?"
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor(Cp.TEXT_2))
+            setHintTextColor(Color.argb(225, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -738,7 +735,7 @@ class InfotainmentDashboardView(
             onSubmit = { query -> searchDestination(query) },
         )
         searchRow.addView(etMapSearch)
-        searchRow.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.BLUE, Color.WHITE, 50f) { startVoiceSearch() }.apply { contentDescription = if (isAr) "أمر صوتي" else "Voice command" }, LinearLayout.LayoutParams(dp(62f), dp(50f)))
+        searchRow.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.BLUE, Color.WHITE, 50f) { startVoiceSearch() }.apply { contentDescription = if (isAr) "أمر صوتي" else "Voice command" }, LinearLayout.LayoutParams(dp(50f), dp(50f))) // a circle 4 dp from the pill's edge on every side
         searchPill = searchRow
         mapCard.addView(searchRow)
 
@@ -750,7 +747,7 @@ class InfotainmentDashboardView(
                 marginEnd = dp(12f)
             }
         }
-        controls.addView(roundIconButton(R.drawable.ic_pd_my_location, GLASS, Color.parseColor("#4DA3FF"), 56f) { centerMap() }.apply {
+        controls.addView(roundIconButton(R.drawable.ic_pd_my_location, GLASS, Color.WHITE, 56f) { centerMap() }.apply {
             contentDescription = if (isAr) "موقعي" else "My location"
             (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(6f)
         })
@@ -773,14 +770,14 @@ class InfotainmentDashboardView(
             layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68f), Gravity.BOTTOM).apply { setMargins(dp(8f), 0, dp(8f), dp(16f)) }
         }
-        chips.addView(chip(R.drawable.ic_pd_home, if (isAr) "المنزل" else "Home", "#4DA3FF") { goSaved(true) }.apply {
+        chips.addView(chip(R.drawable.ic_pd_home, if (isAr) "المنزل" else "Home") { goSaved(true) }.apply {
             setOnLongClickListener { saveHere(true); true }
         })
-        chips.addView(chip(R.drawable.ic_pd_work, if (isAr) "العمل" else "Work", "#D08CFF") { goSaved(false) }.apply {
+        chips.addView(chip(R.drawable.ic_pd_work, if (isAr) "العمل" else "Work") { goSaved(false) }.apply {
             setOnLongClickListener { saveHere(false); true }
         })
         PoiKind.values().forEach { kind ->
-            chips.addView(chip(kind.icon, if (isAr) kind.shortAr else kind.shortEn, kind.color) { showNearby(kind) }.apply { contentDescription = if (isAr) kind.labelAr else kind.labelEn })
+            chips.addView(chip(kind.icon, if (isAr) kind.shortAr else kind.shortEn) { showNearby(kind) }.apply { contentDescription = if (isAr) kind.labelAr else kind.labelEn })
         }
         chipsBar = chips
         mapCard.addView(chipsBar)
@@ -981,7 +978,6 @@ class InfotainmentDashboardView(
             background = roundedBg("#1AFFFFFF", dpF(14f))
             includeFontPadding = false
             setPadding(dp(10f), dp(4f), dp(10f), dp(5f))
-            setOnClickListener { if (NotificationBridge.call.value != null) callShownUntil = System.currentTimeMillis() + CALL_SHOW_MS }
         }
         card.addView(tvDriveStatus, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         return card
@@ -1333,27 +1329,21 @@ class InfotainmentDashboardView(
             if (lp.bottomMargin != bottom) {
                 lp.bottomMargin = bottom
                 mapControls.layoutParams = lp
-                for (i in 2 until mapControls.childCount) mapControls.getChildAt(i).visibility = if (idle) View.VISIBLE else View.GONE
+                // Zoom buttons stay while driving too (owner 2026-12-02); only the route choices need the room.
+                for (i in 2 until mapControls.childCount) mapControls.getChildAt(i).visibility = if (choosing) View.GONE else View.VISIBLE
             }
         }
         frameInsets(driving)
         if (nav.route !== drawnRoute) {
             drawnRoute = nav.route
-            trimmedSegment = -1
             liveMapView.showAlternatives(if (nav.phase == dev.drivebridge.app.nav.NavPhase.PREVIEW) nav.routes.filter { it !== nav.route }.map { it.points } else emptyList())
             liveMapView.showRoute(nav.route?.points.orEmpty(), frame = !driving)
             if (nav.route == null && drawnPhase != dev.drivebridge.app.nav.NavPhase.IDLE && idle) liveMapView.recenter()
         }
+        liveMapView.setDriving(driving) // the map greys the driven part under its own arrow
         if (driving && drawnPhase != dev.drivebridge.app.nav.NavPhase.DRIVING) {
             liveMapView.showAlternatives(emptyList()) // the grey routes go once one is driven
             liveMapView.resumeFollow()
-        }
-        // Like Google Maps: the line starts at the car; the part already driven goes.
-        val snap = dev.drivebridge.app.safety.RoadSafetyEngine.state.value.snap
-        val at = if (driving && snap != null) dev.drivebridge.app.nav.Navigator.place(snap.lat, snap.lng) else null
-        if (at != null && at.offM < 50.0 && at.segment != trimmedSegment) {
-            trimmedSegment = at.segment
-            liveMapView.showRoute(listOf(at.lat to at.lng) + nav.route?.points.orEmpty().drop(at.segment + 1), frame = false)
         }
         drawnPhase = nav.phase
     }
@@ -1532,13 +1522,14 @@ class InfotainmentDashboardView(
     private fun roundIconButton(res: Int, bg: String?, tint: String, sizeDp: Float, onClick: () -> Unit): ImageView =
         roundIconButton(res, bg, Color.parseColor(tint), sizeDp, onClick)
 
-    private fun chip(icon: Int, label: String, accent: String, onClick: () -> Unit): LinearLayout =
+    /** White icon and word on dark map glass: the coloured icons were hard to see on the day map (owner 2026-12-03). */
+    private fun chip(icon: Int, label: String, onClick: () -> Unit): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = glassBg(this, 20f, strong = true)
             contentDescription = label
-            addView(ImageView(context).apply { setImageResource(icon); setColorFilter(Color.parseColor(accent)) }, LinearLayout.LayoutParams(dp(27f), dp(27f)))
+            addView(ImageView(context).apply { setImageResource(icon); setColorFilter(Color.WHITE) }, LinearLayout.LayoutParams(dp(27f), dp(27f)))
             addView(kit.text(label, 16f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; includeFontPadding = false; setPadding(0, dp(3f), 0, 0) })
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(3f), 0, dp(3f), 0) }
             setOnClickListener { onClick() }
@@ -1922,13 +1913,8 @@ class InfotainmentDashboardView(
     private fun bindAlertCard() {
         val now = System.currentTimeMillis()
         val call = NotificationBridge.call.value
-        val callKey = call?.let { "${it.key}${it.ringing}" }.orEmpty()
-        if (callKey != callShownKey) {
-            callShownKey = callKey
-            callShownUntil = now + CALL_SHOW_MS // an answered call: time for speaker or hang up, then the speed is back
-        }
-        // A ringing call waits for the driver's decision.
-        val showCall = call != null && (call.ringing || now < callShownUntil)
+        // The call card stays for the whole call, ringing or talking (owner 2026-12-03: mic, volume and end always at hand).
+        val showCall = call != null
         callCard.bind(if (showCall) call else null)
         // A camera ahead takes the place for its five seconds, but never from a call or a reply about to go.
         radarCard.bind(if (showCall || reply != null) null else dev.drivebridge.app.safety.RoadSafetyEngine.state.value)
@@ -2216,7 +2202,6 @@ class InfotainmentDashboardView(
         }
 
     private companion object {
-        const val CALL_SHOW_MS = 10_000L
         const val GOOGLE_MAPS_PKG = "com.google.android.apps.maps"
         const val YOUTUBE_PKG = "com.google.android.youtube"
         const val CHROME_PKG = "com.android.chrome"

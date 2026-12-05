@@ -434,6 +434,7 @@ class AndroidAutoServer(
             AaMessageType.AUDIO_FOCUS_REQUEST -> {
                 // 4 = RELEASE → LOSS(3); every kind of gain is granted.
                 val request = ProtobufReader(msg.body).readAllFields().firstOrNull { it.fieldNumber == 1 }?.varint
+                logger.i("AaAudio", "phone asks sound focus $request, we answer ${if (request == 4L) 3 else 1}")
                 sendEncrypted(
                     AaChannels.CONTROL,
                     false,
@@ -497,6 +498,7 @@ class AndroidAutoServer(
             AaMessageType.MEDIA_START_INDICATION -> {
                 videoSessionId = AaProtobuf.parseMediaStartSessionId(msg.body)
                 logger.i("AndroidAutoServer", "Video stream started (session=$videoSessionId)")
+                wakeSilentMusic()
             }
             AaMessageType.MEDIA_DATA_WITH_TIMESTAMP -> {
                 if (msg.body.size > 8) {
@@ -545,7 +547,9 @@ class AndroidAutoServer(
             }
             AaMessageType.MEDIA_START_INDICATION -> {
                 audioSessionIds[msg.channelId] = AaProtobuf.parseMediaStartSessionId(msg.body)
+                logger.i("AaAudio", "channel ${msg.channelId} start")
             }
+            AaMessageType.MEDIA_STOP_INDICATION -> logger.i("AaAudio", "channel ${msg.channelId} stop")
             AaMessageType.MEDIA_DATA_WITH_TIMESTAMP -> {
                 if (msg.body.size > 8) {
                     audioPlayer.writePcm(msg.channelId, msg.body.copyOfRange(8, msg.body.size))
@@ -739,6 +743,23 @@ class AndroidAutoServer(
                 closeCurrentTransport()
             }
         }
+    }
+
+    /**
+     * Owner 2026-12-03: after the reverse camera the screen link drops and Android Auto starts over; the music app
+     * still says "playing" but sends nothing. If no music arrives within 4 s of the new session, pause and play it
+     * again so it opens its sound anew into the new session.
+     */
+    private fun wakeSilentMusic() {
+        val since = android.os.SystemClock.uptimeMillis()
+        val media = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.mediaController ?: return
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        main.postDelayed({
+            if (audioPlayer.musicAt >= since || !media.state.value.isPlaying) return@postDelayed
+            logger.i("AaAudio", "music says playing but none arrived in the new session: pause + play")
+            media.pause()
+            main.postDelayed({ media.play { } }, 600)
+        }, 4_000)
     }
 
     private fun closeCurrentTransport() {

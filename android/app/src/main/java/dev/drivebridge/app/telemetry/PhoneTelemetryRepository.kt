@@ -277,7 +277,7 @@ class PhoneTelemetryRepository(
         runCatching {
             lm.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                0L,
+                500L,
                 0f,
                 legacyLocationListener,
                 Looper.getMainLooper(),

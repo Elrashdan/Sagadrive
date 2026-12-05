@@ -158,4 +158,6 @@
     <string name="label_height">Height</string>
     <string name="label_aa_host">Android Auto host</string>
     <string name="label_tls_role">TLS role</string>
+    <string name="speaker_press_label">Proton Direct Drive: call speaker</string>
+    <string name="speaker_press_desc">Presses the Speaker button on the phone\'s call screen when you tap the speaker button on the car screen. It reads nothing else.</string>
 </resources>

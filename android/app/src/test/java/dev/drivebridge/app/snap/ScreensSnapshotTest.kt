@@ -204,21 +204,17 @@ class CarSnapshotTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, field<android.view.View>(d, "driveCard").visibility)
     }
 
-    @Test fun ringingCallWaitsThenAnsweredCallGivesTheSpeedBack() {
+    @Test fun callCardStaysForTheWholeCall() {
         setFlow(bridge, "_call", ringing)
         val d = settled(dash())
-        val until = InfotainmentDashboardView::class.java.getDeclaredField("callShownUntil").apply { isAccessible = true }
-        until.setLong(d, 0L)
-        settled(d)
-        assertInDriveCard(d, "callCard") // still ringing: waits for a decision
+        assertInDriveCard(d, "callCard") // ringing: waits for a decision
         setFlow(bridge, "_call", dev.drivebridge.app.notifications.CarCall("c", "com.android.server.telecom", "أحمد محمود", "0100 123 4567", false, System.currentTimeMillis() - 84_000L, null, null, null, null))
         settled(d)
-        assertInDriveCard(d, "callCard")
-        until.setLong(d, 0L)
+        assertInDriveCard(d, "callCard") // answered: volume, mic and end stay (owner 2026-12-03)
+        paparazzi.snapshot(d)
+        setFlow(bridge, "_call", null)
         settled(d)
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, field<android.view.View>(d, "driveCard").visibility)
-        org.junit.Assert.assertTrue(field<android.widget.TextView>(d, "tvDriveStatus").text.contains("أحمد محمود"))
-        paparazzi.snapshot(d)
     }
 
     @Test fun messageOnAnotherScreen() {
@@ -532,6 +528,35 @@ class CarSnapshotTest {
         org.junit.Assert.assertFalse("map area stays with Android Auto", layer.hitTest(512, 300))
         org.junit.Assert.assertFalse("left edge stays with Android Auto", layer.hitTest(20, 300))
         paparazzi.snapshot(root)
+    }
+
+    @Test fun aaCallBubble() {
+        val (root, layer) = aaLayer()
+        clearRadar()
+        injectRadar()
+        val call = layer.getChildAt(1) as dev.drivebridge.app.video.CallBubbleView
+        fun settle() {
+            lay(root, layer)
+            call.removeCallbacks(call.javaClass.getDeclaredField("collapse").apply { isAccessible = true }.get(call) as Runnable) // the render would run the 8 s close
+            call.animate().cancel(); call.alpha = 1f; call.scaleX = 1f; call.scaleY = 1f
+            call.javaClass.superclass.getDeclaredField("grow").apply { isAccessible = true }.let { (it.get(call) as? android.animation.ValueAnimator)?.cancel() }
+            call.layoutParams.height = call.openHeight()
+            call.requestLayout()
+            lay(root, layer)
+            call.place()
+        }
+        setFlow(bridge, "_call", ringing)
+        settle()
+        org.junit.Assert.assertEquals("media gives its place to the call", android.view.View.GONE, layer.getChildAt(0).visibility)
+        paparazzi.snapshot(root, "ringing")
+        setFlow(bridge, "_call", dev.drivebridge.app.notifications.CarCall("c", "com.android.server.telecom", "أحمد محمود", "0100 123 4567", false, 0L, null, null, null, null))
+        settle()
+        val b = call.bounds()!!
+        org.junit.Assert.assertTrue("answered call fits above Android Auto's media buttons: $b", b.left > 716 && b.bottom < 390)
+        org.junit.Assert.assertTrue("open: the buttons show $b open=${call.isOpen} oh=${call.openHeight()} lp=${call.layoutParams.height} vis=${call.visibility}", b.height() > call.size * 4)
+        org.junit.Assert.assertTrue("the call bubble takes its own touches", layer.hitTest(b.centerX(), b.top + 10))
+        paparazzi.snapshot(root, "answered")
+        setFlow<Any?>(bridge, "_call", null)
     }
 
     @Test fun aaBubblesOpenDownwards() {

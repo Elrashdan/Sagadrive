@@ -222,11 +222,14 @@ class NavTracker(val route: NavRoute) {
         val early = (mps * 14).coerceIn(200.0, 1_000.0)
         val last = (mps * 5).coerceIn(35.0, 160.0)
         var say = false
-        if (!off) {
+        if (!off && !quiet(step)) {
             if (toStep <= last) {
                 if (saidKey != "L$index") { say = true; saidKey = "L$index"; farSaid = index }
             } else if (toStep <= early && farSaid != index) { say = true; farSaid = index }
         }
         return Update(step, index, toStep, remaining, if (route.meters > 0) route.seconds * remaining / route.meters else 0.0, off && nowMs - offSinceMs > 4_000L, arrived, say)
     }
+
+    /** "Continue straight" (a new street name, a straight fork) is on the banner only: spoken prompts are for real turns (owner 2026-12-02). */
+    private fun quiet(s: NavStep) = s.type in setOf("turn", "new name", "continue", "end of road", "fork", "notification") && s.modifier != "uturn" && NavText.side(s.modifier) == 0
 }

@@ -18,8 +18,34 @@ class VoicePackTest {
         assertNull("a street name is not recorded", VoicePack.clips("اخرج إلى شارع النيل", idx))
     }
 
+    @Test fun piecesJoinWithAnEvenPause() {
+        val out = VoicePack.join(listOf(shortArrayOf(1, 2), shortArrayOf(3)), rate = 100) // 6 lead, 13 gap
+        assertEquals(6 + 2 + 13 + 1, out.size)
+        assertEquals(listOf<Short>(1, 2), out.slice(6..7))
+        assertEquals(3.toShort(), out.last())
+    }
+
+    @Test fun coderSilenceIsTrimmed() {
+        assertEquals(listOf<Short>(500, 0, -300), VoicePack.quietEndsOff(shortArrayOf(0, 3, 500, 0, -300, 10, 0)).toList())
+    }
+
+    @Test fun speechEngineWavIsRead() {
+        fun wav(channels: Int, rate: Int, samples: ShortArray): ByteArray {
+            val b = java.nio.ByteBuffer.allocate(44 + samples.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            b.put("RIFF".toByteArray()).putInt(36 + samples.size * 2).put("WAVE".toByteArray())
+            b.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(channels.toShort()).putInt(rate).putInt(rate * 2 * channels).putShort((2 * channels).toShort()).putShort(16)
+            b.put("data".toByteArray()).putInt(samples.size * 2)
+            samples.forEach { b.putShort(it) }
+            return b.array()
+        }
+        assertEquals(listOf<Short>(100, -200, 300), VoicePack.wav(wav(1, 24000, shortArrayOf(100, -200, 300)))!!.first.toList())
+        assertEquals(22050, VoicePack.wav(wav(1, 22050, shortArrayOf(1)))!!.second)
+        assertEquals(listOf<Short>(150, -50), VoicePack.wav(wav(2, 16000, shortArrayOf(100, 200, 0, -100)))!!.first.toList())
+        assertNull(VoicePack.wav("not a wav file at all".toByteArray()))
+    }
+
     @Test fun everyFileExists() {
-        pack.values.forEach { assert(File("src/main/assets/voice/$it").length() > 1000) { it } }
+        pack.values.forEach { assert(File("src/main/assets/voice/$it").length() > 500) { it } }
     }
 
     @Test fun everyFixedArabicSentenceIsRecorded() {

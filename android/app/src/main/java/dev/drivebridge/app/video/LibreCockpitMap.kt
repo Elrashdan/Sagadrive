@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import dev.drivebridge.app.telemetry.TelemetryState
 import dev.drivebridge.app.dashboard.DashboardPrefs
 import dev.drivebridge.app.nav.Traffic
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import org.maplibre.android.MapLibre
@@ -30,6 +31,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.RasterLayer
+import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.RasterSource
 import org.maplibre.android.style.sources.TileSet
@@ -50,7 +52,11 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var style: Style? = null
     private var follow = true
     private var followAgainAt = 0L
-    private var zoom = 16.2
+    private var zoom = BROWSE_ZOOM
+    private var driving = false
+    private var line: dev.drivebridge.app.nav.NavRoute? = null // the drawn route, measured 0..1 from its start
+    private var lineSeg = 0
+    private var greyTo = 0f // how much of the route is already driven (grey)
     private var last: TelemetryState? = null
     private var lastKey = 0L
     private var lastCameraMs = 0L
@@ -161,7 +167,8 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         style = s
         styleFailedAt = 0L
         offlineNote.visibility = GONE
-        route = GeoJsonSource(ROUTE, routeData).also { s.addSource(it) }
+        // Line metrics: lets the driven part be painted grey (lineProgress) without re-sending the route.
+        route = GeoJsonSource(ROUTE, routeData, GeoJsonOptions().withLineMetrics(true)).also { s.addSource(it) }
         alts = GeoJsonSource(ALTS, altData).also { s.addSource(it) }
         places = GeoJsonSource(PLACES, placesData).also { s.addSource(it) }
         car = GeoJsonSource(CAR).also { s.addSource(it) }
@@ -181,8 +188,10 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         // Thin when zoomed out (the preview), full width while following the car.
         fun width(vararg w: Pair<Int, Float>) = PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), *w.map { Expression.stop(it.first, it.second) }.toTypedArray()))
         s.addLayer(LineLayer("route-alt", ALTS).withProperties(*round, PropertyFactory.lineColor("#8A96AA"), PropertyFactory.lineOpacity(0.85f), width(10 to 3f, 16 to 7f, 19 to 11f)))
-        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#053B8C"), width(10 to 5f, 16 to 11f, 19 to 18f)))
-        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#3B9DFF"), width(10 to 3f, 16 to 7f, 19 to 12f)))
+        // Owner 2026-12-02: thick like Google Maps once zoomed in to drive.
+        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#053B8C"), width(10 to 5f, 16 to 12f, 18 to 21f, 20 to 32f)))
+        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#3B9DFF"), width(10 to 3f, 16 to 8f, 18 to 14f, 20 to 23f)))
+        paintRoute()
         s.addLayer(
             SymbolLayer("places", PLACES).withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")),
@@ -200,7 +209,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         s.addLayer(
             SymbolLayer("car", CAR).withProperties(
                 PropertyFactory.iconImage("pdd-arrow"),
-                PropertyFactory.iconSize(1.15f), // owner: 1.5 covered a junction, 0.85 was too small
+                PropertyFactory.iconSize(if (driving) DRIVE_ARROW else BROWSE_ARROW),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
@@ -340,6 +349,9 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         val ahead = state.preciseSpeedKmh / 3.6 * GLIDE_MS / 1_000
         val rad = Math.toRadians(state.bearingDeg.toDouble())
         val target = LatLng(lat + ahead * cos(rad) / 111_320.0, lng + ahead * sin(rad) / (111_320.0 * cos(Math.toRadians(lat))))
+        // Standing still: GPS wanders a metre or two and re-rendered the whole map each fix.
+        val still = drawn?.let { it.distanceTo(target) < 3.0 && abs((state.bearingDeg - drawnBearing + 540f) % 360f - 180f) < 3f } == true
+        if (still) return
         moveCar(target, state.bearingDeg)
         if (!follow) return
         val camera = CameraPosition.Builder()
@@ -368,11 +380,51 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
                 lastStep = step
                 val at = LatLng(from.latitude + (to.latitude - from.latitude) * f, from.longitude + (to.longitude - from.longitude) * f)
                 drawn = at
+                if (driving) passed(at)
                 drawnBearing = (fromBearing + turn * f + 360f) % 360f
                 runCatching { car?.setGeoJson(Feature.fromGeometry(Point.fromLngLat(at.longitude, at.latitude)).apply { addNumberProperty("bearing", drawnBearing) }) }
             }
             start()
         }
+    }
+
+    /** Driven part grey, the rest blue: follows the arrow itself, so no blue is left behind it at speed. */
+    private fun passed(at: LatLng) {
+        val l = line ?: return
+        val p = l.locate(at.latitude, at.longitude, lineSeg)
+        if (p.offM > 40.0) return // off the route: keep what is grey until the new route comes
+        lineSeg = p.segment
+        val f = p.alongM.toFloat().coerceIn(0f, 1f)
+        if (f == greyTo) return
+        greyTo = f
+        paintRoute()
+    }
+
+    private fun paintRoute() {
+        val s = style ?: return
+        fun g(driven: String, ahead: String) = PropertyFactory.lineGradient(
+            // Two stops a hair apart = a sharp edge (the map draws gradients only from "interpolate").
+            Expression.interpolate(
+                Expression.linear(), Expression.lineProgress(),
+                Expression.stop(greyTo.coerceAtMost(0.9998f), Expression.color(Color.parseColor(driven))),
+                Expression.stop(greyTo.coerceAtMost(0.9998f) + 0.0001f, Expression.color(Color.parseColor(ahead))),
+            ),
+        )
+        runCatching {
+            s.getLayer("route-casing")?.setProperties(g("#4A5262", "#053B8C"))
+            s.getLayer("route-line")?.setProperties(g("#9AA3B2", "#3B9DFF"))
+        }
+    }
+
+    /** Navigating: close in on the road with a big arrow (owner 2026-12-02, like Google Maps); otherwise the browsing view. */
+    override fun setDriving(on: Boolean) {
+        if (on == driving) return
+        driving = on
+        zoom = if (on) DRIVE_ZOOM else BROWSE_ZOOM
+        style?.getLayer("car")?.setProperties(PropertyFactory.iconSize(if (on) DRIVE_ARROW else BROWSE_ARROW))
+        if (!on) { greyTo = 0f; paintRoute() }
+        lastKey = 0L
+        lastCameraMs = 0L
     }
 
     override fun adjustZoom(delta: Int) {
@@ -383,7 +435,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     override fun recenter() {
         follow = true
         followAgainAt = 0L
-        zoom = 16.2
+        zoom = if (driving) DRIVE_ZOOM else BROWSE_ZOOM
         lastKey = 0L
         lastCameraMs = 0L
         setPlaces(FeatureCollection.fromFeatures(emptyList<Feature>()))
@@ -410,6 +462,10 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     }
 
     override fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean) {
+        line = points.takeIf { it.size > 1 }?.let { dev.drivebridge.app.nav.NavRoute(it, emptyList(), 1.0, 0.0) }
+        lineSeg = 0
+        greyTo = 0f
+        paintRoute()
         if (points.isEmpty()) {
             setRoute(FeatureCollection.fromFeatures(emptyList<Feature>()))
             return
@@ -484,6 +540,10 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val ROUTE = "pdd-route"
         private const val ALTS = "pdd-route-alts"
         private const val GLIDE_MS = 1_000
+        private const val BROWSE_ZOOM = 16.2
+        private const val DRIVE_ZOOM = 17.8
+        private const val BROWSE_ARROW = 1.15f // owner: 1.5 covered a junction at the browsing zoom, 0.85 was too small
+        private const val DRIVE_ARROW = 1.6f
         private const val TRAFFIC = "pdd-traffic"
         private const val TRAFFIC_MS = 4 * 60_000L
         private const val FOLLOW_AGAIN_MS = 15_000L

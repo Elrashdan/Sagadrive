@@ -28,13 +28,3 @@ class RoadHoldTest {
         assertEquals("crawling but 33 m on", side, g.pick(main, side, 30.0003, 31.0, 5, 1_000))
     }
 }
-
-class CameraBeepTest {
-    @Test
-    fun beepsOnlyWhenTooFastForTheCamera() {
-        assertEquals(false, beepsFor(58, 60))
-        assertEquals(false, beepsFor(63, 60))
-        assertEquals(true, beepsFor(64, 60))
-        assertEquals("limit unknown: keep beeping", true, beepsFor(40, null))
-    }
-}

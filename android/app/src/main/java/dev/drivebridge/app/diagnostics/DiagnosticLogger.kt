@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
@@ -28,9 +27,11 @@ data class LogEntry(
     val tag: String,
     val message: String,
 ) {
-    fun formatLine(): String {
-        val sdf = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-        return "${sdf.format(Date(timestampMs))} [${level.name.first()}/$tag] $message"
+    fun formatLine(): String = "${CLOCK.format(java.time.Instant.ofEpochMilli(timestampMs))} [${level.name.first()}/$tag] $message"
+
+    private companion object {
+        val CLOCK: java.time.format.DateTimeFormatter =
+            java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US).withZone(java.time.ZoneId.systemDefault())
     }
 }
 

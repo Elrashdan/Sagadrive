@@ -54,6 +54,12 @@ data class DashPrefs(
     val radarLeadMeters: Int = 500,
     val radarVoice: Boolean = true,
     val radarChime: Boolean = true,
+    /** Calls: sound in the car, the driver heard through the phone's microphone (Shizuku, calls/PhoneMic). */
+    val phoneMicForCalls: Boolean = false,
+    /** Test: calls stay on the phone (car calls off); the app plays the caller's voice in the car (Shizuku). */
+    val callViaApp: Boolean = false,
+    /** Speech engine package for reading aloud ("" = Google's when installed). Owner 2026-12-02: Google read «تسلم ايدك» as «ايدي». */
+    val ttsEngine: String = "",
     val overspeedChime: Boolean = true,
     /** The soft bell with messages, cameras and over-speed. */
     val alertBell: Boolean = true,
@@ -62,6 +68,8 @@ data class DashPrefs(
     val nightDim: Boolean = true,
     /** Android Auto's density on its 1280x720 picture: higher = bigger buttons and text. */
     val aaDpi: Int = 240,
+    /** Android Auto at 800x480 instead of 1280x720: less work for the phone, a softer picture. Off by default (owner). */
+    val aaLight: Boolean = false,
     val homeLat: Double? = null,
     val homeLng: Double? = null,
     val homeName: String = "",
@@ -120,11 +128,15 @@ object DashboardPrefs {
             putInt("radar_lead", n.radarLeadMeters)
             putBoolean("radar_voice", n.radarVoice)
             putBoolean("radar_chime", n.radarChime)
+            putBoolean("phone_mic_calls", n.phoneMicForCalls)
+            putBoolean("call_via_app", n.callViaApp)
+            putString("tts_engine", n.ttsEngine)
             putBoolean("overspeed_chime", n.overspeedChime)
             putBoolean("alert_bell", n.alertBell)
             putBoolean("clock_24h", n.clock24h)
             putBoolean("night_dim", n.nightDim)
             putInt("aa_dpi", n.aaDpi)
+            putBoolean("aa_light", n.aaLight)
             putString("home_name", n.homeName); putString("work_name", n.workName)
             putCoord("home_lat", n.homeLat); putCoord("home_lng", n.homeLng)
             putCoord("work_lat", n.workLat); putCoord("work_lng", n.workLng)
@@ -156,11 +168,15 @@ object DashboardPrefs {
         radarLeadMeters = p.getInt("radar_lead", 500),
         radarVoice = p.getBoolean("radar_voice", true),
         radarChime = p.getBoolean("radar_chime", true),
+        phoneMicForCalls = p.getBoolean("phone_mic_calls", false),
+        callViaApp = p.getBoolean("call_via_app", false),
+        ttsEngine = p.getString("tts_engine", "").orEmpty(),
         overspeedChime = p.getBoolean("overspeed_chime", true),
         alertBell = p.getBoolean("alert_bell", true),
         clock24h = p.getBoolean("clock_24h", false),
         nightDim = p.getBoolean("night_dim", true),
         aaDpi = p.getInt("aa_dpi", 240).coerceIn(160, 320),
+        aaLight = p.getBoolean("aa_light", false),
         homeLat = p.getString("home_lat", null)?.toDoubleOrNull(),
         homeLng = p.getString("home_lng", null)?.toDoubleOrNull(),
         homeName = p.getString("home_name", null).orEmpty(),

@@ -59,15 +59,16 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
      */
     private fun startDrain(decoder: MediaCodec) {
         drainThread = Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
             val info = MediaCodec.BufferInfo()
             while (drainThread === Thread.currentThread()) {
-                val index = runCatching { decoder.dequeueOutputBuffer(info, 20_000L) }.getOrElse { return@Thread }
+                val index = runCatching { decoder.dequeueOutputBuffer(info, 100_000L) }.getOrElse { return@Thread }
                 if (index >= 0) {
                     runCatching { decoder.releaseOutputBuffer(index, true) }.onFailure { return@Thread }
                     logger.recordDecodedVideoFrame()
                 }
             }
-        }, "aa-video-drain").apply { priority = Thread.MAX_PRIORITY; start() }
+        }, "aa-video-drain").apply { start() }
     }
 
     @Synchronized
@@ -115,6 +116,11 @@ class AaAudioPlayer(
 ) {
     private val tracks = mutableMapOf<Int, AudioTrack>()
     private var currentRoute: AudioRoute = AudioRoute.BLUETOOTH_OR_SPEAKER
+    private var spokeAt = -10_000L
+    /** uptimeMillis of the last music from Android Auto. */
+    var musicAt = 0L
+        private set
+    private var musicDucked = false
 
     fun setAudioRoute(route: AudioRoute) {
         currentRoute = route
@@ -129,7 +135,17 @@ class AaAudioPlayer(
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 track.play()
             }
-            if (channelId == AaChannels.MEDIA_AUDIO) track.setVolume(if (dev.drivebridge.app.safety.AlertDucking.active) dev.drivebridge.app.safety.AlertDucking.VOLUME else 1f)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (channelId == AaChannels.GUIDANCE_AUDIO) spokeAt = now
+            // The head unit mixes: music goes down while Maps speaks (or one of our alerts does).
+            val duck = dev.drivebridge.app.safety.AlertDucking.active || now - spokeAt < 400
+            if (channelId == AaChannels.MEDIA_AUDIO) {
+                track.setVolume(if (duck) dev.drivebridge.app.safety.AlertDucking.VOLUME else 1f)
+                // Where music goes silent (owner: Spotify muted for good after a nav sentence): did Android Auto stop sending, or do we play it quietly?
+                if (duck != musicDucked) { musicDucked = duck; logger.i("AaAudio", "music ${if (duck) "lowered" else "back to full"}") }
+                if (now - musicAt > 2_000 && musicAt > 0) logger.i("AaAudio", "music arrives again after ${(now - musicAt) / 1000} s, track ${track.playState}, routed to ${track.routedDevice?.type}")
+                musicAt = now
+            }
             track.write(pcmData, 0, pcmData.size, AudioTrack.WRITE_NON_BLOCKING)
         }.onFailure { err ->
             logger.w("AaAudioPlayer", "PCM write failed on channel $channelId: ${err.message}")
@@ -140,11 +156,9 @@ class AaAudioPlayer(
         val isMedia = channelId == AaChannels.MEDIA_AUDIO
         val sampleRate = if (isMedia) 48000 else 16000
         val channelMask = if (isMedia) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
-        val usage = if (isMedia) {
-            AudioAttributes.USAGE_MEDIA
-        } else {
-            AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-        }
+        // MEDIA for every channel: during projection the phone silences NAVIGATION_GUIDANCE from other apps, so Maps'
+        // directions and the Assistant's answers were never heard (owner 1.20.3: no guidance voice, "mic does nothing").
+        val usage = AudioAttributes.USAGE_MEDIA
 
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -157,7 +171,8 @@ class AaAudioPlayer(
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(usage)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setContentType(if (isMedia) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .apply { with(dev.drivebridge.app.safety.AlertDucking) { noCapture() } } // what Android Auto sent us must not go back into it
                         .build()
                 )
                 .setAudioFormat(
@@ -171,7 +186,12 @@ class AaAudioPlayer(
                 .setBufferSizeInBytes(if (isMedia) maxOf(minBuf * 2, 48_000 * 4 * 2 / 5) else minBuf * 2)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-                .also { applyRouting(it) }
+                .also { t ->
+                    applyRouting(t)
+                    logger.i("AaAudio", "sound channel $channelId started (${if (isMedia) "music" else "voice"})")
+                    // Where the music really goes (type 8 = car Bluetooth, 2 = phone speaker, 25 = back into Android Auto).
+                    if (isMedia) t.addOnRoutingChangedListener({ r -> logger.i("AaAudio", "music goes to ${r.routedDevice?.productName} (type ${r.routedDevice?.type})") }, null)
+                }
         }.onFailure { err ->
             logger.e("AaAudioPlayer", "Failed to create AudioTrack for ch=$channelId", err)
         }.getOrNull()

@@ -13,9 +13,10 @@ object AlertBell {
     private const val RATE = 44_100
     const val MS = 900
 
+    private val sound by lazy { pcm() }
     private val track by lazy {
         runCatching {
-            val pcm = pcm()
+            val pcm = sound
             AudioTrack.Builder()
                 .setAudioAttributes(AlertDucking.attributes)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -31,8 +32,10 @@ object AlertBell {
 
     fun ring() {
         if (!DashboardPrefs.current.alertBell) return
+        if (CarAudioKeepAlive.play(sound, RATE, 0.55f) != null) return // linked: the steady car player
         runCatching {
             track?.run {
+                AlertDucking.pin(this)
                 stop()
                 reloadStaticData()
                 play()

@@ -7,13 +7,12 @@ import java.io.File
 
 class RadarAlertTest {
     @Test fun beepsStartNearAndGetLouder() {
-        assertEquals(150, RadarBeeper.beepFromM(50, 500))
-        assertEquals(266, RadarBeeper.beepFromM(120, 500))
-        assertEquals(300, RadarBeeper.beepFromM(160, 300))
-        val steps = listOf(150, 100, 50, 0).map { RadarBeeper.closeness(it, 150) }
-        assertTrue(steps.zipWithNext().all { (far, near) -> RadarBeeper.volume(near) > RadarBeeper.volume(far) && RadarBeeper.intervalMs(near) < RadarBeeper.intervalMs(far) })
-        assertTrue("never loud", RadarBeeper.volume(1f) <= 0.6f && RadarBeeper.volume(0f) < 0.15f)
-        assertTrue(RadarBeeper.intervalMs(1f) > 220) // longer than one beep
+        val standing = listOf(500, 400, 300, 200, 100, 0).map { RadarBeeper.closeness(it, 500, 0) }
+        assertEquals(0f, standing.first())
+        assertTrue("rises all the way, also standing still", standing.zipWithNext().all { (far, near) -> RadarBeeper.volume(near) > RadarBeeper.volume(far) && RadarBeeper.intervalMs(near) < RadarBeeper.intervalMs(far) })
+        assertTrue("fast = nearer", RadarBeeper.closeness(400, 500, 120) > RadarBeeper.closeness(400, 500, 30))
+        assertTrue("faint far, clearly louder near", RadarBeeper.volume(0f) < 0.3f && RadarBeeper.volume(1f) > 0.8f)
+        assertTrue("one chime ends before the next", RadarBeeper.intervalMs(1f) > RadarBeeper.BEEP_MS)
     }
 
     @Test fun announcementSaysKindDistanceAndSlowDown() {

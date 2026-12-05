@@ -169,7 +169,15 @@ class MediaSessionController(
 
             controllers.forEach { controller ->
                 val cb = object : MediaController.Callback() {
-                    override fun onPlaybackStateChanged(state: PlaybackState?) = publishSelectedState()
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        // The app that starts playing takes the player (owner 2026-12-03: it stayed on Spotify while
+                        // another app played; the choice was only made when the list of apps changed).
+                        if (state?.state == PlaybackState.STATE_PLAYING) synchronized(lock) {
+                            val i = controllers.indexOf(controller)
+                            if (i >= 0 && i != selectedIndex) { selectedIndex = i; logger.i("MediaSession", "player follows ${controller.packageName}") }
+                        }
+                        publishSelectedState()
+                    }
                     override fun onMetadataChanged(metadata: MediaMetadata?) = publishSelectedState()
                     override fun onQueueChanged(queue: MutableList<android.media.session.MediaSession.QueueItem>?) = publishSelectedState()
                     override fun onSessionDestroyed() = refreshSessions()

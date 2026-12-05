@@ -79,9 +79,6 @@ internal fun parseCameras(lines: Sequence<String>): List<RadarPoint> = lines.map
     RadarPoint("osm-node-${p[0]}", p.getOrNull(1)?.toDoubleOrNull() ?: return@mapNotNull null, p.getOrNull(2)?.toDoubleOrNull() ?: return@mapNotNull null, p.getOrNull(3)?.toIntOrNull(), user = false)
 }.toList()
 
-/** Beeps near a camera only when the speed is over its limit (3 km/h grace), or the limit is not known. */
-internal fun beepsFor(speedKmh: Int, limitKmh: Int?) = limitKmh == null || speedKmh > limitKmh + 3
-
 internal fun radarAnnouncement(alert: RadarAlert, speedKmh: Int, ar: Boolean): String {
     val d = (alert.distanceM / 50 * 50).coerceAtLeast(50)
     val lim = alert.limitKmh
@@ -167,9 +164,11 @@ object RoadSafetyEngine {
 
     // Alert bookkeeping
     private var announced: RadarPoint? = null
-    private var announcedAt = 0L
     private var announcedSeenAt = 0L
+    private var shownAlert: RadarAlert? = null
+    private var shownAt = 0L
     private var beeper: RadarBeeper? = null
+    private var chiming = false
     private var demoStart = 0L
     private var lastOverChimeAt = 0L
     private var wasOver = false
@@ -190,7 +189,7 @@ object RoadSafetyEngine {
         telemetry = telemetryProvider
         arabic = isArabic
         db = Db(context.applicationContext)
-        beeper = RadarBeeper { ttsReady && tts?.isSpeaking == true }
+        beeper = RadarBeeper { talking }
         io.launch {
             val byId = LinkedHashMap<String, RadarPoint>()
             runCatching { context.assets.open("cameras_eg.csv").bufferedReader().useLines { parseCameras(it) } }.getOrDefault(emptyList()).forEach { byId[it.id] = it }
@@ -306,7 +305,10 @@ object RoadSafetyEngine {
         }
 
         val nearby = if (lat != null && lng != null) cameras.count { haversine(lat, lng, it.lat, it.lng) < 5_000 } else 0
-        _state.value = RoadSafetyState(speed, limit, source, road?.name.orEmpty(), over, alert, alert != null && now - announcedAt < RADAR_SHOW_MS, snap, nearby, trip)
+        // Card and bubble stay until the camera is passed; a reading or two without it (heading jitter close to it) does not hide them.
+        if (alert != null) { shownAlert = alert; shownAt = now }
+        val shown = alert ?: shownAlert?.takeIf { now - shownAt < 2_500L }
+        _state.value = RoadSafetyState(speed, limit, source, road?.name.orEmpty(), over, shown, shown != null, snap, nearby, trip)
     }
 
     private fun findRadarAhead(lat: Double, lng: Double, t: TelemetryState, leadM: Int): RadarAlert? {
@@ -327,7 +329,12 @@ object RoadSafetyEngine {
     }
 
     private fun handleAlertAudio(alert: RadarAlert?, speedKmh: Int, prefs: dev.drivebridge.app.dashboard.DashPrefs) {
-        if (alert == null || !prefs.radarChime) beeper?.stop()
+        // One reading without the camera (heading jitter or slowing near it) must not end the chimes: same 2.5 s grace as the card.
+        if (!prefs.radarChime || (alert == null && System.currentTimeMillis() - shownAt >= 2_500L)) {
+            if (chiming) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "radar chimes off")
+            chiming = false
+            beeper?.stop()
+        }
         if (alert == null) return
         // Said once per camera: not again after a red light, nor for its twin on the other carriageway.
         val now = System.currentTimeMillis()
@@ -337,47 +344,88 @@ object RoadSafetyEngine {
         announcedSeenAt = now
         if (!same) {
             announced = alert.point
-            announcedAt = now
             AlertBell.ring()
-            if (prefs.radarVoice) radarAnnouncement(alert, speedKmh, arabic()).let { text -> main.postDelayed({ speak(text, arabic()) }, if (prefs.alertBell) 700L else 0L) }
+            if (prefs.radarVoice) radarAnnouncement(alert, speedKmh, arabic()).let { text -> main.postDelayed({ speak(text, arabic(), radar = true) }, if (prefs.alertBell) 700L else 0L) }
         }
-        // The sentence is said for every camera; the beeps only while too fast for it (or when its limit is unknown).
-        if (prefs.radarChime && beepsFor(speedKmh, alert.limitKmh)) beeper?.update(alert.distanceM, RadarBeeper.beepFromM(speedKmh, prefs.radarLeadMeters))
-        else beeper?.stop()
+        // Radarbot-like: the sentence first, then soft chimes closer and closer until the camera is passed (owner 2026-12-02: at any speed).
+        if (prefs.radarChime) {
+            if (!chiming) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "radar chimes from ${alert.distanceM} m")
+            chiming = true
+            beeper?.update(alert.distanceM, prefs.radarLeadMeters, speedKmh)
+        }
     }
 
     /** [arabicVoice]: the voice for the whole sentence (null = by the text's own letters, for messages read aloud). */
-    private fun speak(text: String, arabicVoice: Boolean? = null) {
+    private fun speak(text: String, arabicVoice: Boolean? = null, radar: Boolean = false, recordedVoice: Boolean = true) {
         val ctx = appContext ?: return
+        // A camera sentence comes first: nothing cuts it, and a sentence it cut (or that came meanwhile) is said after it.
+        if (!radar && talking && radarTalking) { held = text to arabicVoice; return }
+        held = if (radar) current else null
+        current = if (radar) null else text to arabicVoice
+        radarTalking = radar
+        talking = true
         // Nav and camera sentences in Arabic: the recorded voice when every piece is recorded.
-        if (arabicVoice == true) VoicePack.clips(text, VoicePack.load(ctx))?.let { files ->
+        if (arabicVoice == true && recordedVoice) VoicePack.clips(text, VoicePack.load(ctx))?.let { files ->
             val id = "${++utterance}"
             AlertDucking.set(true)
             main.removeCallbacks(voiceEnd)
             main.postDelayed(voiceEnd, 30_000L)
             tts?.stop()
-            VoicePack.play(ctx, files) { voiceEnded(id) }
+            VoicePack.play(ctx, files, done = { voiceEnded(id) }, failed = { if (id == "$utterance") speak(text, arabicVoice, radar, recordedVoice = false) })
             return
         }
         VoicePack.stop() // a newer sentence cuts the older one
+        // The driver's engine (phone Settings → Audio), else Google's when the phone has it: some makers' Arabic sounds robotic.
+        // Only an engine other apps may open: Samsung's is closed to them (log 1.21.7: SamsungTTSService exported=false).
+        fun usable(pkg: String) = runCatching {
+            ctx.packageManager.queryIntentServices(android.content.Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(pkg), 0).any { it.serviceInfo.exported }
+        }.getOrDefault(false)
+        val engine = DashboardPrefs.current.ttsEngine.takeIf { it.isNotBlank() && usable(it) }
+            ?: "com.google.android.tts".takeIf { usable(it) }
+        if (tts != null && engine != ttsEngine) { tts?.shutdown(); tts = null; ttsReady = false; voiceFor.clear() }
         if (tts == null) {
-            // Google's engine when the phone has it: some phones default to a maker engine whose Arabic sounds robotic.
-            val google = "com.google.android.tts".takeIf { g -> runCatching { ctx.packageManager.getPackageInfo(g, 0) }.isSuccess }
+            ttsEngine = engine
             tts = TextToSpeech(ctx, { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
+                val log = (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger
+                log?.i("Voice", "asked engine $engine, ready=$ttsReady")
+                val bound = tts?.let { e -> runCatching { TextToSpeech::class.java.getMethod("getCurrentEngine").invoke(e) as? String }.getOrNull() }
+                // Android quietly took another engine (owner 1.21.6: Samsung asked, Google spoke): ask the chosen one ourselves to log why.
+                if (engine != null && bound != null && bound != engine) {
+                    val probe = object : android.content.ServiceConnection {
+                        override fun onServiceConnected(n: android.content.ComponentName?, b: android.os.IBinder?) { log?.i("Voice", "$engine answers us directly"); runCatching { ctx.unbindService(this) } }
+                        override fun onServiceDisconnected(n: android.content.ComponentName?) = Unit
+                    }
+                    val why = runCatching { ctx.bindService(android.content.Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(engine), probe, Context.BIND_AUTO_CREATE) }
+                        .fold({ if (it) "bind ok" else "bind refused" }, { "${it.javaClass.simpleName}: ${it.message}" })
+                    log?.i("Voice", "phone used $bound instead of $engine ($why)")
+                }
                 if (ttsReady) {
                     tts?.setAudioAttributes(AlertDucking.attributes)
                     tts?.setOnUtteranceProgressListener(utterances)
                     say(text, arabicVoice)
-                }
-            }, google)
+                } else voiceEnd.run() // no speech engine: never leave the chimes and later sentences waiting
+            }, engine)
             return
         }
-        if (ttsReady) say(text, arabicVoice)
+        if (ttsReady) say(text, arabicVoice) else voiceEnd.run()
     }
 
     private var utterance = 0
-    private val voiceEnd = Runnable { AlertDucking.set(false) }
+    private var ttsEngine: String? = null
+    /** "engine / voice[ / no ar voice]" of the last sentence the speech engine said (phone Settings shows it after a try). */
+    @Volatile var spokenBy = ""
+        private set
+    private var talking = false
+    private var radarTalking = false
+    private var current: Pair<String, Boolean?>? = null
+    private var held: Pair<String, Boolean?>? = null
+    private val voiceEnd = Runnable {
+        talking = false
+        radarTalking = false
+        current = null
+        AlertDucking.set(false)
+    }
 
     private fun say(text: String, arabicVoice: Boolean? = null) {
         val id = "${++utterance}" // a newer sentence cuts the older one, whose end must not bring the music back
@@ -387,11 +435,18 @@ object RoadSafetyEngine {
         // The text's own language: an Arabic message was read with the English voice when the app was in English.
         val locale = if (arabicVoice ?: isArabic(text)) Locale("ar", "EG") else Locale.US
         tts?.let { e ->
-            e.language = locale
+            val has = e.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE
             bestVoice(e, locale)?.let { v -> if (e.voice?.name != v.name) e.voice = v }
             e.setSpeechRate(if (locale.language == "ar") 0.95f else 1f) // Arabic street names are easier to catch a little slower
+            // Which engine and voice really speak: Android quietly uses another engine when the chosen one cannot start (owner: "Samsung = Google").
+            val bound = runCatching { TextToSpeech::class.java.getMethod("getCurrentEngine").invoke(e) as? String }.getOrNull() // hidden; may be blocked
+            spokenBy = "${bound ?: ttsEngine ?: "?"} / ${e.voice?.name ?: "-"}${if (has) "" else " / no ${locale.language} voice"}"
+            (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Voice", "speaking with $spokenBy")
         }
-        if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) voiceEnded(id)
+        // To a file, then our own player pinned to the car's Bluetooth: the engine's own playback went into Android Auto and was lost.
+        tts?.stop()
+        val file = java.io.File(appContext?.cacheDir ?: run { voiceEnded(id); return }, "tts_$id.wav")
+        if (tts?.synthesizeToFile(text, android.os.Bundle(), file, id) != TextToSpeech.SUCCESS) voiceEnded(id)
     }
 
     private val voiceFor = HashMap<String, android.speech.tts.Voice?>()
@@ -415,12 +470,21 @@ object RoadSafetyEngine {
         if (id == "$utterance") {
             main.removeCallbacks(voiceEnd)
             voiceEnd.run()
+            held?.let { (text, ar) -> held = null; speak(text, ar) }
         }
     }
 
     private val utterances = object : UtteranceProgressListener() {
         override fun onStart(id: String?) = Unit
-        override fun onDone(id: String?) { voiceEnded(id) }
+        override fun onDone(id: String?) {
+            main.post {
+                if (id != "$utterance") return@post
+                val file = java.io.File(appContext?.cacheDir ?: run { voiceEnded(id); return@post }, "tts_$id.wav")
+                val wav = runCatching { VoicePack.wav(file.readBytes()) }.getOrNull()
+                file.delete()
+                if (wav == null) voiceEnded(id) else VoicePack.playPcm(wav.first, wav.second, done = { voiceEnded(id) }, failed = { voiceEnded(id) })
+            }
+        }
         @Deprecated("Deprecated in Java")
         override fun onError(id: String?) { voiceEnded(id) }
         override fun onError(id: String?, errorCode: Int) { voiceEnded(id) }
@@ -577,7 +641,6 @@ object RoadSafetyEngine {
     }
 
     private const val CELL_DEG = 0.03
-    private const val RADAR_SHOW_MS = 5_000L
 
     // ------------------------------------------------------------------ geometry
 

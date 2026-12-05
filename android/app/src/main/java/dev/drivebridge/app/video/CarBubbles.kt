@@ -19,6 +19,7 @@ import dev.drivebridge.app.R
 import dev.drivebridge.app.dashboard.DashboardPrefs
 import dev.drivebridge.app.dashboard.Tokens
 import dev.drivebridge.app.media.MediaPlaybackState
+import dev.drivebridge.app.notifications.CallControl
 import dev.drivebridge.app.media.MediaSessionController
 import dev.drivebridge.app.radio.RadioEngine
 import dev.drivebridge.app.radio.RadioState
@@ -88,6 +89,17 @@ abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> 
     }
 
     protected fun moved() = onMoved()
+
+    /** At the saved spot (a fraction of the free area); open, it moves up if it would not fit below. */
+    fun place() {
+        val area = parent as? View ?: return
+        if (area.width == 0) return
+        val p = DashboardPrefs.current
+        val h = if (isOpen) openHeight() else size
+        translationX = (p.capsuleX * (area.width - size)).coerceIn(0f, (area.width - size).toFloat().coerceAtLeast(0f))
+        translationY = (kit.dp(10f) + p.capsuleY * (area.height - size)).coerceIn(0f, (area.height - h).toFloat().coerceAtLeast(0f))
+        moved()
+    }
 
     protected fun popIn() {
         animate().cancel()
@@ -225,16 +237,105 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
         eq.playing = playing
         play.setImageResource(if (playing) R.drawable.ic_pd_pause else R.drawable.ic_pd_play)
     }
+}
 
-    /** At the saved spot (a fraction of the free area); open, it moves up if it would not fit below. */
-    fun place() {
-        val area = parent as? View ?: return
-        if (area.width == 0) return
-        val p = DashboardPrefs.current
-        val h = if (isOpen) openHeight() else size
-        translationX = (p.capsuleX * (area.width - size)).coerceIn(0f, (area.width - size).toFloat().coerceAtLeast(0f))
-        translationY = (kit.dp(10f) + p.capsuleY * (area.height - size)).coerceIn(0f, (area.height - h).toFloat().coerceAtLeast(0f))
-        moved()
+/**
+ * A call over Android Auto, in the media bubble's place (owner 2026-12-03): ringing = open with the name, answer and
+ * decline; answered = end, volume, phone speaker and car speakers, closing into the bubble after 8 s; tap opens it again.
+ * Stays for the whole call.
+ */
+@SuppressLint("ViewConstructor")
+class CallBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit) : BubbleView(kit, onMoved) {
+    private val glow = EdgeGlow(kit.dpF(2.5f))
+    private var key: String? = null
+    private var ringing = false
+    private var call: dev.drivebridge.app.notifications.CarCall? = null
+    private val collapse = Runnable { setOpen(false); place() }
+
+    private fun t(ar: String, en: String) = if (isAr) ar else en
+
+    init {
+        header.addView(FrameLayout(context).apply {
+            background = kit.rounded(Color.parseColor(Tokens.OK), 25f)
+            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_phone); setColorFilter(Color.WHITE) }, LayoutParams(kit.dp(26f), kit.dp(26f), Gravity.CENTER))
+        }, LayoutParams(kit.dp(50f), kit.dp(50f), Gravity.CENTER))
+        header.setOnClickListener { if (!ringing) open(!isOpen) }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (ringing && visibility == View.VISIBLE) {
+            glow.draw(canvas, width, height, kit.dpF(2.5f), size / 2f)
+            postInvalidateDelayed(50L)
+        }
+    }
+
+    private fun open(open: Boolean) {
+        removeCallbacks(collapse)
+        setOpen(open)
+        place()
+        if (open && !ringing) postDelayed(collapse, 8_000L)
+    }
+
+    fun bind(c: dev.drivebridge.app.notifications.CarCall?) {
+        call = c
+        if (c == null) {
+            if (key != null) { key = null; ringing = false; removeCallbacks(collapse); setOpen(false, animate = false); popOut() }
+            return
+        }
+        val k = "${c.key}${c.ringing}"
+        if (k == key) return
+        key = k
+        ringing = c.ringing
+        header.contentDescription = c.name
+        if (visibility != View.VISIBLE) { popIn(); post { place() } }
+        build()
+        setOpen(false, animate = false) // re-measured with the new buttons
+        open(true)
+        invalidate()
+    }
+
+    private fun build() {
+        val c = call ?: return
+        body.removeAllViews()
+        if (ringing) {
+            body.addView(kit.text(c.name, 12f, Color.WHITE, bold = true, lines = 3).apply { gravity = Gravity.CENTER; setPadding(kit.dp(2f), 0, kit.dp(2f), kit.dp(4f)) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            button(R.drawable.ic_pd_phone, t("رد", "Answer"), Color.parseColor("#16803C")) { CallControl.answer(context, c) }
+            button(R.drawable.ic_pd_phone, t("رفض", "Decline"), Color.parseColor("#D92D20"), 135f) { CallControl.hangUp(context, c) }
+        } else {
+            button(R.drawable.ic_pd_phone, t("إنهاء المكالمة", "End call"), Color.parseColor("#D92D20"), 135f) { CallControl.hangUp(context, c) }
+            button(R.drawable.ic_pd_vol_up, t("رفع صوت المكالمة", "Call volume up")) { CallControl.volume(context, true); true }
+            button(R.drawable.ic_pd_vol_down, t("خفض صوت المكالمة", "Call volume down")) { CallControl.volume(context, false); true }
+            val loud = CallControl.speakerShown(context)
+            button(R.drawable.ic_pd_loudspeaker, if (loud) t("سبيكر الهاتف", "Phone speaker") else t("سماعة الهاتف", "Earpiece"), if (loud) kit.accent else null) {
+                if (CallControl.speakerBusy()) return@button true // the last tap is still being carried out
+                // Lit at once with the choice, then redrawn with the phone's real state once the press is done.
+                CallControl.setSpeaker(context, c, !loud).also { build(); postDelayed({ build() }, 4_200) }
+            }
+            val car = CallControl.carSpeakerOn()
+            button(R.drawable.ic_pd_car, t("سماعات السيارة", "Car speakers"), if (car) kit.accent else null) {
+                CallControl.setCarSpeaker(!car).also { if (it) build() }
+            }
+        }
+    }
+
+    /** [onClick] true = done; false flashes the button red (not allowed, or Shizuku is off). */
+    private fun button(res: Int, label: String, fill: Int? = null, rotationDeg: Float = 0f, onClick: () -> Boolean) {
+        val tint = if (fill != null && fill != kit.accent) Color.WHITE else if (fill == kit.accent) kit.onAccent else Color.WHITE
+        val base = fill ?: Color.argb(60, 255, 255, 255)
+        body.addView(kit.iconButton(res, 42f, tint, base) {}.apply {
+            contentDescription = label
+            rotation = rotationDeg
+            setOnClickListener { v ->
+                val ok = onClick()
+                if (!ok) {
+                    v.background = kit.rounded(Color.parseColor(Tokens.DANGER), 21f)
+                    v.postDelayed({ v.background = kit.rounded(base, 21f) }, 1_500L)
+                }
+                if (!ringing) open(true) // keep it open a little longer after a press
+            }
+        }, LinearLayout.LayoutParams(kit.dp(42f), kit.dp(42f)).apply { bottomMargin = kit.dp(3f) }) // five must end above Android Auto's media buttons
     }
 }
 
@@ -252,10 +353,11 @@ class RadarBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Uni
         private set
 
     init {
+        // Same 50 dp face as the call bubble and the limit sign (owner 2026-12-03: all bubbles one size).
         header.addView(FrameLayout(context).apply {
-            background = kit.rounded(Color.parseColor(Tokens.DANGER), 24f)
+            background = kit.rounded(Color.parseColor(Tokens.DANGER), 25f)
             addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.WHITE) }, LayoutParams(kit.dp(26f), kit.dp(26f), Gravity.CENTER))
-        }, LayoutParams(kit.dp(46f), kit.dp(46f), Gravity.CENTER))
+        }, LayoutParams(kit.dp(50f), kit.dp(50f), Gravity.CENTER))
         body.addView(distance, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         body.addView(kit.text(if (isAr) "متر" else "m", 15f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))

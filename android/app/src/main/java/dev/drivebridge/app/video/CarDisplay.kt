@@ -193,6 +193,7 @@ class CarDisplay(
         encoderSurface: Surface,
         width: Int,
         height: Int,
+        fps: Int,
         densityDpi: Int,
         mode: DisplayMode,
         fillMode: FillMode,
@@ -221,30 +222,28 @@ class CarDisplay(
         val privateFlags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
 
-        virtualDisplay = runCatching {
+        // Android 14+: the display is drawn only as often as the car is sent frames. It followed the
+        // phone's 120 Hz panel before, so the GPU drew up to 4x the frames the encoder kept (phone sluggish).
+        fun create(flags: Int) = if (android.os.Build.VERSION.SDK_INT >= 34) {
             dm.createVirtualDisplay(
-                "DriveBridgeCarDisplay",
-                width,
-                height,
-                clampedDpi,
-                encoderSurface,
-                publicFlags,
-            ).also { isPublicVirtualDisplay = true }
+                android.hardware.display.VirtualDisplayConfig.Builder("DriveBridgeCarDisplay", width, height, clampedDpi)
+                    .setSurface(encoderSurface).setFlags(flags).setRequestedRefreshRate(fps.toFloat()).build(),
+                null,
+                null,
+            )
+        } else {
+            dm.createVirtualDisplay("DriveBridgeCarDisplay", width, height, clampedDpi, encoderSurface, flags)
+        }
+        virtualDisplay = runCatching {
+            create(publicFlags).also { isPublicVirtualDisplay = true }
         }.getOrElse { err ->
             logger.w("CarDisplay", "Public VirtualDisplay rejected (${err.message}); falling back to private display")
             isPublicVirtualDisplay = false
-            dm.createVirtualDisplay(
-                "DriveBridgeCarDisplay",
-                width,
-                height,
-                clampedDpi,
-                encoderSurface,
-                privateFlags,
-            )
+            create(privateFlags)
         }
         logger.i(
             "CarDisplay",
-            "VirtualDisplay #${virtualDisplay?.display?.displayId} created ${width}x${height} @ ${clampedDpi}dpi (public=$isPublicVirtualDisplay)",
+            "VirtualDisplay #${virtualDisplay?.display?.displayId} created ${width}x${height} @ ${clampedDpi}dpi ${virtualDisplay?.display?.refreshRate?.toInt()} Hz (public=$isPublicVirtualDisplay)",
         )
         switchMode(
             mode = mode,

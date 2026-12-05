@@ -278,6 +278,8 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
     private val title = kit.text("", 24f, Color.WHITE, bold = true, lines = 2).apply { gravity = Gravity.CENTER }
     private val sub = kit.text("", 17f, Color.parseColor(Tokens.TEXT), lines = 2).apply { gravity = Gravity.CENTER }
     private val actions = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
+    /** Answered call: volume and mic, a row above the End button. */
+    private val extras = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
     private var shown: CarCall? = null
 
     private fun t(ar: String, en: String) = if (isAr) ar else en
@@ -292,7 +294,8 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
         addView(icon, LayoutParams(kit.dp(36f), kit.dp(36f)))
         addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(sub.apply { textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(10f) })
+        addView(extras, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
+        addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
     }
 
     fun bind(call: CarCall?) {
@@ -314,13 +317,38 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
             icon.setColorFilter(Color.parseColor(Tokens.OK))
         }
         actions.removeAllViews()
+        extras.removeAllViews()
+        extras.visibility = if (call.ringing) View.GONE else View.VISIBLE
+        icon.visibility = if (call.ringing) View.VISIBLE else View.GONE // room for the second row
         if (call.ringing) {
             button(R.drawable.ic_pd_phone, t("رد", "Answer"), "#16803C", 0f) { report(CallControl.answer(context, call)) }
             button(R.drawable.ic_pd_phone, t("رفض", "Decline"), "#D92D20", 135f) { report(CallControl.hangUp(context, call)) }
         } else {
-            if (call.speaker != null) button(R.drawable.ic_pd_speaker, t("مكبر الصوت", "Speaker"), "#5E5E63", 0f) { report(CallControl.send(context, call.speaker)) }
+            small(R.drawable.ic_pd_vol_down, t("خفض صوت المكالمة", "Call volume down")) { onBanner(t("صوت المكالمة ", "Call volume ") + CallControl.volume(context, false)) }
+            small(R.drawable.ic_pd_vol_up, t("رفع صوت المكالمة", "Call volume up")) { onBanner(t("صوت المكالمة ", "Call volume ") + CallControl.volume(context, true)) }
+            val loud = CallControl.speakerShown(context)
+            small(R.drawable.ic_pd_loudspeaker, if (loud) t("سبيكر الهاتف (اضغط للسماعة)", "Phone speaker (tap for earpiece)") else t("سماعة الهاتف (اضغط للسبيكر)", "Earpiece (tap for speaker)"), if (loud) kit.accent else null) {
+                if (CallControl.speakerBusy()) return@small // the last tap is still being carried out
+                val want = !CallControl.speakerShown(context)
+                val ok = CallControl.setSpeaker(context, call, want)
+                (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Call", "speaker ${if (want) "on" else "off"}: ok=$ok, now ${CallControl.speakerOn(context)}")
+                if (!ok) onBanner(t("فعّل «Proton Direct Drive: call speaker» في إمكانية الوصول بالهاتف", "Turn on \u201cProton Direct Drive: call speaker\u201d in the phone's Accessibility"))
+                shown = null // rebuilt on the next bind: lit at once with the choice...
+                postDelayed({ shown = null }, 4_200) // ...then with the phone's real state
+            }
+            val car = CallControl.carSpeakerOn()
+            small(R.drawable.ic_pd_car, if (car) t("سماعات السيارة: تعمل", "Car speakers: on") else t("سماعات السيارة", "Car speakers"), if (car) kit.accent else null) {
+                if (!CallControl.setCarSpeaker(!car)) onBanner(t("سماعات السيارة تحتاج Shizuku يعمل", "Car speakers need Shizuku running"))
+                shown = null
+            }
             button(R.drawable.ic_pd_phone, t("إنهاء", "End"), "#D92D20", 135f) { report(CallControl.hangUp(context, call)) }
         }
+    }
+
+    /** [lit] = fill for a switch that is on (accent); grey otherwise. */
+    private fun small(res: Int, label: String, lit: Int? = null, onClick: () -> Unit) {
+        extras.addView(kit.iconButton(res, 54f, if (lit != null) kit.onAccent else Color.WHITE, lit ?: Color.parseColor("#5E5E63"), onClick).apply { contentDescription = label },
+            LayoutParams(0, kit.dp(54f), 1f).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
     }
 
     private fun report(ok: Boolean) {

@@ -360,19 +360,24 @@ class UsbLinkForegroundService : Service() {
     }
 
     private fun startPipelineWithTransport(transport: CarTransport, carbit: Boolean) {
-        stopBridgeSession(resetState = false)
+        // The screen came back within the reconnect window (reverse camera, owner log 1.24.5 15:42–15:46): Android
+        // Auto is still up, so the music keeps playing and the car returns to the same screen.
+        val keepAa = carbit && carLinkLostSinceMs != null && aaServer.isRunning
+        if (keepAa) app.logger.i("UsbLinkService", "Car screen back: keeping Android Auto running")
+        stopBridgeSession(resetState = false, keepAa = keepAa)
         activeTransport = transport
         carbitMode = carbit
         carLinkWanted = true
         carLinkLostSinceMs = null
-        aaStartedForLink = false
-        chosenMode = null
-        app.connectionState.update { it.copy(displayMode = DisplayMode.DASHBOARD, activeHostedAppPackage = null) }
+        aaStartedForLink = keepAa
+        if (!keepAa) chosenMode = null
+        app.connectionState.update { if (keepAa) it else it.copy(displayMode = DisplayMode.DASHBOARD, activeHostedAppPackage = null) }
 
         serviceScope.launch {
             val settings = app.settingsRepository.currentSettings()
-            aaWidth = settings.effectiveWidth
-            aaHeight = settings.effectiveHeight
+            val light = dev.drivebridge.app.dashboard.DashboardPrefs.current.aaLight // same size AaServiceDiscovery asks for
+            aaWidth = if (light) 800 else settings.effectiveWidth
+            aaHeight = if (light) 480 else settings.effectiveHeight
             fillMode = settings.fillMode
             densityDpi = settings.densityDpi
             settingsFps = settings.fps
@@ -430,6 +435,7 @@ class UsbLinkForegroundService : Service() {
                 encoderSurface = encoderSurface,
                 width = width,
                 height = height,
+                fps = fps,
                 densityDpi = densityDpi,
                 mode = app.connectionState.snapshot.value.displayMode,
                 fillMode = fillMode,
@@ -513,6 +519,7 @@ class UsbLinkForegroundService : Service() {
             override fun onClientInfo(info: JSONObject) {
                 val name = info.optString("carBrand").ifBlank { info.optString("HUName") }
                 app.logger.i("UsbLinkService", "Head unit: ${info.optString("HUName")} touch=${info.optBoolean("supportScreenTouch")}")
+                dev.drivebridge.app.safety.CarAudioKeepAlive.start(app) { app.logger.i("CarAudio", it) }
                 app.connectionState.update {
                     it.copy(carScreenLinked = true, connectedCarName = name.ifBlank { it.connectedCarName })
                 }
@@ -600,12 +607,8 @@ class UsbLinkForegroundService : Service() {
             }
             return
         }
-        // The car is gone: end the Android Auto session cleanly now (it restarts with the next car link)
-        // instead of retrying against the phone every few seconds while the cable is down.
-        if (aaStartedForLink) {
-            aaStartedForLink = false
-            serviceScope.launch { aaServer.stop() }
-        }
+        // Android Auto stays up while the car screen is away (the reverse camera drops the link for a few seconds):
+        // ending it stopped the music, which then took tries to bring back (owner 1.24.5). It ends with the window.
         val elapsedS = (now - lostSince) / 1000
         app.connectionState.setPhase(
             phase = ConnectionPhase.CONNECTING,
@@ -740,10 +743,11 @@ class UsbLinkForegroundService : Service() {
         app.mediaController.stop()
     }
 
-    private fun stopBridgeSession(resetState: Boolean = true) {
+    private fun stopBridgeSession(resetState: Boolean = true, keepAa: Boolean = false) {
+        dev.drivebridge.app.safety.CarAudioKeepAlive.stop()
         carLinkWanted = false
         stopTelemetryAndMedia()
-        aaServer.stop()
+        if (!keepAa) aaServer.stop()
         carDisplay.stop()
         carVideoEncoder.stop()
         stopCarLink()
@@ -888,7 +892,8 @@ class UsbLinkForegroundService : Service() {
         const val ACTION_SWITCH_DISPLAY_MODE = "dev.drivebridge.app.ACTION_SWITCH_DISPLAY_MODE"
         const val ACTION_LAUNCH_CAR_APP = "dev.drivebridge.app.ACTION_LAUNCH_CAR_APP"
         private const val AA_TAP_SLOP_PX = 30
-        private const val CAR_RECONNECT_WINDOW_MS = 20_000L
+        // 60 s: a reverse in a car park kept the screen away 22 s and the app gave up 1 s before it came back (owner log 1.24.5 15:44).
+        private const val CAR_RECONNECT_WINDOW_MS = 60_000L
         private const val QDLINK_MANUFACTURER = "Neusoft"
         private const val DEFAULT_BITRATE_BPS = 3_500_000
         const val ACTION_STOP = "dev.drivebridge.app.ACTION_STOP"

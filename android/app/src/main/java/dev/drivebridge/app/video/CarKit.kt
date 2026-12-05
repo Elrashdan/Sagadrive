@@ -51,7 +51,8 @@ class CarKit(
     var mapRoot: () -> View? = { null }
 
     /** Glass for cards on the map: the map itself shows through blurred, like the rest of the dashboard shows the wallpaper. */
-    fun mapGlassBg(host: View, radiusDp: Float, tint: Int = Color.argb(92, 14, 16, 22)): android.graphics.drawable.Drawable =
+    /** Dark enough that white text and icons read over the light day map too (owner photo 2026-12-03). */
+    fun mapGlassBg(host: View, radiusDp: Float, tint: Int = Color.argb(178, 14, 16, 22)): android.graphics.drawable.Drawable =
         mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }) } ?: glassBg(host, radiusDp, strong = true)
 
     /** Glass over the wallpaper (dashboard), or dark translucent glass when there is none (over Android Auto). */

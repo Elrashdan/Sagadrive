@@ -92,7 +92,7 @@ class GlassNotificationsPanel(
                 group.first().appIcon?.let { icon ->
                     addView(ImageView(context).apply { setImageBitmap(icon) }, LinearLayout.LayoutParams(kit.dp(28f), kit.dp(28f)).apply { marginEnd = kit.dp(10f) })
                 }
-                addView(kit.text(appName, 16f, Color.parseColor(Tokens.TEXT_2), bold = true),
+                addView(kit.text(appName, 16f, Color.parseColor(Tokens.TEXT_2), bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 if (group.size > 1) addView(kit.text("${group.size}", 16f, Color.parseColor(Tokens.TEXT_2)))
             })
@@ -137,10 +137,16 @@ class GlassNotificationsPanel(
             }
         }
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(kit.text(n.sender, 21f, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(kit.text(fmt.format(Date(n.timestampMs)), 16f, Color.parseColor(Tokens.TEXT_2)))
+        // Line up with the screen's side even when the name is Latin ("011 offers") or the text starts with digits (owner photo 2026-12-03).
+        top.addView(kit.text(n.sender, 21f, bold = true).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(12f) })
+        top.addView(kit.text("⁨" + fmt.format(Date(n.timestampMs)) + "⁩", 16f, Color.parseColor(Tokens.TEXT_2)))
         card.addView(top)
-        card.addView(kit.text(n.message, 19f, Color.parseColor(Tokens.TEXT), lines = 4).apply { setPadding(0, kit.dp(4f), 0, kit.dp(10f)) })
+        card.addView(kit.text(n.message, 19f, Color.parseColor(Tokens.TEXT), lines = 4).apply {
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            if (dev.drivebridge.app.safety.RoadSafetyEngine.isArabic(n.message)) textDirection = View.TEXT_DIRECTION_RTL
+            setPadding(0, kit.dp(4f), 0, kit.dp(10f))
+        })
 
         val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(action(R.drawable.ic_pd_speaker, t("قراءة صوتية", "Read aloud"), true) {

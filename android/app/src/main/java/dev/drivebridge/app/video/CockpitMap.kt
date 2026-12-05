@@ -15,6 +15,8 @@ interface CockpitMap {
     fun showAlternatives(routes: List<List<Pair<Double, Double>>>) = Unit
     /** Back to following the car, keeping pins and the route. */
     fun resumeFollow() = recenter()
+    /** Turn-by-turn under way: closer camera, bigger arrow, driven part of the route grey. */
+    fun setDriving(on: Boolean) = Unit
     /** Dark style after sunset. */
     fun setNight(on: Boolean) = Unit
     /** Pixels the search bar, trip bar and buttons cover on each side, so framing keeps pins and routes visible. */

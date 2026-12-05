@@ -24,15 +24,21 @@ object AaChannels {
 object AaServiceDiscovery {
 
     fun buildResponse(settings: AppSettings): ByteArray {
-        val width = settings.effectiveWidth
-        val height = settings.effectiveHeight
+        val light = dev.drivebridge.app.dashboard.DashboardPrefs.current.aaLight
+        val width = if (light) 800 else settings.effectiveWidth
+        val height = if (light) 480 else settings.effectiveHeight
         val resolutionEnum = when {
             width >= 1920 && height >= 1080 -> 3 // VIDEO_1920x1080
             width >= 1280 && height >= 720 -> 2 // 720p
             else -> 1 // 480p
         }
         // 160 dpi on a 1280x720 picture drew everything tiny; 240 dpi is the normal 853x480 dp car layout.
-        val density = if (resolutionEnum == 2) dev.drivebridge.app.dashboard.DashboardPrefs.current.aaDpi else settings.effectiveDensityDpi(width, height)
+        // 800x480: two thirds of the 720p density, so the size buttons give the same layout.
+        val density = when {
+            light -> dev.drivebridge.app.dashboard.DashboardPrefs.current.aaDpi * 2 / 3
+            resolutionEnum == 2 -> dev.drivebridge.app.dashboard.DashboardPrefs.current.aaDpi
+            else -> settings.effectiveDensityDpi(width, height)
+        }
         val fpsEnum = if (settings.fps >= 60) 1 else 2 // 1=60fps, 2=30fps in AA proto
 
         return ProtobufWriter().apply {
