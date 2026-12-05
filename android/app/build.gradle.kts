@@ -9,12 +9,12 @@ plugins {
 
 android {
     namespace = "dev.drivebridge.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.drivebridge.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 63
         versionName = "1.24.9"
 
@@ -99,4 +99,19 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+}
+
+// Paparazzi 1.3.5 cannot render with Android 36 (its layoutlib lacks the new android.os.Build classes): the unit
+// tests (screenshots + loopback) swap the Android 36 test stub jar for one made from Android 35, with AGP's own
+// MockableJarGenerator (the same tool AGP uses for its own stub jar). The app itself is built against 36.
+tasks.withType<Test>().configureEach {
+    val sdk35Jar = android.sdkDirectory.resolve("platforms/android-35/android.jar")
+    val mockable35 = layout.buildDirectory.file("mockable-android-35.jar").get().asFile
+    doFirst {
+        if (!mockable35.exists()) {
+            mockable35.parentFile.mkdirs()
+            com.android.builder.testing.MockableJarGenerator(false).createMockableJar(sdk35Jar, mockable35)
+        }
+        classpath = classpath.filter { !(it.name == "android.jar" && it.parentFile?.name == "transformed") } + files(mockable35)
+    }
 }

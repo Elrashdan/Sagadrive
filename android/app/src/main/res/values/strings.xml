@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- DriveBridge English string resources -->
 <resources>
-    <string name="app_name">Proton : Direct Drive</string>
-    <string name="app_tagline">Proton Saga Cockpit &amp; Phone-Link Bridge</string>
+    <string name="app_name">Dashvia</string>
+    <string name="app_tagline">Car screen dashboard &amp; phone link</string>
     <string name="car_preview_title">Car Preview</string>
     <string name="dev_tools_title">Developer Tools</string>
 
@@ -51,10 +51,10 @@
 
     <!-- Cable guide -->
     <string name="cable_guide_title">USB Cable Quick Guide</string>
-    <string name="cable_guide_body">1. Use a quality USB data cable (not charge-only).\n2. Open Phone-Link on the car screen.\n3. When Android asks which app to open, choose Proton : Direct Drive and tap Always.</string>
+    <string name="cable_guide_body">1. Use a quality USB data cable (not charge-only).\n2. Open Phone-Link on the car screen.\n3. When Android asks which app to open, choose Dashvia and tap Always.</string>
 
     <!-- Setup Wizard -->
-    <string name="setup_title">Setup Proton : Direct Drive</string>
+    <string name="setup_title">Setup Dashvia</string>
     <string name="setup_step_progress">Step %1$d of 3</string>
     <string name="setup_step1_title">1. Grant Permissions</string>
     <string name="setup_step1_desc">Required for foreground USB bridging, day/night sunrise detection, Android Auto voice commands, and wireless car discovery.</string>
@@ -68,15 +68,15 @@
     <string name="setup_cert_missing">Head-unit certificate will be downloaded automatically on first connection (internet needed once). Optional override folder:\n%1$s</string>
     <string name="setup_cert_ready">Head-unit certificate ready: %1$s</string>
     <string name="setup_step3_title">3. Connect to Your Car</string>
-    <string name="setup_step3_desc">Plug your USB data cable into the car\'s data port and choose DriveBridge (Always), or scan for a wireless head unit.</string>
+    <string name="setup_step3_desc">Plug your USB data cable into the car\'s data port and choose Dashvia (Always), or scan for a wireless head unit.</string>
     <string name="setup_next">Next</string>
     <string name="setup_back">Back</string>
     <string name="setup_finish">Finish &amp; Go Home</string>
 
     <!-- Foreground notification -->
-    <string name="notif_channel_name">Proton : Direct Drive Active Link</string>
+    <string name="notif_channel_name">Dashvia Active Link</string>
     <string name="notif_channel_desc">Keeps USB and Android Auto projection alive in the background</string>
-    <string name="notif_title">Proton : Direct Drive Active</string>
+    <string name="notif_title">Dashvia Active</string>
     <string name="notif_text_connected">Connected to car screen</string>
     <string name="notif_text_mic">Microphone off. Tap here to turn it on for the car.</string>
     <string name="notif_text_connecting">Connecting to car screen…</string>
@@ -108,13 +108,13 @@
     <string name="faq_q2">Why does Android Auto say it needs a tap?</string>
     <string name="faq_a2">Android Auto\'s local Head Unit Server must be started manually once per session from Android Auto → Settings → 3-dot menu → Start head unit server.</string>
     <string name="faq_q3">Phone keeps asking which app to open when USB connects?</string>
-    <string name="faq_a3">Select DriveBridge and tap \"Always\" (or clear defaults on any pre-installed phone-link app in Android App Info).</string>
+    <string name="faq_a3">Select Dashvia and tap \"Always\" (or clear defaults on any pre-installed phone-link app in Android App Info).</string>
     <string name="faq_q4">How do I run the Setup Wizard again?</string>
     <string name="faq_a4">Tap the button below to revisit permissions, Head Unit Server steps, and certificate checks.</string>
 
     <!-- About -->
-    <string name="about_title">About Proton : Direct Drive</string>
-    <string name="about_body">Proton : Direct Drive is a bilingual Android Auto projection bridge, automotive dashboard, and car-care companion built with Kotlin and Jetpack Compose.\n\nNo certificates or private keys are bundled. The public aasdk head-unit identity is downloaded once on first use; you can override it with your own headunit.crt and headunit.key in the app external files directory.</string>
+    <string name="about_title">About Dashvia</string>
+    <string name="about_body">Dashvia is a bilingual Android Auto projection bridge, automotive dashboard, and car-care companion built with Kotlin and Jetpack Compose.\n\nNo certificates or private keys are bundled. The public aasdk head-unit identity is downloaded once on first use; you can override it with your own headunit.crt and headunit.key in the app external files directory.</string>
 
     <!-- Car Care -->
     <string name="care_title">Car Care</string>
@@ -129,7 +129,7 @@
     <string name="car_switch_to_dashboard">Dashboard</string>
     <string name="car_switch_to_aa">Android Auto</string>
     <string name="action_mode_app_host">Apps Host</string>
-    <string name="notification_listener_label">DriveBridge Car Notifications &amp; Media</string>
+    <string name="notification_listener_label">Dashvia Car Notifications &amp; Media</string>
     <string name="car_dock_home">Cockpit</string>
     <string name="car_dock_browser">Web</string>
     <string name="car_dock_apps">Apps</string>
@@ -158,6 +158,6 @@
     <string name="label_height">Height</string>
     <string name="label_aa_host">Android Auto host</string>
     <string name="label_tls_role">TLS role</string>
-    <string name="speaker_press_label">Proton Direct Drive: call speaker</string>
-    <string name="speaker_press_desc">Presses the Speaker button on the phone\'s call screen when you tap the speaker button on the car screen. It reads nothing else.</string>
+    <string name="speaker_press_label">Dashvia: call speaker</string>
+    <string name="speaker_press_desc">Presses the Speaker button on your phone\'s call screen when you tap the speaker button on the car screen. When the phone is locked it opens the call notification to find that button, then closes it. It reads nothing else and sends nothing off the phone. Optional: the app works without it.</string>
 </resources>

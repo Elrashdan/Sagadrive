@@ -19,7 +19,7 @@ object RoadLocate {
             requestMethod = "POST"
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "ProtonDirectDrive/1.8")
+            setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
         }
         try {
             conn.outputStream.use { it.write(body.toString().toByteArray()) }

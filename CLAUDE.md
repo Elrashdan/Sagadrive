@@ -40,7 +40,7 @@ Read the values from `signing/keystore.properties` into env vars; don't echo the
 - Bump `versionCode` / `versionName` in `android/app/build.gradle.kts` every release (now 63 / 1.24.9).
 - Windows gotchas: keep the clone at a **short path** (e.g. `C:\dev\Sagadrive`) — long paths broke
   git/python before (`git config core.longpaths true` helps). Python needs `< /dev/null` in Git Bash.
-- JDK 17–21, Android SDK 35, build-tools 35.0.0. Gradle 8.9 via the wrapper.
+- JDK 17–21, Android SDK 36 (compile/target) + SDK 35 (unit tests: Paparazzi 1.3.5 cannot render 36, see the end of `app/build.gradle.kts`), build-tools 35.0.0. Gradle 8.9 via the wrapper.
 - Emulator: build with `-Pemulator` (adds the x86_64 map library, installs as `dev.drivebridge.app.test` beside the owner's app; never uninstall theirs). `ACTION_START_WIRELESS` to a dummy TCP
   server runs the real VirtualDisplay/encoder pipeline without a car; reconnect a few times to catch races.
 

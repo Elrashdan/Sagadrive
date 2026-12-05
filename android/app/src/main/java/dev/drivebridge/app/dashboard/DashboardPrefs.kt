@@ -32,7 +32,7 @@ object Tokens {
 
 enum class AccentPreset(val hex: String, val labelAr: String, val labelEn: String) {
     CYAN("#22D3EE", "سماوي كهربائي", "Electric Cyan"),
-    CRIMSON("#E11D48", "أحمر بروتون", "Proton Crimson"),
+    CRIMSON("#E11D48", "أحمر قرمزي", "Crimson"),
     EMERALD("#10B981", "زمردي", "Emerald"),
     AMBER("#F59E0B", "كهرماني", "Amber");
 

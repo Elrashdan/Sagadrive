@@ -132,11 +132,11 @@ fun HomeScreen(
             Image(painterResource(R.drawable.ic_pd_emblem), null, Modifier.size(40.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("PROTON", color = Px.Chrome, fontSize = 12.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Medium)
+                Text("DASHVIA", color = Px.Chrome, fontSize = 12.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Medium)
                 Text(
                     when (state) {
-                        HomeState.CONNECTED -> t("متصل بسيارة ساجا", "Connected to your Saga")
-                        else -> "Direct Drive"
+                        HomeState.CONNECTED -> t("متصل بالسيارة", "Connected to your car")
+                        else -> t("لوحة السيارة", "Car dashboard")
                     },
                     color = Px.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 )
@@ -192,7 +192,7 @@ fun HomeScreen(
                     HomeState.ATTENTION -> if (aaProblem) t("أندرويد أوتو لا يستجيب", "Android Auto isn't answering")
                     else t("مطلوب إجراء منك", "Needs a quick tap")
                     HomeState.WORKING -> t("جارٍ الاتصال بشاشة السيارة", "Connecting to the car screen")
-                    else -> t("وصّل الهاتف بسيارة ساجا", "Plug your phone into your Saga")
+                    else -> t("وصّل الهاتف بالسيارة", "Plug your phone into your car")
                 },
                 color = Px.Text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
             )

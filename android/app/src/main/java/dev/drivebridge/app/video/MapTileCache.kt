@@ -84,7 +84,7 @@ class MapTileCache(private val context: Context) {
                 requestMethod = "GET"
                 connectTimeout = 5_000
                 readTimeout = 5_000
-                setRequestProperty("User-Agent", "ProtonDirectDrive/1.7 (dev.drivebridge.app)")
+                setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
             }
             try {
                 if (conn.responseCode !in 200..299) return null

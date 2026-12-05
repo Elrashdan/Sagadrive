@@ -267,7 +267,7 @@ object LogoLoader {
             val bmp = runCatching {
                 val c = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5_000; readTimeout = 7_000
-                    setRequestProperty("User-Agent", "ProtonDirectDrive/1.6")
+                    setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
                 }
                 c.inputStream.use { BitmapFactory.decodeStream(it) }
             }.getOrNull()

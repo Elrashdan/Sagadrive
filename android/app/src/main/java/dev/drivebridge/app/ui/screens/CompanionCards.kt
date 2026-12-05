@@ -142,7 +142,7 @@ fun ConnectionHeroCard(isArabic: Boolean, snapshot: ConnectionSnapshot) {
     GlassCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(snapshot.connectedCarName.ifBlank { "Proton Saga" }, color = Glass.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(snapshot.connectedCarName.ifBlank { t("سيارتك", "Your car") }, color = Glass.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(t("شاشة \u2066${snapshot.carWidth}×${snapshot.carHeight}\u2069", "Screen ${snapshot.carWidth}×${snapshot.carHeight}"), color = Glass.Muted, fontSize = 13.sp)
             }
             // FPS / bitrate pill: numbers are always LTR.

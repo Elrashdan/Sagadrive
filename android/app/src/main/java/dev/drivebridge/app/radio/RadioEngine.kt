@@ -110,7 +110,7 @@ object RadioEngine {
         player?.let { return it }
         val ctx = appContext ?: error("RadioEngine.init not called")
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent("ProtonDirectDrive/1.6 (Android) Radio")
+            .setUserAgent("Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)
@@ -282,7 +282,7 @@ object RadioEngine {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 7_000
             readTimeout = 10_000
-            setRequestProperty("User-Agent", "ProtonDirectDrive/1.6")
+            setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
         }
         try {
             return JSONArray(conn.inputStream.bufferedReader().use { it.readText() })

@@ -30,6 +30,7 @@ class CarSnapshotTest {
 
     @get:Rule
     val paparazzi = Paparazzi(
+        environment = snapEnvironment(),
         deviceConfig = car,
         theme = "android:Theme.Material.NoActionBar",
     )
@@ -697,7 +698,7 @@ class CarSnapshotTest {
 
 class PhoneSnapshotTest {
     @get:Rule
-    val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5.copy(locale = "ar", softButtons = false))
+    val paparazzi = Paparazzi(environment = snapEnvironment(), deviceConfig = DeviceConfig.PIXEL_5.copy(locale = "ar", softButtons = false))
 
     private fun home(s: ConnectionSnapshot) = paparazzi.snapshot {
         DriveBridgeTheme {

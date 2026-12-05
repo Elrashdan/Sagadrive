@@ -31,7 +31,7 @@ object DashboardWallpaper {
     data class BuiltIn(val id: String, val nameAr: String, val nameEn: String)
 
     val builtIns = listOf(
-        BuiltIn("night", "ليل بروتون", "Proton Night"),
+        BuiltIn("night", "ليل", "Night"),
         BuiltIn("dusk", "غروب", "Dusk"),
         BuiltIn("graphite", "جرافيت", "Graphite"),
         BuiltIn("aurora", "شفق", "Aurora"),

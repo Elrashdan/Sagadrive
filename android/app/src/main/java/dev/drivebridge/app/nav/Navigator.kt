@@ -205,7 +205,7 @@ object Navigator {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 10_000
-            setRequestProperty("User-Agent", "ProtonDirectDrive/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
             if (key != null) setRequestProperty("Authorization", key)
             if (body != null) {
                 requestMethod = "POST"
