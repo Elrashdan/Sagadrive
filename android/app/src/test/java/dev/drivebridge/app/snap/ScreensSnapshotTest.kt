@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import org.junit.Test
 
 class CarSnapshotTest {
@@ -732,6 +735,43 @@ class PhoneSnapshotTest {
 
     @Test fun homeTab() = shell(dev.drivebridge.app.ui.screens.PhoneTab.HOME) {
         HomeScreen(true, ConnectionSnapshot(aaServerReachable = true), {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    }
+
+    /** The Dashvia launcher icon (its two adaptive-icon layers, masked like a launcher), the themed icon, the emblem, the notification icon. */
+    @Test fun launcherIcon() {
+        val ctx = paparazzi.context
+        val d = ctx.resources.displayMetrics.density
+        fun image(res: Int, sizeDp: Int) = android.widget.ImageView(ctx).apply {
+            setImageResource(res)
+            scaleType = android.widget.ImageView.ScaleType.FIT_XY
+            layoutParams = android.widget.LinearLayout.LayoutParams((sizeDp * d).toInt(), (sizeDp * d).toInt()).apply { setMargins(24, 24, 24, 24) }
+        }
+        // Layoutlib cannot inflate <adaptive-icon>: draw its two layers, masked like a launcher (circle or rounded square).
+        fun launcher(sizeDp: Int, round: Boolean) = image(dev.drivebridge.app.R.drawable.ic_dashvia_fg, sizeDp).apply {
+            setBackgroundResource(dev.drivebridge.app.R.drawable.ic_dashvia_bg)
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: android.view.View, o: android.graphics.Outline) =
+                    o.setRoundRect(0, 0, v.width, v.height, if (round) v.width / 2f else v.width * 0.22f)
+            }
+            clipToOutline = true
+        }
+        val col = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(0xFFECEFF3.toInt())
+            setPadding(24, 24, 24, 24)
+            addView(launcher(192, false))
+            addView(android.widget.LinearLayout(ctx).apply {
+                addView(launcher(72, true))
+                addView(launcher(48, true))
+            })
+            addView(android.widget.LinearLayout(ctx).apply {
+                setBackgroundColor(0xFF181B1F.toInt())
+                addView(image(dev.drivebridge.app.R.drawable.ic_dashvia_mono, 72))
+                addView(image(dev.drivebridge.app.R.drawable.ic_pd_emblem, 48))
+                addView(image(dev.drivebridge.app.R.drawable.ic_launcher_drivebridge, 24))
+            })
+        }
+        paparazzi.snapshot(col)
     }
 
     @Test fun ready() = home(ConnectionSnapshot(aaServerReachable = true))

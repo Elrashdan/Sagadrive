@@ -929,7 +929,7 @@ class InfotainmentDashboardView(
         val brand = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(TextView(context).apply {
                 typeface = CarType.regular(context)
-            text = "SAGA"
+            text = "DASHVIA"
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
