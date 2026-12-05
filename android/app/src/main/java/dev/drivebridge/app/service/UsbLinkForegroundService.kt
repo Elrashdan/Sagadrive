@@ -499,6 +499,7 @@ class UsbLinkForegroundService : Service() {
                 val cw = carTouchWidth
                 val ch = carTouchHeight
                 if (cw <= 0 || ch <= 0) return
+                dev.drivebridge.app.diagnostics.TouchAudit.carTouch(app.logger, action, x, y, cw, ch, displayWidth, displayHeight)
                 routeCarTouch(x * displayWidth / cw, y * displayHeight / ch, action)
             }
 
@@ -519,6 +520,7 @@ class UsbLinkForegroundService : Service() {
             override fun onClientInfo(info: JSONObject) {
                 val name = info.optString("carBrand").ifBlank { info.optString("HUName") }
                 app.logger.i("UsbLinkService", "Head unit: ${info.optString("HUName")} touch=${info.optBoolean("supportScreenTouch")}")
+                app.logger.i("UsbLinkService", "Head unit info (all fields): $info")
                 dev.drivebridge.app.safety.CarAudioKeepAlive.start(app) { app.logger.i("CarAudio", it) }
                 app.connectionState.update {
                     it.copy(carScreenLinked = true, connectedCarName = name.ifBlank { it.connectedCarName })

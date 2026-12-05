@@ -101,6 +101,7 @@ class AaIdentity(
 
             val subject = certs.first().subjectX500Principal?.name ?: "headunit"
             logger.i("AaIdentity", "Loaded head-unit certificate from ${dir.absolutePath}: $subject")
+            logCertificateDetails(dir, certs)
             IdentityLoadResult.Ready(sslContext, subject, dir.absolutePath)
         }.getOrElse { err ->
             logger.e("AaIdentity", "Failed to parse headunit.crt / headunit.key", err)
@@ -161,6 +162,39 @@ class AaIdentity(
         File(identityDir, KEY_NAME).delete()
         marker.delete()
         logger.i("AaIdentity", "Own Dashvia certificate removed: back to the downloaded one")
+    }
+
+    /** Diagnostics: which certificate Android Auto will see, who signed it and until when it is valid. */
+    private fun logCertificateDetails(dir: File, certs: List<X509Certificate>) {
+        val cert = certs.first()
+        val source = when {
+            dir == identityDir && File(identityDir, OWN_MARKER).exists() -> "own Dashvia certificate (TEST from Developer tools)"
+            dir == identityDir -> "override folder"
+            else -> "downloaded aasdk certificate"
+        }
+        val selfSigned = cert.issuerX500Principal == cert.subjectX500Principal
+        val sha256 = java.security.MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+            .joinToString("") { "%02x".format(it) }
+        logger.i(
+            "AaIdentity",
+            "Certificate check: source=$source; issuer=${cert.issuerX500Principal.name}; " +
+                "selfSigned=$selfSigned; chain=${certs.size}; key=${cert.publicKey.algorithm}; sig=${cert.sigAlgName}; " +
+                "validUntil=${cert.notAfter}; sha256=${sha256.take(16)}…",
+        )
+        val daysLeft = (cert.notAfter.time - System.currentTimeMillis()) / 86_400_000L
+        when {
+            System.currentTimeMillis() < cert.notBefore.time ->
+                logger.w("AaIdentity", "Certificate not valid yet (from ${cert.notBefore}): check the phone's date and time")
+            daysLeft < 0 -> logger.w("AaIdentity", "Certificate EXPIRED ${-daysLeft} days ago: Android Auto may refuse it")
+            daysLeft < 90 -> logger.w("AaIdentity", "Certificate expires in $daysLeft days")
+        }
+        if (selfSigned) {
+            logger.i(
+                "AaIdentity",
+                "Self-signed certificate: if the TLS handshake below fails, the phone checks who signed it " +
+                    "(then go back to the downloaded certificate in Developer tools)",
+            )
+        }
     }
 
     private fun httpGet(url: String): String {

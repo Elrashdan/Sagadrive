@@ -23,7 +23,10 @@ object AaChannels {
  */
 object AaServiceDiscovery {
 
-    fun buildResponse(settings: AppSettings): ByteArray {
+    /** What the video sink advertises: size, AA resolution tier, density and fps tier. */
+    private class VideoSpec(val width: Int, val height: Int, val resolutionEnum: Int, val density: Int, val fpsEnum: Int)
+
+    private fun videoSpec(settings: AppSettings): VideoSpec {
         val light = dev.drivebridge.app.dashboard.DashboardPrefs.current.aaLight
         val width = if (light) 800 else settings.effectiveWidth
         val height = if (light) 480 else settings.effectiveHeight
@@ -40,6 +43,22 @@ object AaServiceDiscovery {
             else -> settings.effectiveDensityDpi(width, height)
         }
         val fpsEnum = if (settings.fps >= 60) 1 else 2 // 1=60fps, 2=30fps in AA proto
+        return VideoSpec(width, height, resolutionEnum, density, fpsEnum)
+    }
+
+    /** Diagnostics: the Android Auto picture we ask the phone for. */
+    fun describe(settings: AppSettings): String = videoSpec(settings).run {
+        val tier = when (resolutionEnum) { 3 -> "1920x1080"; 2 -> "1280x720"; else -> "800x480" }
+        "video ${width}x$height (AA tier $tier) @ ${density}dpi, ${if (fpsEnum == 1) 60 else 30} fps, margins 0x0"
+    }
+
+    fun buildResponse(settings: AppSettings): ByteArray {
+        val spec = videoSpec(settings)
+        val width = spec.width
+        val height = spec.height
+        val resolutionEnum = spec.resolutionEnum
+        val density = spec.density
+        val fpsEnum = spec.fpsEnum
 
         return ProtobufWriter().apply {
             // Service 1: Input Source (Touchscreen)

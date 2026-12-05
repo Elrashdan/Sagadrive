@@ -243,7 +243,8 @@ class CarDisplay(
         }
         logger.i(
             "CarDisplay",
-            "VirtualDisplay #${virtualDisplay?.display?.displayId} created ${width}x${height} @ ${clampedDpi}dpi ${virtualDisplay?.display?.refreshRate?.toInt()} Hz (public=$isPublicVirtualDisplay)",
+            "VirtualDisplay #${virtualDisplay?.display?.displayId} created ${width}x${height} @ ${clampedDpi}dpi ${virtualDisplay?.display?.refreshRate?.toInt()} Hz (public=$isPublicVirtualDisplay)" +
+                " = dashboard canvas ${width * 160 / clampedDpi}x${height * 160 / clampedDpi} dp (designed for about 853x480 dp)",
         )
         switchMode(
             mode = mode,
