@@ -14,10 +14,23 @@ import dev.drivebridge.app.radio.RadioEngine
 object AlertDucking {
     const val VOLUME = 0.5f
 
-    // MEDIA, the radio's path, which reaches the car: Android Auto takes NAVIGATION_GUIDANCE for itself
-    // (field 2026-12-01: alerts silent, or the music stopped for them).
+    /**
+     * The usage of everything we play to the car (our sounds and Android Auto's own music, guidance and voice).
+     * Not MEDIA: while Android Auto runs it captures MEDIA players into "remote-submix" and sends them to the head unit,
+     * which is us, so Android Auto's music came back into Android Auto and the car heard nothing. Owner logs 1.24.5 and
+     * 1.24.8: every silent session had our player moved to remote-submix (type 25), every working one stayed on the car's
+     * Bluetooth (type 8); ALLOW_CAPTURE_BY_NONE (1.24.7) and preferredDevice do not stop it (Android Auto may capture
+     * anyway, and its route wins). NAVIGATION_GUIDANCE is captured too (1.9, 1.21.1). ACCESSIBILITY follows the media
+     * route and the media volume, and Android Auto does not ask for it. Not proven in the car yet: the log's
+     * "captured by Android Auto" line says if it still happens.
+     */
+    const val CAR_USAGE = AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
+
+    /** Android's "remote-submix" output: sound taken by Android Auto (or a screen recorder) instead of played. */
+    const val TYPE_CAPTURED = 25
+
     val attributes: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setUsage(CAR_USAGE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .apply { noCapture() }
         .build()

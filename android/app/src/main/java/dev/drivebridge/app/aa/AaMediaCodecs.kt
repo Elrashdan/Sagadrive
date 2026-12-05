@@ -156,9 +156,9 @@ class AaAudioPlayer(
         val isMedia = channelId == AaChannels.MEDIA_AUDIO
         val sampleRate = if (isMedia) 48000 else 16000
         val channelMask = if (isMedia) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
-        // MEDIA for every channel: during projection the phone silences NAVIGATION_GUIDANCE from other apps, so Maps'
-        // directions and the Assistant's answers were never heard (owner 1.20.3: no guidance voice, "mic does nothing").
-        val usage = AudioAttributes.USAGE_MEDIA
+        // Not NAVIGATION_GUIDANCE (the phone hands it to Android Auto: owner 1.20.3, no guidance voice) and not MEDIA
+        // (Android Auto captured our music player back into itself: silent music, owner logs 1.24.5 / 1.24.8).
+        val usage = dev.drivebridge.app.safety.AlertDucking.CAR_USAGE
 
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -190,7 +190,15 @@ class AaAudioPlayer(
                     applyRouting(t)
                     logger.i("AaAudio", "sound channel $channelId started (${if (isMedia) "music" else "voice"})")
                     // Where the music really goes (type 8 = car Bluetooth, 2 = phone speaker, 25 = back into Android Auto).
-                    if (isMedia) t.addOnRoutingChangedListener({ r -> logger.i("AaAudio", "music goes to ${r.routedDevice?.productName} (type ${r.routedDevice?.type})") }, null)
+                    t.addOnRoutingChangedListener({ r ->
+                        val type = r.routedDevice?.type
+                        val what = if (isMedia) "music" else "voice channel $channelId"
+                        if (type == dev.drivebridge.app.safety.AlertDucking.TYPE_CAPTURED) {
+                            logger.w("AaAudio", "$what captured by Android Auto (remote-submix, usage $usage): the car will not hear it")
+                        } else if (isMedia) {
+                            logger.i("AaAudio", "music goes to ${r.routedDevice?.productName} (type $type)")
+                        }
+                    }, null)
                 }
         }.onFailure { err ->
             logger.e("AaAudioPlayer", "Failed to create AudioTrack for ch=$channelId", err)

@@ -52,7 +52,11 @@ object CarAudioKeepAlive {
         // Where the sound goes (and when Bluetooth comes or goes): the line to check when the car stays silent.
         t.addOnRoutingChangedListener({ r ->
             val to = "${r.routedDevice?.productName ?: "?"} (type ${r.routedDevice?.type ?: "?"})"
-            if (to != lastRoute) { lastRoute = to; log("phone sound goes to $to") }
+            if (to != lastRoute) {
+                lastRoute = to
+                log(if (r.routedDevice?.type == AlertDucking.TYPE_CAPTURED) "phone sound goes to $to: captured by Android Auto, the car will not hear it"
+                    else "phone sound goes to $to")
+            }
         }, main)
         track = t
         Thread({
