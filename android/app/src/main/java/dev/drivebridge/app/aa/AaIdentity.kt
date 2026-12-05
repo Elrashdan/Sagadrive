@@ -140,6 +140,29 @@ class AaIdentity(
         throw lastError ?: IllegalStateException("download failed")
     }
 
+    /** TEST (Developer tools): is Dashvia's own certificate in the override folder right now? */
+    val ownCertificateActive: Boolean get() = File(identityDir, OWN_MARKER).exists() && hasPair(identityDir)
+
+    /** TEST: put a fresh Dashvia certificate in the override folder; it is used from the next Android Auto start. */
+    suspend fun useOwnCertificate() = withContext(Dispatchers.IO) {
+        val pem = OwnCertificate.generate()
+        requireMatchingPair(parseCertificates(pem.certificate).first(), parsePrivateKey(pem.privateKey))
+        writeAtomically(File(identityDir, CERT_NAME), pem.certificate)
+        writeAtomically(File(identityDir, KEY_NAME), pem.privateKey)
+        File(identityDir, OWN_MARKER).writeText("made by Developer tools")
+        logger.i("AaIdentity", "Own Dashvia certificate made: Android Auto uses it from its next start")
+    }
+
+    /** TEST: remove only the certificate Developer tools made (never a pair the user put there). */
+    suspend fun useDownloadedCertificate() = withContext(Dispatchers.IO) {
+        val marker = File(identityDir, OWN_MARKER)
+        if (!marker.exists()) return@withContext
+        File(identityDir, CERT_NAME).delete()
+        File(identityDir, KEY_NAME).delete()
+        marker.delete()
+        logger.i("AaIdentity", "Own Dashvia certificate removed: back to the downloaded one")
+    }
+
     private fun httpGet(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
@@ -166,6 +189,7 @@ class AaIdentity(
     companion object {
         private const val CERT_NAME = "headunit.crt"
         private const val KEY_NAME = "headunit.key"
+        private const val OWN_MARKER = "dashvia-own.txt"
         private const val SOURCE_BASE = "https://raw.githubusercontent.com/opencardev/aasdk/newdev/cert"
 
         fun parseCertificates(pemText: String): List<X509Certificate> {
