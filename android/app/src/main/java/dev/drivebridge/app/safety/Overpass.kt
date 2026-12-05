@@ -28,7 +28,7 @@ object Overpass {
             readTimeout = 22_000
             requestMethod = "POST"
             doOutput = true
-            setRequestProperty("User-Agent", "ProtonDirectDrive/1.8")
+            setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
         }
         try {
             conn.outputStream.use { it.write(("data=" + URLEncoder.encode(q, "UTF-8")).toByteArray()) }

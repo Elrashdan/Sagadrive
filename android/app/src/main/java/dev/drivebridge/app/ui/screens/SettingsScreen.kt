@@ -263,11 +263,12 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(6.dp))
             // Owner 2026-12-03: Android refuses the phone speaker to other apps; this presses the call screen's button.
+            // Play rule: say what the Accessibility service does before sending the driver to turn it on.
+            var disclose by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
             ButtonRow {
-                GhostButton(t("زر سبيكر المكالمة (إمكانية الوصول)", "Call speaker button (Accessibility)"), Modifier.weight(1f)) {
-                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
+                GhostButton(t("زر سبيكر المكالمة (إمكانية الوصول)", "Call speaker button (Accessibility)"), Modifier.weight(1f)) { disclose = true }
             }
+            if (disclose) AccessibilityDisclosureDialog(ar, onAgree = { disclose = false; AccessibilityDisclosure.openSettings(ctx) }, onDismiss = { disclose = false })
         }
 
         // ---- More

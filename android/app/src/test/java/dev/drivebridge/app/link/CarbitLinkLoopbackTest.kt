@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
  */
 class CarbitLinkLoopbackTest {
     @get:Rule
-    val paparazzi = Paparazzi() // only for an Android Context (DiagnosticLogger needs one)
+    val paparazzi = Paparazzi(environment = dev.drivebridge.app.snap.snapEnvironment()) // only for an Android Context (DiagnosticLogger needs one)
 
     /** USB transport whose "car side" is driven by the test. */
     private class FakeUsb : CarTransport {

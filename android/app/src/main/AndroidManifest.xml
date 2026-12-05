@@ -24,9 +24,7 @@
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission
-        android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
+    <!-- No QUERY_ALL_PACKAGES: the <queries> below show exactly the apps the car screen lists or talks to. -->
 
     <uses-feature
         android:name="android.hardware.usb.accessory"
@@ -52,6 +50,10 @@
         <package android:name="com.anghami" />
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.samsung.SMT" />
+        <!-- Call notifications come from these (no launcher icon): their names on the call card. -->
+        <package android:name="com.android.server.telecom" />
+        <package android:name="com.samsung.android.incallui" />
+        <!-- Every app with a home-screen icon: the car's app grid, app names and icons on cards. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -65,14 +67,18 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Music apps' playlists in the Media screen (media/MediaLibrary.kt). -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
     </queries>
 
     <application
         android:name=".DriveBridgeApp"
         android:allowBackup="true"
-        android:icon="@drawable/ic_launcher_drivebridge"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_launcher_drivebridge"
+        android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.DriveBridge"
         android:usesCleartextTraffic="true">

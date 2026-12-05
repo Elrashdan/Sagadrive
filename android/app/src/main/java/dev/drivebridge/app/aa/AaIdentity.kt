@@ -101,6 +101,7 @@ class AaIdentity(
 
             val subject = certs.first().subjectX500Principal?.name ?: "headunit"
             logger.i("AaIdentity", "Loaded head-unit certificate from ${dir.absolutePath}: $subject")
+            logCertificateDetails(dir, certs)
             IdentityLoadResult.Ready(sslContext, subject, dir.absolutePath)
         }.getOrElse { err ->
             logger.e("AaIdentity", "Failed to parse headunit.crt / headunit.key", err)
@@ -140,6 +141,62 @@ class AaIdentity(
         throw lastError ?: IllegalStateException("download failed")
     }
 
+    /** TEST (Developer tools): is Dashvia's own certificate in the override folder right now? */
+    val ownCertificateActive: Boolean get() = File(identityDir, OWN_MARKER).exists() && hasPair(identityDir)
+
+    /** TEST: put a fresh Dashvia certificate in the override folder; it is used from the next Android Auto start. */
+    suspend fun useOwnCertificate() = withContext(Dispatchers.IO) {
+        val pem = OwnCertificate.generate()
+        requireMatchingPair(parseCertificates(pem.certificate).first(), parsePrivateKey(pem.privateKey))
+        writeAtomically(File(identityDir, CERT_NAME), pem.certificate)
+        writeAtomically(File(identityDir, KEY_NAME), pem.privateKey)
+        File(identityDir, OWN_MARKER).writeText("made by Developer tools")
+        logger.i("AaIdentity", "Own Dashvia certificate made: Android Auto uses it from its next start")
+    }
+
+    /** TEST: remove only the certificate Developer tools made (never a pair the user put there). */
+    suspend fun useDownloadedCertificate() = withContext(Dispatchers.IO) {
+        val marker = File(identityDir, OWN_MARKER)
+        if (!marker.exists()) return@withContext
+        File(identityDir, CERT_NAME).delete()
+        File(identityDir, KEY_NAME).delete()
+        marker.delete()
+        logger.i("AaIdentity", "Own Dashvia certificate removed: back to the downloaded one")
+    }
+
+    /** Diagnostics: which certificate Android Auto will see, who signed it and until when it is valid. */
+    private fun logCertificateDetails(dir: File, certs: List<X509Certificate>) {
+        val cert = certs.first()
+        val source = when {
+            dir == identityDir && File(identityDir, OWN_MARKER).exists() -> "own Dashvia certificate (TEST from Developer tools)"
+            dir == identityDir -> "override folder"
+            else -> "downloaded aasdk certificate"
+        }
+        val selfSigned = cert.issuerX500Principal == cert.subjectX500Principal
+        val sha256 = java.security.MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+            .joinToString("") { "%02x".format(it) }
+        logger.i(
+            "AaIdentity",
+            "Certificate check: source=$source; issuer=${cert.issuerX500Principal.name}; " +
+                "selfSigned=$selfSigned; chain=${certs.size}; key=${cert.publicKey.algorithm}; sig=${cert.sigAlgName}; " +
+                "validUntil=${cert.notAfter}; sha256=${sha256.take(16)}…",
+        )
+        val daysLeft = (cert.notAfter.time - System.currentTimeMillis()) / 86_400_000L
+        when {
+            System.currentTimeMillis() < cert.notBefore.time ->
+                logger.w("AaIdentity", "Certificate not valid yet (from ${cert.notBefore}): check the phone's date and time")
+            daysLeft < 0 -> logger.w("AaIdentity", "Certificate EXPIRED ${-daysLeft} days ago: Android Auto may refuse it")
+            daysLeft < 90 -> logger.w("AaIdentity", "Certificate expires in $daysLeft days")
+        }
+        if (selfSigned) {
+            logger.i(
+                "AaIdentity",
+                "Self-signed certificate: if the TLS handshake below fails, the phone checks who signed it " +
+                    "(then go back to the downloaded certificate in Developer tools)",
+            )
+        }
+    }
+
     private fun httpGet(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
@@ -166,6 +223,7 @@ class AaIdentity(
     companion object {
         private const val CERT_NAME = "headunit.crt"
         private const val KEY_NAME = "headunit.key"
+        private const val OWN_MARKER = "dashvia-own.txt"
         private const val SOURCE_BASE = "https://raw.githubusercontent.com/opencardev/aasdk/newdev/cert"
 
         fun parseCertificates(pemText: String): List<X509Certificate> {

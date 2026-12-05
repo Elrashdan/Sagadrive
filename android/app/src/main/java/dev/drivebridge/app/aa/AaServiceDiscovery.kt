@@ -23,7 +23,10 @@ object AaChannels {
  */
 object AaServiceDiscovery {
 
-    fun buildResponse(settings: AppSettings): ByteArray {
+    /** What the video sink advertises: size, AA resolution tier, density and fps tier. */
+    private class VideoSpec(val width: Int, val height: Int, val resolutionEnum: Int, val density: Int, val fpsEnum: Int)
+
+    private fun videoSpec(settings: AppSettings): VideoSpec {
         val light = dev.drivebridge.app.dashboard.DashboardPrefs.current.aaLight
         val width = if (light) 800 else settings.effectiveWidth
         val height = if (light) 480 else settings.effectiveHeight
@@ -40,6 +43,22 @@ object AaServiceDiscovery {
             else -> settings.effectiveDensityDpi(width, height)
         }
         val fpsEnum = if (settings.fps >= 60) 1 else 2 // 1=60fps, 2=30fps in AA proto
+        return VideoSpec(width, height, resolutionEnum, density, fpsEnum)
+    }
+
+    /** Diagnostics: the Android Auto picture we ask the phone for. */
+    fun describe(settings: AppSettings): String = videoSpec(settings).run {
+        val tier = when (resolutionEnum) { 3 -> "1920x1080"; 2 -> "1280x720"; else -> "800x480" }
+        "video ${width}x$height (AA tier $tier) @ ${density}dpi, ${if (fpsEnum == 1) 60 else 30} fps, margins 0x0"
+    }
+
+    fun buildResponse(settings: AppSettings): ByteArray {
+        val spec = videoSpec(settings)
+        val width = spec.width
+        val height = spec.height
+        val resolutionEnum = spec.resolutionEnum
+        val density = spec.density
+        val fpsEnum = spec.fpsEnum
 
         return ProtobufWriter().apply {
             // Service 1: Input Source (Touchscreen)
@@ -135,22 +154,22 @@ object AaServiceDiscovery {
             }
 
             // Head-unit metadata (legacy fields 2-10 + modern HeadUnitInfo field 17 for AA 12+/13+)
-            writeStringField(2, "Proton")
-            writeStringField(3, "Saga Direct Drive")
+            writeStringField(2, "Dashvia")
+            writeStringField(3, "Dashvia")
             writeStringField(4, "2025")
             writeStringField(5, "DB-1000")
             writeInt32Field(6, 0) // DRIVER_POSITION_LEFT (0 = LHD, 1 = RHD)
-            writeStringField(7, "DriveBridge")
+            writeStringField(7, "Dashvia")
             writeStringField(8, "Virtual Projection")
             writeStringField(9, "1.0.0")
             writeStringField(10, "1.0.0")
-            writeStringField(14, "Proton Direct Drive") // display_name
+            writeStringField(14, "Dashvia") // display_name
             writeMessageField(17) {
-                writeStringField(1, "Proton")
-                writeStringField(2, "Saga Direct Drive")
+                writeStringField(1, "Dashvia")
+                writeStringField(2, "Dashvia")
                 writeStringField(3, "2025")
                 writeStringField(4, "DB-1000")
-                writeStringField(5, "DriveBridge")
+                writeStringField(5, "Dashvia")
                 writeStringField(6, "Virtual Projection")
                 writeStringField(7, "1.0.0")
                 writeStringField(8, "1.0.0")

@@ -408,7 +408,7 @@ class AndroidAutoServer(
         // Every Channel-0 message in aasdk ControlServiceChannel uses MessageType::SPECIFIC (isControl = false).
         when (msg.messageType) {
             AaMessageType.SERVICE_DISCOVERY_REQUEST -> {
-                logger.i("AndroidAutoServer", "Responding to ServiceDiscoveryRequest")
+                logger.i("AndroidAutoServer", "Responding to ServiceDiscoveryRequest: ${AaServiceDiscovery.describe(settings)}")
                 sendEncrypted(
                     AaChannels.CONTROL,
                     false,
