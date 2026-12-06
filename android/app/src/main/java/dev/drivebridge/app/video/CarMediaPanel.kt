@@ -149,7 +149,7 @@ class CarMediaPanel(
             setPadding(kit.dp(16f), 0, kit.dp(16f), 0)
         }
         keyboard.attachEditText(search, KeyboardInputMode.SEARCH, KeyboardActionKind.SEARCH, search.hint.toString()) { q -> runSearch(q) }
-        searchRow.addView(search, LayoutParams(0, kit.dp(42f), 1f))
+        searchRow.addView(kit.withMic(search, t("بحث صوتي", "Voice search"), 32f) { keyboard.dictateInto(search) }, LayoutParams(0, kit.dp(42f), 1f))
         searchRow.addView(kit.pill(t("+ رابط", "+ URL")) { askCustomUrl() }.apply {
             (layoutParams as LayoutParams).marginStart = kit.dp(8f)
         })

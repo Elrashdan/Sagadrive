@@ -51,6 +51,8 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var map: MapLibreMap? = null
     private var style: Style? = null
     private var follow = true
+    /** Set by recenter / resumeFollow / setDriving: the next fix moves the camera even if the car has not moved. */
+    private var cameraDue = false
     private var followAgainAt = 0L
     private var zoom = BROWSE_ZOOM
     private var driving = false
@@ -378,9 +380,12 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         val target = LatLng(lat + ahead * cos(rad) / 111_320.0, lng + ahead * sin(rad) / (111_320.0 * cos(Math.toRadians(lat))))
         // Standing still: GPS wanders a metre or two and re-rendered the whole map each fix.
         val still = drawn?.let { it.distanceTo(target) < 3.0 && abs((state.bearingDeg - drawnBearing + 540f) % 360f - 180f) < 3f } == true
-        if (still) return
-        moveCar(target, state.bearingDeg)
+        // A camera asked for (My location, a route started) is moved even when the car stands still (owner, 1.27.0:
+        // after Start and after My location the map stayed where it was while parked).
+        if (still && !cameraDue) return
+        if (!still) moveCar(target, state.bearingDeg)
         if (!follow) return
+        cameraDue = false
         val camera = CameraPosition.Builder()
             .target(target)
             .zoom(zoom)
@@ -450,6 +455,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         zoom = if (on) DRIVE_ZOOM else BROWSE_ZOOM
         style?.getLayer("car")?.setProperties(PropertyFactory.iconSize(if (on) DRIVE_ARROW else BROWSE_ARROW))
         if (!on) { greyTo = 0f; paintRoute() }
+        cameraDue = true
         lastKey = 0L
         lastCameraMs = 0L
     }
@@ -461,6 +467,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
 
     override fun recenter() {
         follow = true
+        cameraDue = true
         followAgainAt = 0L
         zoom = if (driving) DRIVE_ZOOM else BROWSE_ZOOM
         lastKey = 0L
@@ -482,6 +489,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
 
     override fun resumeFollow() {
         follow = true
+        cameraDue = true
         followAgainAt = 0L
         lastKey = 0L
         lastCameraMs = 0L

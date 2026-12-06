@@ -62,7 +62,9 @@ class ChromeBrowserPanel(
     private val stripBg = Color.parseColor("#1C1E21")
 
     private val tabStrip = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.BOTTOM }
-    private val webHost = FrameLayout(context)
+    private val webHost = PageHost(context, PAGE_SCALE)
+    /** Our own full screen (the video's box stretched over the page) when the site's full screen did not come. */
+    private var pseudoHost: FrameLayout? = null
     private var videoHost: FrameLayout? = null
     private var videoCallback: WebChromeClient.CustomViewCallback? = null
     private var browserBars: List<View> = emptyList()
@@ -135,7 +137,7 @@ class ChromeBrowserPanel(
             hint = omnibox.hint.toString(),
             onSubmit = { raw -> navigate(raw) },
         )
-        toolbar.addView(omnibox, LayoutParams(0, kit.dp(40f), 1f).apply { setMargins(kit.dp(6f), 0, kit.dp(6f), 0) })
+        toolbar.addView(kit.withMic(omnibox, if (isAr) "بحث صوتي" else "Voice search", 32f) { keyboard.dictateInto(omnibox) }, LayoutParams(0, kit.dp(40f), 1f).apply { setMargins(kit.dp(6f), 0, kit.dp(6f), 0) })
         toolbar.addView(toolButton(R.drawable.ic_pd_fullscreen) { requestVideo() }.apply {
             contentDescription = if (isAr) "عرض الفيديو بملء الشاشة" else "Full-screen video"
         })
@@ -188,6 +190,26 @@ class ChromeBrowserPanel(
                     recycle()
                 }
             }
+            // The site's own full screen did not open (owner 1.27.0: the button did nothing): stretch the video ourselves.
+            postDelayed({ if (videoHost == null && pseudoHost == null && current()?.web === web) pseudoFullscreen(web) }, 900L)
+        }
+    }
+
+    private fun pseudoFullscreen(web: WebView) {
+        if (!videoAllowed()) return
+        web.evaluateJavascript(PSEUDO_FS_JS) { ok ->
+            if (ok != "true" || pseudoHost != null) return@evaluateJavascript
+            keyboard.hide()
+            browserBars = (0 until childCount).map { getChildAt(it) }.filter { it !== webHost && it.visibility == View.VISIBLE }
+            browserBars.forEach { it.visibility = View.GONE }
+            pseudoHost = FrameLayout(context).apply {
+                addView(toolButton(R.drawable.ic_pd_arrow_back) { exitVideo() }.apply {
+                    contentDescription = if (isAr) "الخروج من ملء الشاشة" else "Exit full screen"
+                    val p = kit.dp(13f); setPadding(p, p, p, p)
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(190, 20, 22, 26)) }
+                }, FrameLayout.LayoutParams(kit.dp(54f), kit.dp(54f), Gravity.CENTER_VERTICAL or Gravity.LEFT).apply { leftMargin = kit.dp(12f) })
+            }.also { webHost.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.LEFT)) }
+            onVideoFullscreen(true)
         }
     }
 
@@ -216,6 +238,14 @@ class ChromeBrowserPanel(
 
     /** Back to the page; the video keeps playing there. False when no video was full screen. */
     fun exitVideo(): Boolean {
+        pseudoHost?.let { p ->
+            pseudoHost = null
+            webHost.removeView(p)
+            current()?.web?.evaluateJavascript(UNDO_PSEUDO_FS_JS, null)
+            browserBars.forEach { it.visibility = View.VISIBLE }
+            onVideoFullscreen(false)
+            return true
+        }
         val host = videoHost ?: return false
         videoHost = null
         host.removeAllViews()
@@ -428,7 +458,7 @@ class ChromeBrowserPanel(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                if (DashboardPrefs.current.youtubeUnlock) view?.evaluateJavascript(KEEP_PLAYING_JS, null)
+                view?.evaluateJavascript(KEEP_PLAYING_JS, null) // always (owner 1.27.0: YouTube paused by itself)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -436,7 +466,7 @@ class ChromeBrowserPanel(
                 if (current()?.web === self && !url.isNullOrBlank()) omnibox.setText(url)
                 if (view != null) {
                     keyboard.injectWebViewInputBridge(view)
-                    if (DashboardPrefs.current.youtubeUnlock) view.evaluateJavascript(KEEP_PLAYING_JS, null)
+                    view.evaluateJavascript(KEEP_PLAYING_JS, null)
                 }
                 updateNavButtons()
                 renderTabs()
@@ -444,7 +474,67 @@ class ChromeBrowserPanel(
         }
     }
 
+    /**
+     * Holds the tabs' pages drawn at [scale] (owner 1.27.0: pages looked zoomed in). The page is laid out larger and
+     * shrunk back to the box, so sites get a wider window (more like a tablet than a big phone); touches follow the
+     * scale on their own. The site's full-screen video is not a WebView and stays at full size.
+     */
+    private class PageHost(context: Context, private val scale: Float) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val w = (MeasureSpec.getSize(widthMeasureSpec) / scale).toInt()
+            val h = (MeasureSpec.getSize(heightMeasureSpec) / scale).toInt()
+            for (i in 0 until childCount) {
+                val c = getChildAt(i)
+                if (c is WebView) c.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+            }
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            for (i in 0 until childCount) {
+                val c = getChildAt(i)
+                if (c !is WebView) continue
+                c.layout(0, 0, c.measuredWidth, c.measuredHeight)
+                c.pivotX = 0f
+                c.pivotY = 0f
+                c.scaleX = scale
+                c.scaleY = scale
+            }
+        }
+    }
+
     companion object {
+        /** Pages at 80 %: on the car screen a 1024 px wide browser was only ~700 CSS px, the phone layout. */
+        const val PAGE_SCALE = 0.8f
+
+        /** Our full screen: the biggest video's player box covers the page (the site's own controls stay). */
+        const val PSEUDO_FS_JS = """
+            (function(){
+              var all = [].slice.call(document.querySelectorAll('video')).filter(function(v){ return v.offsetWidth > 0; });
+              all.sort(function(a, b){ return b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight; });
+              if (!all.length) return false;
+              var el = document.querySelector('#player-container-id') || all[0].closest('.html5-video-player') || all[0];
+              if (!document.getElementById('__pddFs')) {
+                var st = document.createElement('style'); st.id = '__pddFs';
+                st.textContent = '.__pddFs{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;z-index:2147483647!important;background:#000!important}'
+                  + '.__pddFs video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important}'
+                  + 'html.__pddFsOn,html.__pddFsOn body{overflow:hidden!important}';
+                (document.head || document.documentElement).appendChild(st);
+              }
+              el.classList.add('__pddFs'); document.documentElement.classList.add('__pddFsOn'); window.scrollTo(0, 0);
+              return true;
+            })();
+        """
+
+        const val UNDO_PSEUDO_FS_JS = """
+            (function(){
+              var s = document.getElementById('__pddFs'); if (s) s.remove();
+              [].slice.call(document.querySelectorAll('.__pddFs')).forEach(function(e){ e.classList.remove('__pddFs'); });
+              document.documentElement.classList.remove('__pddFsOn');
+            })();
+        """
+
         const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
         /** Swallows the next touch and uses it to put the page's biggest video (with its player controls) in full screen. */
@@ -481,6 +571,25 @@ class ChromeBrowserPanel(
               document.addEventListener('webkitvisibilitychange', stop, true);
               window.addEventListener('pagehide', stop, true);
               window.addEventListener('blur', stop, true);
+              // A pause nobody touched the screen for (the site's "still watching?", a lost focus) is undone;
+              // a pause the driver asked for (a touch or key just before) is kept. At most 3 tries a minute.
+              var lastUser = 0, tries = [];
+              var mark = function(){ lastUser = Date.now(); };
+              ['touchstart', 'mousedown', 'keydown', 'click'].forEach(function(t){ document.addEventListener(t, mark, true); });
+              document.addEventListener('pause', function(e){
+                var v = e.target;
+                if (!v || v.tagName !== 'VIDEO' || v.ended || v.currentTime < 1) return;
+                if (Date.now() - lastUser < 2000) return;
+                setTimeout(function(){
+                  var now = Date.now();
+                  tries = tries.filter(function(t){ return now - t < 60000; });
+                  if (!v.paused || v.ended || !v.isConnected || now - lastUser < 2000 || tries.length >= 3) return;
+                  tries.push(now);
+                  var b = document.querySelector('yt-confirm-dialog-renderer #confirm-button, ytm-confirm-dialog-renderer button, .ytp-pause-overlay-container button');
+                  if (b) b.click();
+                  var p = v.play(); if (p && p.catch) p.catch(function(){});
+                }, 400);
+              }, true);
             })();
         """
     }
