@@ -50,7 +50,7 @@ class CarSettingsPanel(
         orientation = HORIZONTAL
         val side = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(8f), kit.dp(12f), kit.dp(8f), kit.dp(12f))
             addView(kit.text(if (isAr) "الإعدادات" else "Settings", 22f, bold = true).apply {
                 setPadding(kit.dp(10f), 0, kit.dp(10f), kit.dp(12f))

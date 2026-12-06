@@ -104,7 +104,7 @@ class PhonePanel(
         // ---- Contacts
         val left = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(12f), kit.dp(12f), kit.dp(12f), 0)
         }
         search = EditText(context).apply {
@@ -117,7 +117,7 @@ class PhonePanel(
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             showSoftInputOnFocus = false
-            background = kit.rounded(Color.argb(40, 255, 255, 255), 23f)
+            background = kit.searchBg(this, 23f)
             setPadding(kit.dp(16f), 0, kit.dp(16f), 0)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -143,7 +143,7 @@ class PhonePanel(
         val pad = LinearLayout(context).apply {
             orientation = VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(12f), kit.dp(10f), kit.dp(12f), kit.dp(12f))
         }
         pad.addView(LinearLayout(context).apply {

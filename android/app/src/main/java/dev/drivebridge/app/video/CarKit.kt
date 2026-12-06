@@ -52,17 +52,20 @@ class CarKit(
 
     /** Glass for cards on the map: the map itself shows through blurred, like the rest of the dashboard shows the wallpaper. */
     /** Dark enough that white text and icons read over the light day map too (owner photo 2026-12-03). */
-    fun mapGlassBg(host: View, radiusDp: Float, tint: Int = Color.argb(178, 14, 16, 22)): android.graphics.drawable.Drawable =
-        mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }) } ?: glassBg(host, radiusDp, strong = true)
+    fun mapGlassBg(host: View, radiusDp: Float, tint: Int = Color.argb(178, 14, 16, 22), rim: Boolean = true): android.graphics.drawable.Drawable =
+        mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }, rim = rim) } ?: glassBg(host, radiusDp, strong = true)
 
     /** Glass over the wallpaper (dashboard), or dark translucent glass when there is none (over Android Auto). */
-    fun glassBg(host: View, radiusDp: Float, strong: Boolean = false): android.graphics.drawable.Drawable {
+    /** [soft]: the dashboard's big cards (1.27.0, CarPlay-like): lighter, so the wallpaper's colour shows, and no rim. */
+    fun glassBg(host: View, radiusDp: Float, strong: Boolean = false, soft: Boolean = false): android.graphics.drawable.Drawable {
         val src = glass
         return if (src != null) {
             GlassDrawable(host, src, rootProvider, dpF(radiusDp), tintProvider = {
-                val a = DashboardPrefs.current.glassTintAlpha + if (strong) 40 else 0
-                Color.argb(a.coerceAtMost(240), 16, 18, 24)
-            })
+                val base = DashboardPrefs.current.glassTintAlpha
+                // Soft (owner's 1.27.0 drawing): about half the tint, slightly blue, so the waves show through.
+                if (soft) Color.argb((base * 0.5f).toInt().coerceIn(48, 150), 20, 26, 62)
+                else Color.argb((base + if (strong) 40 else 0).coerceAtMost(240), 16, 18, 24)
+            }, rim = !soft)
         } else {
             GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -72,6 +75,15 @@ class CarKit(
                 setStroke(1, Color.argb(70, 255, 255, 255))
             }
         }
+    }
+
+    /**
+     * Every search bar (map, apps, stations, contacts) looks the same (owner 1.27.0): the soft glass of the cards
+     * with a faint white veil so it stands out inside a card too. Over the map it is the map's glass, a little bluer.
+     */
+    fun searchBg(host: View, radiusDp: Float, overMap: Boolean = false): android.graphics.drawable.Drawable {
+        val base = if (overMap) mapGlassBg(host, radiusDp, tint = Color.argb(150, 22, 28, 60), rim = false) else glassBg(host, radiusDp, soft = true)
+        return android.graphics.drawable.LayerDrawable(arrayOf(base, rounded(Color.argb(30, 255, 255, 255), radiusDp)))
     }
 
     fun rounded(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
@@ -151,7 +163,7 @@ class CarKit(
     /** Grouped glass card holding rows, separated by hairlines (iOS-settings style). */
     fun group(vararg rows: View): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = glassBg(this, 18f)
+        background = glassBg(this, 22f, soft = true)
         rows.forEachIndexed { i, r ->
             if (i > 0) addView(View(context).apply { setBackgroundColor(Color.argb(30, 255, 255, 255)) },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16f) })

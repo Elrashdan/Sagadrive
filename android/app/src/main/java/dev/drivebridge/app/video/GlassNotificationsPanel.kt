@@ -106,7 +106,7 @@ class GlassNotificationsPanel(
         empty.removeAllViews()
         // Frosted glass badge holding the icon, centred in the panel.
         val badge = FrameLayout(context).apply {
-            background = kit.glassBg(this, 40f, strong = true)
+            background = kit.glassBg(this, 40f, soft = true)
             addView(ImageView(context).apply {
                 setImageResource(icon)
                 setColorFilter(Color.parseColor(Tokens.TEXT_2))
@@ -122,7 +122,7 @@ class GlassNotificationsPanel(
         val sheen = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(36, 255, 255, 255), Color.argb(13, 255, 255, 255))).apply {
             cornerRadius = kit.dpF(20f)
         }
-        return LayerDrawable(arrayOf(kit.glassBg(host, 20f), sheen))
+        return LayerDrawable(arrayOf(kit.glassBg(host, 28f, soft = true), sheen))
     }
 
     private fun card(n: CarNotification, quickReplies: List<String>, fmt: SimpleDateFormat): View {
