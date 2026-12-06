@@ -559,8 +559,12 @@ class ChromeBrowserPanel(
               var el = document.querySelector('#player-container-id') || all[0].closest('.html5-video-player') || all[0];
               if (!document.getElementById('__pddFs')) {
                 var st = document.createElement('style'); st.id = '__pddFs';
-                st.textContent = '.__pddFs{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;z-index:2147483647!important;background:#000!important}'
-                  + '.__pddFs video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important;opacity:.99!important}'
+                // Every box between the container and the video is stretched too: YouTube's video box kept a
+                // height of 0 inside the stretched player, so the video played at zero size and the screen was
+                // black (seen on the owner's phone through the page inspector, 1.27.3).
+                st.textContent = '.__pddFs{position:fixed!important;inset:0!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;transform:none!important;z-index:2147483647!important;background:#000!important}'
+                  + '.__pddFs #player,.__pddFs .html5-video-player,.__pddFs .html5-video-container{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;padding:0!important;margin:0!important}'
+                  + '.__pddFs video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:contain!important;opacity:.99!important}'
                   + 'html.__pddFsOn,html.__pddFsOn body{overflow:hidden!important}';
                 (document.head || document.documentElement).appendChild(st);
               }
