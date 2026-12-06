@@ -65,31 +65,61 @@ class RadarCardView(private val kit: CarKit, private val isAr: Boolean) : Linear
     private val sign = SpeedLimitBadgeView(context)
     private val speed = kit.text("", 34f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
     private val glow = EdgeGlow(kit.dpF(3f))
+    private val head = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.parseColor(Tokens.DANGER)) },
+            LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(8f) })
+    }
+    private val now = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        addView(sign, LayoutParams(kit.dp(66f), kit.dp(66f)).apply { marginEnd = kit.dp(20f) })
+        addView(LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER
+            addView(speed)
+            addView(kit.text(if (isAr) "كم/س" else "km/h", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER })
+        })
+    }
+    /** True = the wide bar at the bottom of other screens (owner 1.25.2). */
+    var wide = false
+        private set
 
     init {
-        orientation = VERTICAL
         gravity = Gravity.CENTER
         visibility = View.GONE
         background = kit.floatingGlass(this, 24f)
-        setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.parseColor(Tokens.DANGER)) },
-                LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(8f) })
-            addView(label)
-        })
+        head.addView(label)
         listOf(distance, speed).forEach { it.includeFontPadding = false }
-        addView(distance, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            addView(sign, LayoutParams(kit.dp(66f), kit.dp(66f)).apply { marginEnd = kit.dp(20f) })
-            addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                gravity = Gravity.CENTER
-                addView(speed)
-                addView(kit.text(if (isAr) "كم/س" else "km/h", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER })
-            })
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(6f) })
+        arrange()
+    }
+
+    fun setWide(on: Boolean) {
+        if (on == wide) return
+        wide = on
+        arrange()
+    }
+
+    /** Card: kind, distance, sign and speed under each other. Bar: the same in one row. */
+    private fun arrange() {
+        listOf(head, distance, now).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        removeAllViews()
+        if (!wide) {
+            orientation = VERTICAL
+            setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
+            distance.textSize = 46f
+            head.gravity = Gravity.CENTER
+            addView(head)
+            addView(distance, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(now, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(6f) })
+        } else {
+            orientation = HORIZONTAL
+            setPadding(kit.dp(18f), kit.dp(6f), kit.dp(18f), kit.dp(6f))
+            distance.textSize = 38f
+            head.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            addView(head, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(distance, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = kit.dp(24f) })
+            addView(now, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
     }
 
     override fun dispatchDraw(canvas: Canvas) {

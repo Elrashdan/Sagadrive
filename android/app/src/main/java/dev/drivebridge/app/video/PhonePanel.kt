@@ -157,13 +157,21 @@ class PhonePanel(
         KEYS.forEach { row ->
             pad.addView(LinearLayout(context).apply {
                 row.forEach { (digit, letters) ->
-                    addView(LinearLayout(context).apply {
+                    val small = if (letters.isEmpty()) null else kit.text(letters, 12f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER; includeFontPadding = false }
+                    // While an alert bar takes the bottom of the screen the keys are shorter: the letters go, never cut in half.
+                    addView(object : LinearLayout(context) {
+                        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                            val h = MeasureSpec.getSize(heightMeasureSpec)
+                            small?.let { val v = if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED && h < kit.dp(50f)) GONE else VISIBLE; if (it.visibility != v) it.visibility = v }
+                            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                        }
+                    }.apply {
                         orientation = VERTICAL
                         gravity = Gravity.CENTER
                         background = kit.rounded(Color.argb(38, 255, 255, 255), 18f)
                         contentDescription = digit
                         addView(kit.text(digit, 25f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; includeFontPadding = false })
-                        if (letters.isNotEmpty()) addView(kit.text(letters, 12f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER; includeFontPadding = false })
+                        small?.let { addView(it) }
                         setOnClickListener { setNumber(number + digit) }
                         if (digit == "0") setOnLongClickListener { setNumber("$number+"); true }
                     }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { setMargins(kit.dp(4f), kit.dp(3f), kit.dp(4f), kit.dp(3f)) })

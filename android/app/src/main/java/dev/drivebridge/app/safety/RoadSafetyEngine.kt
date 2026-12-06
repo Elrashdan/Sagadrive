@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.atan2
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -237,6 +238,13 @@ object RoadSafetyEngine {
     }
 
     fun userPoints(): List<RadarPoint> = cameras.filter { it.user }
+
+    /** Cameras within [radiusM] of a place, for the map's camera icons (owner 1.25.2: "like Radarbot"). */
+    fun camerasNear(lat: Double, lng: Double, radiusM: Double): List<RadarPoint> {
+        val dLat = radiusM / 111_320.0
+        val dLng = dLat / cos(Math.toRadians(lat)).coerceAtLeast(0.2)
+        return cameras.filter { abs(it.lat - lat) <= dLat && abs(it.lng - lng) <= dLng }
+    }
 
     fun deleteUserPoint(id: String) {
         cameras = cameras.filterNot { it.id == id }

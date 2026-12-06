@@ -44,7 +44,10 @@ class CarSnapshotTest {
         (f.get(dev.drivebridge.app.safety.RoadSafetyEngine) as kotlinx.coroutines.flow.MutableStateFlow<dev.drivebridge.app.safety.RoadSafetyState>).value = dev.drivebridge.app.safety.RoadSafetyState(limitKmh = 80)
     }
 
-    @org.junit.Before fun reset() = clearRadar()
+    @org.junit.Before fun reset() {
+        clearRadar()
+        dev.drivebridge.app.video.Motion.enabled = false // Paparazzi runs no animations
+    }
 
     private lateinit var media: MediaSessionController
 
@@ -221,10 +224,43 @@ class CarSnapshotTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, field<android.view.View>(d, "driveCard").visibility)
     }
 
+    /** Other screens: the alert is a wide bar at the bottom of the screen area (not the dock), and the screen makes room. */
+    private fun assertBar(d: InfotainmentDashboardView, name: String) {
+        val card = field<android.view.View>(d, name)
+        val pane = field<android.view.ViewGroup>(d, "contentPaneRoot")
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, card.visibility)
+        org.junit.Assert.assertEquals("as wide as the screen area", pane.width, card.width)
+        org.junit.Assert.assertEquals("at its bottom", pane.height, card.bottom)
+        org.junit.Assert.assertTrue("the screen made room", pane.paddingBottom >= card.height)
+    }
+
+    @Test fun callBarOnMediaScreen() {
+        setFlow(bridge, "_call", ringing)
+        val d = settled(dash())
+        d.tab("MEDIA")
+        settled(d)
+        assertBar(d, "callCard")
+        paparazzi.snapshot(d)
+        setFlow(bridge, "_call", null)
+        settled(d)
+        org.junit.Assert.assertEquals("room given back", 0, field<android.view.ViewGroup>(d, "contentPaneRoot").paddingBottom)
+    }
+
+    @Test fun radarBarOnAppsScreenEnglish() {
+        injectRadar()
+        val d = settled(dash(dev.drivebridge.app.settings.AppLanguage.EN))
+        d.tab("APPS")
+        settled(d)
+        assertBar(d, "radarCard")
+        paparazzi.snapshot(d)
+    }
+
     @Test fun messageOnAnotherScreen() {
         setFlow(bridge, "_latestHeadsUp", message())
         val d = settled(dash())
         d.tab("PHONE")
+        settled(d)
+        assertBar(d, "messageCard")
         paparazzi.snapshot(opaque(settled(d)))
     }
 

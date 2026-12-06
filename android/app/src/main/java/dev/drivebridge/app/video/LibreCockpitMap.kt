@@ -86,6 +86,9 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var places: GeoJsonSource? = null
     private var route: GeoJsonSource? = null
     private var placesData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var cams: GeoJsonSource? = null
+    private var camData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var camKey = ""
     private var routeData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
     private var nightStyle = true
     private var insets = intArrayOf(90, 90, 90, 90) // left, top, right, bottom: what the bars cover
@@ -171,6 +174,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         route = GeoJsonSource(ROUTE, routeData, GeoJsonOptions().withLineMetrics(true)).also { s.addSource(it) }
         alts = GeoJsonSource(ALTS, altData).also { s.addSource(it) }
         places = GeoJsonSource(PLACES, placesData).also { s.addSource(it) }
+        cams = GeoJsonSource(CAMS, camData).also { s.addSource(it) }
         car = GeoJsonSource(CAR).also { s.addSource(it) }
         if (nightStyle) {
             night(s)
@@ -181,6 +185,10 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         s.addImage("pdd-arrow", arrow())
         s.addImage("pdd-pin", pin("#FF453A"))
         PoiKind.values().forEach { s.addImage("pdd-" + it.name, pin(it.color)) }
+        dev.drivebridge.app.safety.RadarKind.values().forEach {
+            s.addImage("pdd-cam-" + it.name, camera(camColor(it), glow = false))
+            s.addImage("pdd-cam-on-" + it.name, camera(camColor(it), glow = true))
+        }
         val round = arrayOf(
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
@@ -205,6 +213,25 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
                 PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
                 PropertyFactory.textOptional(true),
             ),
+        )
+        // Cameras: small far out, larger close in; the one being warned about larger still. Hidden zoomed far out.
+        val camSize = Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.45f), Expression.stop(14, 0.7f), Expression.stop(17, 0.95f), Expression.stop(19, 1.1f))
+        s.addLayer(
+            SymbolLayer("cameras", CAMS).withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconSize(Expression.product(camSize, Expression.toNumber(Expression.get("scale")))),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.symbolSortKey(Expression.get("sort")),
+                PropertyFactory.textField(Expression.get("limit")),
+                PropertyFactory.textSize(12f),
+                PropertyFactory.textColor("#FFFFFF"),
+                PropertyFactory.textHaloColor("#B0000000"),
+                PropertyFactory.textHaloWidth(1.6f),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textOffset(arrayOf(0f, 1.3f)),
+                PropertyFactory.textOptional(true),
+            ).apply { minZoom = 11f },
         )
         s.addLayer(
             SymbolLayer("car", CAR).withProperties(
@@ -527,6 +554,55 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         c.drawCircle(size / 2f, size / 2f, size / 2f - 5f, p)
     }
 
+    override fun setCameras(list: List<dev.drivebridge.app.safety.RadarPoint>, alertId: String?) {
+        val key = "${list.size}:${list.firstOrNull()?.id}:${list.lastOrNull()?.id}:$alertId"
+        if (key == camKey) return
+        camKey = key
+        camData = FeatureCollection.fromFeatures(
+            list.map { c ->
+                val on = c.id == alertId
+                Feature.fromGeometry(Point.fromLngLat(c.lng, c.lat)).apply {
+                    addStringProperty("icon", (if (on) "pdd-cam-on-" else "pdd-cam-") + c.kind.name)
+                    addNumberProperty("scale", if (on) 1.45f else 1f)
+                    addNumberProperty("sort", if (on) 1 else 0)
+                    addStringProperty("limit", c.maxSpeed?.toString().orEmpty())
+                }
+            },
+        )
+        cams?.setGeoJson(camData)
+    }
+
+    private fun camColor(k: dev.drivebridge.app.safety.RadarKind) = when (k) {
+        dev.drivebridge.app.safety.RadarKind.SIGNAL -> "#FF9F0A"
+        dev.drivebridge.app.safety.RadarKind.SAVED -> "#22D3EE"
+        else -> "#FF453A"
+    }
+
+    /** Our own camera badge: a coloured disc with a white rim and a white camera; [glow] = a soft halo for the alert. */
+    private fun camera(color: String, glow: Boolean): Bitmap = draw(64) { c, size ->
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val mid = size / 2f
+        val r = if (glow) 20f else 22f
+        if (glow) {
+            p.color = Color.parseColor(color)
+            p.alpha = 70
+            c.drawCircle(mid, mid, mid, p)
+            p.alpha = 255
+        }
+        p.color = Color.WHITE
+        c.drawCircle(mid, mid, r, p)
+        p.color = Color.parseColor(color)
+        c.drawCircle(mid, mid, r - 3.5f, p)
+        // Camera: body, lens, and the small bump on top.
+        p.color = Color.WHITE
+        val bw = r * 1.05f
+        val bh = r * 0.68f
+        c.drawRoundRect(mid - bw / 2, mid - bh / 2 + 2f, mid + bw / 2, mid + bh / 2 + 2f, 4f, 4f, p)
+        c.drawRect(mid - bw / 4, mid - bh / 2 - 2f, mid + bw / 8, mid - bh / 2 + 3f, p)
+        p.color = Color.parseColor(color)
+        c.drawCircle(mid, mid + 2f, bh * 0.32f, p)
+    }
+
     private fun draw(size: Int, block: (Canvas, Int) -> Unit): Bitmap =
         Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { block(Canvas(it), size) }
 
@@ -537,6 +613,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val DAY_STYLE_URL = DAY_STYLE
         private const val CAR = "pdd-car"
         private const val PLACES = "pdd-places"
+        private const val CAMS = "pdd-cameras"
         private const val ROUTE = "pdd-route"
         private const val ALTS = "pdd-route-alts"
         private const val GLIDE_MS = 1_000
