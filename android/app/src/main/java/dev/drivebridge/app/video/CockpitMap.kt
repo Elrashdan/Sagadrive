@@ -21,4 +21,6 @@ interface CockpitMap {
     fun setNight(on: Boolean) = Unit
     /** Pixels the search bar, trip bar and buttons cover on each side, so framing keeps pins and routes visible. */
     fun setFrameInsets(left: Int, top: Int, right: Int, bottom: Int) = Unit
+    /** Speed cameras around the car; [alertId] is the one being warned about now (drawn larger, glowing). */
+    fun setCameras(list: List<dev.drivebridge.app.safety.RadarPoint>, alertId: String?) = Unit
 }

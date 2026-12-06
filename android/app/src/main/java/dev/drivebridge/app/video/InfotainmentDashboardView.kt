@@ -188,6 +188,13 @@ class InfotainmentDashboardView(
     private lateinit var driveCard: View
     private val drivePlace = android.graphics.Rect() // the drive card's last place on the home screen
     private var reply: ReplyState? = null
+    private var lastMapAlertId: String? = null
+    private var camsAtMs = 0L
+    private var camsAt: Pair<Double, Double>? = null
+    // The alert bar on other screens (declared above init: the layout is built there).
+    private var barCard: View? = null
+    private var barInset = 0
+    private var barAnim: android.animation.ValueAnimator? = null
     private lateinit var btnFullscreen: ImageView
     private lateinit var navBanner: NavBannerView
     private lateinit var navBar: NavBarView
@@ -444,6 +451,7 @@ class InfotainmentDashboardView(
 
         contentPaneRoot = FrameLayout(context).apply {
             layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            clipToPadding = false // the alert bar sits in the room the screens make at the bottom
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
         buildCockpitPanel()
@@ -1721,7 +1729,8 @@ class InfotainmentDashboardView(
     }
 
     private fun selectTab(tab: InfotainmentTab) {
-        if (activeTab != tab) {
+        val changed = activeTab != tab
+        if (changed) {
             keyboardController.hide()
         }
         activeTab = tab
@@ -1740,7 +1749,31 @@ class InfotainmentDashboardView(
         if (tab == InfotainmentTab.MEDIA) mediaPanel.bind(dev.drivebridge.app.radio.RadioEngine.state.value, mediaController.state.value)
 
         dockTabItems.forEach { (t, item) -> styleDockActive(item, t == tab) }
+        if (changed) openScreen(tab)
         syncUi()
+    }
+
+    /** A screen opens like an app in CarPlay: from slightly smaller and clear to full, with a soft spring. */
+    private fun openScreen(tab: InfotainmentTab) {
+        val v: View = when (tab) {
+            InfotainmentTab.COCKPIT -> cockpitContainer
+            InfotainmentTab.BROWSER -> browser ?: return
+            InfotainmentTab.APPS -> appsContainer
+            InfotainmentTab.NOTIFICATIONS -> notificationsContainer
+            InfotainmentTab.MEDIA -> mediaPanel
+            InfotainmentTab.SETTINGS -> settingsPanel
+            InfotainmentTab.PHONE -> phonePanel
+            else -> return
+        }
+        v.animate().cancel()
+        if (!Motion.enabled || !isAttachedToWindow) {
+            v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
+            return
+        }
+        v.alpha = 0f
+        v.scaleX = 0.96f
+        v.scaleY = 0.96f
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(Motion.ARRIVE_MS).setInterpolator(Motion.spring).start()
     }
 
     /** setText only when the value changed, so an idle dashboard does not relayout 6x a second. */
@@ -1852,6 +1885,7 @@ class InfotainmentDashboardView(
             isArabic = isAr,
         )
         liveMapView.updateLocation(dev.drivebridge.app.safety.RoadSafetyEngine.onRoad(telemetry), isAr)
+        bindMapCameras(telemetry.latitude, telemetry.longitude)
         bindNavigation()
         waitingFor?.let { home ->
             if (telemetry.latitude != null) {
@@ -1910,9 +1944,34 @@ class InfotainmentDashboardView(
         }
     }
 
-    private fun bindAlertCard() {
+
+    /** Camera icons on the map (owner 1.25.2, like Radarbot): within 6 km, refreshed every 300 m or 20 s, and at once when the warned camera changes. */
+    private fun bindMapCameras(lat: Double?, lng: Double?) {
+        val on = dev.drivebridge.app.dashboard.DashboardPrefs.current.radarEnabled
+        val alertId = dev.drivebridge.app.safety.RoadSafetyEngine.state.value.radar?.point?.id
+        if (!on || lat == null || lng == null) {
+            if (camsAt != null) liveMapView.setCameras(emptyList(), null)
+            camsAt = null
+            return
+        }
         val now = System.currentTimeMillis()
+        val moved = camsAt?.let { (a, b) -> FloatArray(1).also { android.location.Location.distanceBetween(a, b, lat, lng, it) }[0] } ?: Float.MAX_VALUE
+        if (moved < 300f && now - camsAtMs < 20_000L && alertId == lastMapAlertId) return
+        camsAt = lat to lng
+        camsAtMs = now
+        lastMapAlertId = alertId
+        liveMapView.setCameras(dev.drivebridge.app.safety.RoadSafetyEngine.camerasNear(lat, lng, 6_000.0), alertId)
+    }
+
+
+    private fun bindAlertCard() {
         val call = NotificationBridge.call.value
+        // Home: the alert takes the drive card's place. Any other screen (or the full-screen map): a wide bar at the
+        // bottom of the screen area, and the screen makes room for it (owner 1.25.2: the card covered other screens).
+        val here = activeTab == InfotainmentTab.COCKPIT && widgetsColumn.visibility == VISIBLE
+        callCard.setWide(!here)
+        radarCard.setWide(!here)
+        messageCard.setWide(!here)
         // The call card stays for the whole call, ringing or talking (owner 2026-12-03: mic, volume and end always at hand).
         val showCall = call != null
         callCard.bind(if (showCall) call else null)
@@ -1922,26 +1981,26 @@ class InfotainmentDashboardView(
         val quiet = showCall || radar || ((keyboardController.state.value.isVisible || activeTab == InfotainmentTab.NOTIFICATIONS) && reply == null)
         if (quiet) messageCard.hide(keepTime = radar) else messageCard.bind(NotificationBridge.latestHeadsUp.value, reply)
         val card = listOf(callCard, radarCard, messageCard).firstOrNull { it.visibility == VISIBLE }
-        driveCard.visibility = if (card == null) VISIBLE else INVISIBLE
+        driveCard.visibility = if (card != null && here) INVISIBLE else VISIBLE
         // The speed is shown once: in the drive card, or on the map while that card is covered or hidden.
         speedPill.visibility = if (card != null || mapFullscreen) VISIBLE else GONE
-        if (card != null) placeAlertCard(card)
+        if (card != null && here) placeAlertCard(card)
+        if (card != null && !here) showBar(card) else hideBar()
     }
 
-    /** Exactly over the drive card; on other screens the same size in the same corner. */
+    /** Exactly over the drive card on the home screen. */
     private fun placeAlertCard(card: View) {
         val root = contentPaneRoot
-        val here = activeTab == InfotainmentTab.COCKPIT && widgetsColumn.visibility == VISIBLE
-        if (here && driveCard.width > 0) {
+        if (driveCard.width > 0) {
             drivePlace.set(0, 0, driveCard.width, driveCard.height)
             root.offsetDescendantRectToMyCoords(driveCard, drivePlace)
         }
         if (drivePlace.isEmpty || root.width == 0) return
-        val w = drivePlace.width()
-        val h = drivePlace.height()
-        val x = if (here) drivePlace.left else if (drivePlace.left > dp(60f)) root.width - w else 0
-        val bar = if (!here && activeTab == InfotainmentTab.COCKPIT && navBar.visibility == VISIBLE) navBar.height + dp(18f) else 0
-        val y = if (here) drivePlace.top else root.height - h - bar
+        card.translationY = 0f
+        setCardPlace(card, drivePlace.width(), drivePlace.height(), drivePlace.left, drivePlace.top)
+    }
+
+    private fun setCardPlace(card: View, w: Int, h: Int, x: Int, y: Int) {
         val lp = card.layoutParams as LayoutParams
         if (lp.width != w || lp.height != h || lp.leftMargin != x || lp.topMargin != y) {
             lp.width = w
@@ -1949,6 +2008,67 @@ class InfotainmentDashboardView(
             lp.leftMargin = x
             lp.topMargin = y.coerceAtLeast(0)
             card.layoutParams = lp
+        }
+    }
+
+    private val barHeight: Int get() = dp(92f)
+    private val barGap: Int get() = dp(10f)
+
+    private fun showBar(card: View) {
+        val root = contentPaneRoot
+        if (root.width == 0) return
+        val h = barHeight
+        setCardPlace(card, root.width, h, 0, root.height - h)
+        if (barCard === card) return
+        val first = barCard == null
+        barCard = card
+        card.animate().cancel()
+        if (Motion.enabled) {
+            card.alpha = 0f
+            card.translationY = if (first) h.toFloat() else h * 0.35f
+            card.animate().alpha(1f).translationY(0f).setDuration(Motion.ARRIVE_MS).setInterpolator(Motion.spring).start()
+        } else {
+            card.alpha = 1f
+            card.translationY = 0f
+        }
+        resizeScreens(h + barGap)
+    }
+
+    private fun hideBar() {
+        val old = barCard ?: return
+        barCard = null
+        // The bar's own view is already hidden (or back on the home card): a picture of it slides down instead.
+        if (Motion.enabled && old.visibility != VISIBLE && old.width > 0 && old.height > 0) runCatching {
+            val shot = android.graphics.Bitmap.createBitmap(old.width, old.height, android.graphics.Bitmap.Config.ARGB_8888)
+            old.draw(android.graphics.Canvas(shot))
+            val ghost = android.widget.ImageView(context).apply { setImageBitmap(shot) }
+            val lp = old.layoutParams as LayoutParams
+            contentPaneRoot.addView(ghost, LayoutParams(lp.width, lp.height, Gravity.TOP or Gravity.LEFT).apply { leftMargin = lp.leftMargin; topMargin = lp.topMargin })
+            ghost.animate().translationY(lp.height.toFloat()).alpha(0f).setDuration(Motion.LEAVE_MS).setInterpolator(Motion.easeIn)
+                .withEndAction { contentPaneRoot.removeView(ghost); shot.recycle() }.start()
+        }
+        resizeScreens(0)
+    }
+
+    /** The screens' room at the bottom, eased like iOS: they shrink for the bar and grow back after it. */
+    private fun resizeScreens(target: Int) {
+        if (target == barInset && barAnim == null) return
+        barAnim?.cancel()
+        val from = contentPaneRoot.paddingBottom
+        barInset = target
+        if (from == target || !Motion.enabled) {
+            contentPaneRoot.setPadding(0, 0, 0, target)
+            barAnim = null
+            return
+        }
+        barAnim = android.animation.ValueAnimator.ofInt(from, target).apply {
+            duration = Motion.RESIZE_MS
+            interpolator = Motion.easeOut
+            addUpdateListener { contentPaneRoot.setPadding(0, 0, 0, it.animatedValue as Int) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (barAnim === animation) barAnim = null }
+            })
+            start()
         }
     }
 
