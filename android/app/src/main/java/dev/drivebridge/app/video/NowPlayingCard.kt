@@ -78,7 +78,7 @@ class NowPlayingCard(
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_VERTICAL
-        background = kit.glassBg(this, 24f)
+        background = kit.glassBg(this, 28f, soft = true)
         setPadding(kit.dp(5f), kit.dp(10f), kit.dp(5f), kit.dp(6f))
 
         val top = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }

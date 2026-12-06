@@ -72,11 +72,11 @@ class CarMediaPanel(
         val np = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(14f), kit.dp(18f), kit.dp(14f), kit.dp(14f))
         }
         val art = FrameLayout(context).apply {
-            background = kit.rounded(Color.parseColor("#2C2C2E"), 22f)
+            background = kit.rounded(Color.argb(46, 255, 255, 255), 22f)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             addView(glyph.apply { setColorFilter(Color.parseColor(Tokens.TEXT_3)) },
@@ -126,7 +126,7 @@ class CarMediaPanel(
         // ---- Stations
         val stations = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(12f), kit.dp(12f), kit.dp(12f), 0)
         }
         sourceBar = kit.segmented(listOf(t("الهاتف", "Phone"), t("الراديو", "Radio")), { if (radio) 1 else 0 }) { i ->
@@ -145,7 +145,7 @@ class CarMediaPanel(
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             showSoftInputOnFocus = false
-            background = kit.rounded(Color.argb(40, 255, 255, 255), 21f)
+            background = kit.searchBg(this, 21f)
             setPadding(kit.dp(16f), 0, kit.dp(16f), 0)
         }
         keyboard.attachEditText(search, KeyboardInputMode.SEARCH, KeyboardActionKind.SEARCH, search.hint.toString()) { q -> runSearch(q) }
@@ -262,7 +262,7 @@ class CarMediaPanel(
         background = if (playing) kit.rounded(Color.argb(60, 255, 255, 255), 16f, kit.accent) else kit.rounded(Color.argb(26, 255, 255, 255), 16f)
         val img = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = kit.rounded(Color.parseColor("#2C2C2E"), 10f)
+            background = kit.rounded(Color.argb(46, 255, 255, 255), 10f)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         }

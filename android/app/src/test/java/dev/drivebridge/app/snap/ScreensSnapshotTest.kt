@@ -76,6 +76,23 @@ class CarSnapshotTest {
     @Test
     fun dashboard() = paparazzi.snapshot(dash())
 
+    /** Owner 1.27.0 drawing: weather and battery filled in (the test phone has neither). */
+    private fun InfotainmentDashboardView.withWeather(day: Boolean = true) = apply {
+        val repo = InfotainmentDashboardView::class.java.getDeclaredField("telemetryRepository").apply { isAccessible = true }.get(this)
+        @Suppress("UNCHECKED_CAST")
+        val flow = repo.javaClass.getDeclaredField("_state").apply { isAccessible = true }.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<dev.drivebridge.app.telemetry.TelemetryState>
+        val c = dev.drivebridge.app.telemetry.WeatherSnapshot.mapWmoCode(2, day)
+        flow.value = flow.value.copy(
+            batteryPercent = 82,
+            weather = dev.drivebridge.app.telemetry.WeatherSnapshot(18.0, 2, 9.0, day, c.ar, c.en, c.iconKey, 30.0, 31.0, 0L),
+        )
+        syncAll(this)
+    }
+
+    @Test fun dashboardWeather() = paparazzi.snapshot(dash().withWeather())
+    @Test fun dashboardWeatherEnglish() = paparazzi.snapshot(dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather())
+    @Test fun navigatingWeather() = withNav(driving) { paparazzi.snapshot(dash().withWeather(day = false)) }
+
     @Test
     fun appsGrid() = paparazzi.snapshot(dash().apply { tab("APPS") })
 
