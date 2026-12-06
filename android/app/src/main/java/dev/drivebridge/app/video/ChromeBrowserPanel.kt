@@ -545,7 +545,12 @@ class ChromeBrowserPanel(
         const val PAGE_CSS_WIDTH = 900f
         val ZOOM_STEPS = floatArrayOf(0.67f, 0.75f, 0.85f, 1f, 1.15f, 1.3f, 1.5f)
 
-        /** Our full screen: the biggest video's player box covers the page (the site's own controls stay). */
+        /**
+         * Our full screen: the biggest video's player box covers the page (the site's own controls stay).
+         * The video is drawn at 99 % opacity on purpose: a video covering the whole page is handed by Chrome to a
+         * separate video layer, which does not follow the dashboard's scaling and came out black (owner 1.27.2).
+         * A video that is not fully opaque is never handed over, so it is drawn with the page.
+         */
         const val PSEUDO_FS_JS = """
             (function(){
               var all = [].slice.call(document.querySelectorAll('video')).filter(function(v){ return v.offsetWidth > 0; });
@@ -555,7 +560,7 @@ class ChromeBrowserPanel(
               if (!document.getElementById('__pddFs')) {
                 var st = document.createElement('style'); st.id = '__pddFs';
                 st.textContent = '.__pddFs{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;z-index:2147483647!important;background:#000!important}'
-                  + '.__pddFs video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important}'
+                  + '.__pddFs video{width:100%!important;height:100%!important;left:0!important;top:0!important;object-fit:contain!important;opacity:.99!important}'
                   + 'html.__pddFsOn,html.__pddFsOn body{overflow:hidden!important}';
                 (document.head || document.documentElement).appendChild(st);
               }
@@ -608,6 +613,10 @@ class ChromeBrowserPanel(
               document.addEventListener('webkitvisibilitychange', stop, true);
               window.addEventListener('pagehide', stop, true);
               window.addEventListener('blur', stop, true);
+              // Every video drawn with the page (see PSEUDO_FS_JS): a big one was moved to its own layer and went black.
+              var vs = document.createElement('style');
+              vs.textContent = 'video{opacity:.99!important}';
+              (document.head || document.documentElement).appendChild(vs);
               // A pause nobody touched the screen for (the site's "still watching?", a lost focus) is undone;
               // a pause the driver asked for (a touch or key just before) is kept. At most 3 tries a minute.
               var lastUser = 0, tries = [];
