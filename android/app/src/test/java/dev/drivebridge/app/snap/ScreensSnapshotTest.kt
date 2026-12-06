@@ -739,17 +739,32 @@ class CarSnapshotTest {
     @Test
     fun dashboardEnglish() = paparazzi.snapshot(dash(dev.drivebridge.app.settings.AppLanguage.EN))
 
-    @Test
-    fun keyboard() = paparazzi.snapshot(dash().apply {
-        keyboardController.openCallbackSession(hint = "إلى فين؟", onSubmit = {})
+    @Test fun keyboardEnglish() = paparazzi.snapshot(dash(dev.drivebridge.app.settings.AppLanguage.EN).apply { showKeyboard(this, en = true) })
+
+    private fun showKeyboard(d: InfotainmentDashboardView, en: Boolean = false) = d.run {
+        // Lay out once at the screenshot's size first: a new size rebuilds the keys inside a layout pass, and keys
+        // added then are only placed on the next frame, which a screenshot never draws.
+        measure(android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(578, android.view.View.MeasureSpec.EXACTLY))
+        layout(0, 0, 1000, 578)
+        keyboardController.openCallbackSession(hint = if (en) "Where to?" else "إلى أين؟", onSubmit = {})
         val kb = dev.drivebridge.app.video.keyboard.DashboardKeyboardPopupView::class.java
         val field = InfotainmentDashboardView::class.java.getDeclaredField("keyboardPopupView").apply { isAccessible = true }
-        val popup = field.get(this)
         val m = kb.declaredMethods.first { it.name == "renderState" && it.parameterCount == 2 }
         m.isAccessible = true
+        val popup = field.get(this)
         m.invoke(popup, keyboardController.state.value, true)
-        (popup as android.view.View).findViewWithTag<android.view.View>("x")
-    })
+        // The sheet slides up with an animation, which screenshots do not run.
+        kb.getDeclaredField("sheetContainer").apply { isAccessible = true }.let { (it.get(popup) as android.view.View).apply { animate().cancel(); translationY = 0f } }
+        measure(android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(578, android.view.View.MeasureSpec.EXACTLY))
+        layout(0, 0, 1000, 578)
+        // Paparazzi lays the screen out again and the keys miss that frame; this picture is drawn straight from the view.
+        val bmp = android.graphics.Bitmap.createBitmap(1000, 578, android.graphics.Bitmap.Config.ARGB_8888)
+        draw(android.graphics.Canvas(bmp))
+        java.io.File("build/keyboard-${if (en) "en" else "ar"}.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun keyboard() = paparazzi.snapshot(dash().apply { showKeyboard(this) })
 }
 
 class PhoneSnapshotTest {

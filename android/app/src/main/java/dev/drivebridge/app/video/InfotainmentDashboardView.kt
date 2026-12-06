@@ -108,7 +108,7 @@ class InfotainmentDashboardView(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tileCache = MapTileCache(context)
-    private val voiceDictation = VoiceDictationHelper(context)
+    private val voiceDictation = VoiceDictationHelper(context).also { keyboardController.voiceHelper = it }
 
     private var uiScale: CarScreenGeometry.DashboardUiScale = computeInitialScale()
     private var lastRailOnRight: Boolean = false
@@ -1691,7 +1691,8 @@ class InfotainmentDashboardView(
                 }
             }
         })
-        appsContainer.addView(etAppsSearch)
+        val appsLp = etAppsSearch.layoutParams
+        appsContainer.addView(kit.withMic(etAppsSearch, if (settingsProvider().language == AppLanguage.AR) "بحث صوتي" else "Voice search", 32f) { keyboardController.dictateInto(etAppsSearch) }, appsLp)
 
         val scroll = ScrollView(context).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)

@@ -86,6 +86,27 @@ class CarKit(
         return android.graphics.drawable.LayerDrawable(arrayOf(base, rounded(Color.argb(30, 255, 255, 255), radiusDp)))
     }
 
+    /**
+     * A search field with a mic at its end (owner 1.27.0: no search bar had one). The mic sits inside the pill,
+     * [micDp] round, in the accent colour like the map's.
+     */
+    fun withMic(field: android.widget.EditText, label: String, micDp: Float = 34f, onMic: () -> Unit): android.widget.FrameLayout =
+        android.widget.FrameLayout(context).apply {
+            if (field.layoutDirection != View.LAYOUT_DIRECTION_INHERIT) layoutDirection = field.layoutDirection // the browser's LTR address box
+            addView(field, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
+            field.setPaddingRelative(field.paddingStart, field.paddingTop, dp(micDp + 12f), field.paddingBottom)
+            addView(ImageView(context).apply {
+                setImageResource(dev.drivebridge.app.R.drawable.ic_pd_mic)
+                setColorFilter(Color.WHITE)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                background = rounded(accent, micDp / 2f)
+                val p = dp(micDp * 0.22f)
+                setPadding(p, p, p, p)
+                contentDescription = label
+                setOnClickListener { onMic() }
+            }, android.widget.FrameLayout.LayoutParams(dp(micDp), dp(micDp), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(5f) })
+        }
+
     fun rounded(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dpF(radiusDp)
         setColor(color)

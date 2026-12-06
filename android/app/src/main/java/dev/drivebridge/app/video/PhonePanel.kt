@@ -126,7 +126,7 @@ class PhonePanel(
             })
         }
         keyboard.attachEditText(search, KeyboardInputMode.SEARCH, KeyboardActionKind.SEARCH, search.hint.toString()) { keyboard.hide() }
-        left.addView(search, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(46f)))
+        left.addView(kit.withMic(search, t("بحث صوتي", "Voice search"), 36f) { keyboard.dictateInto(search) }, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(46f)))
         list.adapter = adapter
         list.divider = null
         list.isVerticalScrollBarEnabled = false
