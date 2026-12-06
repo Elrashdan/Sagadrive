@@ -62,7 +62,7 @@ class ChromeBrowserPanel(
     private val stripBg = Color.parseColor("#1C1E21")
 
     private val tabStrip = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.BOTTOM }
-    private val webHost = PageHost(context, PAGE_SCALE)
+    private val webHost = PageHost(context) { widthPx, density -> pageScale(widthPx, density) }
     /** Our own full screen (the video's box stretched over the page) when the site's full screen did not come. */
     private var pseudoHost: FrameLayout? = null
     private var videoHost: FrameLayout? = null
@@ -76,6 +76,25 @@ class ChromeBrowserPanel(
     private val bookmarksBar = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val bookmarksScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
     private val prefs = context.getSharedPreferences("car_browser", Context.MODE_PRIVATE)
+
+    /** The driver's zoom (owner 1.27.1: "add a zoom button"), 1 = pages as wide as [PAGE_CSS_WIDTH]. */
+    private var zoom: Float = prefs.getFloat("zoom", 1f).coerceIn(ZOOM_STEPS.first(), ZOOM_STEPS.last())
+
+    /**
+     * How much the page is shrunk so the site sees about [PAGE_CSS_WIDTH] / [zoom] CSS pixels across, whatever the
+     * screen's density. The WebView takes its density from the real display, not from the dashboard: the phone
+     * preview (~2.75) gave sites only ~370 px, the phone layout blown up (owner 1.27.1 video).
+     */
+    private fun pageScale(widthPx: Int, density: Float): Float =
+        (widthPx * zoom / (density * PAGE_CSS_WIDTH)).coerceIn(0.25f, 1f)
+
+    private fun stepZoom(dir: Int) {
+        val i = ZOOM_STEPS.indexOfFirst { it >= zoom - 0.001f }.coerceAtLeast(0)
+        zoom = ZOOM_STEPS[(i + dir).coerceIn(0, ZOOM_STEPS.size - 1)]
+        prefs.edit().putFloat("zoom", zoom).apply()
+        webHost.requestLayout()
+        onMessage((if (isAr) "تكبير الصفحة " else "Page zoom ") + "${(zoom * 100).toInt()}%")
+    }
 
     init {
         orientation = VERTICAL
@@ -138,6 +157,8 @@ class ChromeBrowserPanel(
             onSubmit = { raw -> navigate(raw) },
         )
         toolbar.addView(kit.withMic(omnibox, if (isAr) "بحث صوتي" else "Voice search", 32f) { keyboard.dictateInto(omnibox) }, LayoutParams(0, kit.dp(40f), 1f).apply { setMargins(kit.dp(6f), 0, kit.dp(6f), 0) })
+        toolbar.addView(toolButton(R.drawable.ic_pd_remove) { stepZoom(-1) }.apply { contentDescription = if (isAr) "تصغير الصفحة" else "Zoom out" })
+        toolbar.addView(toolButton(R.drawable.ic_pd_add) { stepZoom(1) }.apply { contentDescription = if (isAr) "تكبير الصفحة" else "Zoom in" })
         toolbar.addView(toolButton(R.drawable.ic_pd_fullscreen) { requestVideo() }.apply {
             contentDescription = if (isAr) "عرض الفيديو بملء الشاشة" else "Full-screen video"
         })
@@ -173,32 +194,21 @@ class ChromeBrowserPanel(
 
     // ------------------------------------------------------------------ full-screen video
 
-    /** Toolbar button: YouTube's own one is usually below the fold on this short screen. */
+    /**
+     * Toolbar button: the video fills the browser inside the page. No touch is faked any more: the old fake tap in
+     * the middle of the page paused and played YouTube (owner 1.27.1 video).
+     */
     private fun requestVideo() {
         val web = current()?.web ?: return
-        web.evaluateJavascript(FULLSCREEN_JS) { armed ->
-            if (armed != "true") {
-                onMessage(if (isAr) "لا يوجد فيديو في هذه الصفحة" else "No video on this page")
-                return@evaluateJavascript
-            }
-            // Pages may only go full screen from a real touch, so one is made; the armed listener swallows it.
-            val at = android.os.SystemClock.uptimeMillis()
-            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                MotionEvent.obtain(at, at + if (action == MotionEvent.ACTION_UP) 40 else 0, action, web.width / 2f, web.height / 2f, 0).apply {
-                    source = InputDevice.SOURCE_TOUCHSCREEN
-                    web.dispatchTouchEvent(this)
-                    recycle()
-                }
-            }
-            // The site's own full screen did not open (owner 1.27.0: the button did nothing): stretch the video ourselves.
-            postDelayed({ if (videoHost == null && pseudoHost == null && current()?.web === web) pseudoFullscreen(web) }, 900L)
-        }
+        if (pseudoHost != null) { exitVideo(); return }
+        pseudoFullscreen(web) { onMessage(if (isAr) "لا يوجد فيديو في هذه الصفحة" else "No video on this page") }
     }
 
-    private fun pseudoFullscreen(web: WebView) {
+    private fun pseudoFullscreen(web: WebView, noVideo: () -> Unit = {}) {
         if (!videoAllowed()) return
         web.evaluateJavascript(PSEUDO_FS_JS) { ok ->
-            if (ok != "true" || pseudoHost != null) return@evaluateJavascript
+            if (ok != "true") { noVideo(); return@evaluateJavascript }
+            if (pseudoHost != null) return@evaluateJavascript
             keyboard.hide()
             browserBars = (0 until childCount).map { getChildAt(it) }.filter { it !== webHost && it.visibility == View.VISIBLE }
             browserBars.forEach { it.visibility = View.GONE }
@@ -213,8 +223,22 @@ class ChromeBrowserPanel(
         }
     }
 
-    /** The site's player asked for full screen: its video covers the browser until Back. */
-    private fun enterVideo(video: View, callback: WebChromeClient.CustomViewCallback) {
+    /**
+     * The site's player asked for full screen. Its own full-screen view came out black (owner 1.27.1 video: a
+     * separate video surface under the dashboard's scaling), so it is refused and the video is stretched inside the
+     * page instead, which draws like the rest of the page. Pressed again while stretched, it goes back.
+     */
+    private fun enterVideo(@Suppress("UNUSED_PARAMETER") video: View, callback: WebChromeClient.CustomViewCallback) {
+        val web = current()?.web
+        post { runCatching { callback.onCustomViewHidden() } }
+        if (web == null) return
+        if (pseudoHost != null) { exitVideo(); return }
+        postDelayed({ if (current()?.web === web) pseudoFullscreen(web) }, 200L)
+    }
+
+    /** The old way (the site's own full-screen view in our box); kept for a player that cannot be stretched. */
+    @Suppress("unused")
+    private fun enterNativeVideo(video: View, callback: WebChromeClient.CustomViewCallback) {
         if (videoHost != null || !videoAllowed()) {
             callback.onCustomViewHidden()
             return
@@ -443,7 +467,7 @@ class ChromeBrowserPanel(
             override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterVideo(view, callback)
 
             override fun onHideCustomView() {
-                exitVideo()
+                if (videoHost != null) exitVideo() // our own stretched video stays until Back
             }
 
             // Spotify / Anghami web players need protected media (Widevine).
@@ -479,10 +503,22 @@ class ChromeBrowserPanel(
      * shrunk back to the box, so sites get a wider window (more like a tablet than a big phone); touches follow the
      * scale on their own. The site's full-screen video is not a WebView and stays at full size.
      */
-    private class PageHost(context: Context, private val scale: Float) : FrameLayout(context) {
+    private class PageHost(context: Context, private val scaleFor: (widthPx: Int, density: Float) -> Float) : FrameLayout(context) {
+        private var scale = 1f
+
+        /** The density the WebView really uses: the display's, not the dashboard's own setting. */
+        private fun realDensity(): Float {
+            val d = display ?: return resources.displayMetrics.density
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION") d.getRealMetrics(dm)
+            return dm.density.takeIf { it > 0f } ?: resources.displayMetrics.density
+        }
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            val w = (MeasureSpec.getSize(widthMeasureSpec) / scale).toInt()
+            val bw = MeasureSpec.getSize(widthMeasureSpec)
+            scale = scaleFor(bw, realDensity())
+            val w = (bw / scale).toInt()
             val h = (MeasureSpec.getSize(heightMeasureSpec) / scale).toInt()
             for (i in 0 until childCount) {
                 val c = getChildAt(i)
@@ -505,8 +541,9 @@ class ChromeBrowserPanel(
     }
 
     companion object {
-        /** Pages at 80 %: on the car screen a 1024 px wide browser was only ~700 CSS px, the phone layout. */
-        const val PAGE_SCALE = 0.8f
+        /** CSS pixels a page sees across at zoom 100 %: a tablet's width, so sites stop using the big phone layout. */
+        const val PAGE_CSS_WIDTH = 900f
+        val ZOOM_STEPS = floatArrayOf(0.67f, 0.75f, 0.85f, 1f, 1.15f, 1.3f, 1.5f)
 
         /** Our full screen: the biggest video's player box covers the page (the site's own controls stay). */
         const val PSEUDO_FS_JS = """
