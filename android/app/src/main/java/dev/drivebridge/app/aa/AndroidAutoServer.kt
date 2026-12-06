@@ -210,6 +210,14 @@ class AndroidAutoServer(
                             detailAr = "افتح Android Auto واضغط Start head unit server ثم عد هنا.",
                             detailEn = "Open Android Auto and tap Start head unit server, then return here.",
                         )
+                    } else if (attempt >= EARLY_HINT_ATTEMPTS) {
+                        // Owner, 1.25.1: Android Auto often came back only after Stop/Start of the head unit server:
+                        // say so from the third failed try, while still retrying (text only, same loop).
+                        connectionState.setPhase(
+                            phase = ConnectionPhase.CONNECTING,
+                            detailAr = "إعادة المحاولة (${elapsedLost / 1000} ث). إن طال الانتظار: افتح Android Auto ← القائمة ⋮ ← Stop ثم Start head unit server.",
+                            detailEn = "Retrying (${elapsedLost / 1000}s). If it takes long: open Android Auto → ⋮ menu → Stop, then Start head unit server.",
+                        )
                     } else {
                         connectionState.setPhase(
                             phase = ConnectionPhase.CONNECTING,
@@ -343,7 +351,9 @@ class AndroidAutoServer(
             sessionConnected = true
 
             activeSurface?.let { surf ->
-                videoDecoder.start(surf, settings.effectiveWidth, settings.effectiveHeight)
+                // The size Service Discovery asks for (800x480 in light mode): it used the settings size, 1280x720 (log 2026-12-05 21:23).
+                val (w, h) = AaServiceDiscovery.videoSize(settings)
+                videoDecoder.start(surf, w, h)
             }
 
             // 4. Main receive loop with graceful SocketTimeoutException keep-alive probing
@@ -698,6 +708,7 @@ class AndroidAutoServer(
 
     fun sendTouch(x: Int, y: Int, action: Int) {
         if (!sessionConnected) return
+        if (action == 0) dev.drivebridge.app.diagnostics.AaLatency.pressed(logger)
         val body = AaProtobuf.buildTouchEventIndication(x, y, action)
         sendEncrypted(AaChannels.INPUT, false, AaMessageType.INPUT_EVENT_INDICATION, body)
     }
@@ -868,6 +879,7 @@ class AndroidAutoServer(
         const val HARD_IDLE_TIMEOUT_MS = 60_000L
         const val WRITER_DRAIN_TIMEOUT_MS = 1_000L
         const val MAX_CONNECT_ATTEMPTS = 8
+        const val EARLY_HINT_ATTEMPTS = 3
         const val RETRY_DELAY_MS = 2_000L
     }
 }

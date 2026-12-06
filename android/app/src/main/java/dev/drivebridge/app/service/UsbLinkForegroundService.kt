@@ -117,6 +117,7 @@ class UsbLinkForegroundService : Service() {
         // Show Android Auto on the car only while its session is really live; otherwise keep the
         // dashboard up instead of an empty black Android Auto surface.
         aaServer.onSessionLiveChanged = { live ->
+            dev.drivebridge.app.safety.AlertDucking.aaLive = live
             val mode = app.connectionState.snapshot.value.displayMode
             // A driver who chose the dashboard stays on it, even if Android Auto drops and returns.
             if (live && mode == DisplayMode.DASHBOARD && chosenMode != DisplayMode.DASHBOARD) showDisplayMode(DisplayMode.ANDROID_AUTO)

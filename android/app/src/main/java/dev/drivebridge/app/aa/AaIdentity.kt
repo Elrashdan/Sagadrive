@@ -71,6 +71,7 @@ class AaIdentity(
 
     /** Local only (safe on the main thread). */
     fun load(): IdentityLoadResult {
+        runCatching { removeOwnTestCertificate() }
         val dir = activeDir()
         if (!hasPair(dir)) {
             val missing = listOf(CERT_NAME, KEY_NAME).filterNot { File(dir, it).exists() }
@@ -141,34 +142,24 @@ class AaIdentity(
         throw lastError ?: IllegalStateException("download failed")
     }
 
-    /** TEST (Developer tools): is Dashvia's own certificate in the override folder right now? */
-    val ownCertificateActive: Boolean get() = File(identityDir, OWN_MARKER).exists() && hasPair(identityDir)
-
-    /** TEST: put a fresh Dashvia certificate in the override folder; it is used from the next Android Auto start. */
-    suspend fun useOwnCertificate() = withContext(Dispatchers.IO) {
-        val pem = OwnCertificate.generate()
-        requireMatchingPair(parseCertificates(pem.certificate).first(), parsePrivateKey(pem.privateKey))
-        writeAtomically(File(identityDir, CERT_NAME), pem.certificate)
-        writeAtomically(File(identityDir, KEY_NAME), pem.privateKey)
-        File(identityDir, OWN_MARKER).writeText("made by Developer tools")
-        logger.i("AaIdentity", "Own Dashvia certificate made: Android Auto uses it from its next start")
-    }
-
-    /** TEST: remove only the certificate Developer tools made (never a pair the user put there). */
-    suspend fun useDownloadedCertificate() = withContext(Dispatchers.IO) {
+    /**
+     * The 1.25.0 test is over: the phone refused Dashvia's own certificate (owner, 1.25.1 drive), so a test pair left in
+     * the override folder is removed (only one with the test's marker, never a pair the user put there).
+     */
+    private fun removeOwnTestCertificate() {
         val marker = File(identityDir, OWN_MARKER)
-        if (!marker.exists()) return@withContext
+        if (!marker.exists()) return
         File(identityDir, CERT_NAME).delete()
         File(identityDir, KEY_NAME).delete()
         marker.delete()
-        logger.i("AaIdentity", "Own Dashvia certificate removed: back to the downloaded one")
+        logger.i("AaIdentity", "Own Dashvia test certificate removed (the phone refused it): back to the downloaded one")
     }
 
     /** Diagnostics: which certificate Android Auto will see, who signed it and until when it is valid. */
     private fun logCertificateDetails(dir: File, certs: List<X509Certificate>) {
         val cert = certs.first()
         val source = when {
-            dir == identityDir && File(identityDir, OWN_MARKER).exists() -> "own Dashvia certificate (TEST from Developer tools)"
+            dir == identityDir && File(identityDir, OWN_MARKER).exists() -> "own Dashvia certificate (old test)"
             dir == identityDir -> "override folder"
             else -> "downloaded aasdk certificate"
         }

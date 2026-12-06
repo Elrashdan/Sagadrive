@@ -8,8 +8,8 @@ import android.media.AudioTrack
 import dev.drivebridge.app.radio.RadioEngine
 
 /**
- * Halves the app's own radio and Android Auto music while a sentence is spoken. No audio focus on purpose:
- * asking for it made other apps pause (Android pauses speech such as Quran instead of lowering it).
+ * Halves the app's own radio and Android Auto music while a sentence is spoken. Other apps' music is lowered with a
+ * short "may duck" focus only without Android Auto and never over speech (Quran paused when focus was always asked).
  */
 object AlertDucking {
     const val VOLUME = 0.5f
@@ -43,8 +43,51 @@ object AlertDucking {
         if (android.os.Build.VERSION.SDK_INT >= 29) setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE) else this
 
     private var audio: AudioManager? = null
+    private var app: dev.drivebridge.app.DriveBridgeApp? = null
 
-    fun init(ctx: Context) { audio = ctx.getSystemService(AudioManager::class.java) }
+    fun init(ctx: Context) {
+        audio = ctx.getSystemService(AudioManager::class.java)
+        app = ctx.applicationContext as? dev.drivebridge.app.DriveBridgeApp
+    }
+
+    /**
+     * True while an Android Auto session runs: then the phone's music reaches the car through our own Android Auto
+     * player, which lowers itself. Without it (dashboard only) other apps play straight to the car's Bluetooth and
+     * nothing lowered them (owner, 1.25.1: "sometimes it lowers the music, sometimes not").
+     */
+    @Volatile var aaLive = false
+
+    private var focus: android.media.AudioFocusRequest? = null
+
+    /**
+     * Without Android Auto: a short "may duck" focus so Android lowers other apps' music under the sentence. Not when
+     * something spoken plays (Quran, podcasts): Android does not lower speech, the app pauses instead (why 1.9 dropped
+     * focus). Never while Android Auto runs (its own focus answers once left music silent, 1.21.9).
+     */
+    private fun duckOthers(on: Boolean) {
+        val am = audio ?: return
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        if (!on) {
+            focus?.let { runCatching { am.abandonAudioFocusRequest(it) } }
+            focus = null
+            return
+        }
+        if (aaLive || focus != null) return
+        val speech = runCatching {
+            am.activePlaybackConfigurations.any { it.audioAttributes.contentType == AudioAttributes.CONTENT_TYPE_SPEECH && it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }
+        }.getOrDefault(false)
+        if (speech) {
+            app?.logger?.i("Safety", "alert: other app plays speech, not lowered (it would pause)")
+            return
+        }
+        val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attributes)
+            .setWillPauseWhenDucked(false)
+            .build()
+        val r = runCatching { am.requestAudioFocus(req) }.getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        if (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = req
+        app?.logger?.i("Safety", "alert: other apps' music lowered = ${r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED}")
+    }
 
     /**
      * Straight to the car's Bluetooth. While Android Auto runs, the phone sends every app's media sound into Android
@@ -64,5 +107,6 @@ object AlertDucking {
         if (on == active) return
         active = on
         RadioEngine.setVolume(if (on) VOLUME else 1f)
+        runCatching { duckOthers(on) }
     }
 }

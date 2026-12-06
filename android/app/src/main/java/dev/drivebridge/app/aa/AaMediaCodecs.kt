@@ -66,6 +66,7 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
                 if (index >= 0) {
                     runCatching { decoder.releaseOutputBuffer(index, true) }.onFailure { return@Thread }
                     logger.recordDecodedVideoFrame()
+                    dev.drivebridge.app.diagnostics.AaLatency.pictureShown()
                 }
             }
         }, "aa-video-drain").apply { start() }
@@ -121,6 +122,24 @@ class AaAudioPlayer(
     var musicAt = 0L
         private set
     private var musicDucked = false
+    @Volatile private var lastMusicType: Int? = null
+
+    init {
+        // The car's Bluetooth comes and goes (USB replug, calls): pin every track to it again when it is back.
+        runCatching {
+            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                    if (added.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) {
+                        logger.i("AaAudio", "car Bluetooth back: music follows it")
+                        synchronized(this@AaAudioPlayer) { applyRoutingToAllTracks() }
+                    }
+                }
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                    if (removed.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) synchronized(this@AaAudioPlayer) { applyRoutingToAllTracks() }
+                }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+    }
 
     fun setAudioRoute(route: AudioRoute) {
         currentRoute = route
@@ -195,7 +214,8 @@ class AaAudioPlayer(
                         val what = if (isMedia) "music" else "voice channel $channelId"
                         if (type == dev.drivebridge.app.safety.AlertDucking.TYPE_CAPTURED) {
                             logger.w("AaAudio", "$what captured by Android Auto (remote-submix, usage $usage): the car will not hear it")
-                        } else if (isMedia) {
+                        } else if (isMedia && type != lastMusicType) { // the same route was reported 25 times in 3 s
+                            lastMusicType = type
                             logger.i("AaAudio", "music goes to ${r.routedDevice?.productName} (type $type)")
                         }
                     }, null)
@@ -216,10 +236,10 @@ class AaAudioPlayer(
             AudioRoute.ALWAYS_SPEAKER -> outputs.firstOrNull {
                 it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
             }
+            // No car Bluetooth right now: no pin at all, so Android moves the sound back to the car by itself when it
+            // returns. Pinning the speaker kept music on the phone after the car came back (owner logs 2026-12-05 20:45).
             AudioRoute.BLUETOOTH_OR_SPEAKER -> outputs.firstOrNull {
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-            } ?: outputs.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
             }
         }
         runCatching { track.preferredDevice = preferred }
@@ -268,46 +288,62 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
     private var captureJob: Job? = null
 
     @SuppressLint("MissingPermission")
-    fun start(scope: CoroutineScope, onPcmChunk: (ByteArray) -> Unit) {
-        stop()
-        val sampleRate = 16000
+    private fun open(source: Int): AudioRecord? {
         val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate,
+            SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(2 * CHUNK_BYTES)
-
         val audioRecord = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2,
-            )
+            AudioRecord(source, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
         }.onFailure { err ->
             logger.e("AaMicCapture", "Unable to initialize AudioRecord", err)
-        }.getOrNull() ?: return
-
+        }.getOrNull() ?: return null
         if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
             audioRecord.release()
             logger.w("AaMicCapture", "AudioRecord not initialized (check RECORD_AUDIO permission)")
-            return
+            return null
         }
+        return audioRecord
+    }
 
-        recorder = audioRecord
-        audioRecord.startRecording()
+    fun start(scope: CoroutineScope, onPcmChunk: (ByteArray) -> Unit) {
+        stop()
+        val first = open(MediaRecorder.AudioSource.VOICE_RECOGNITION) ?: return
+        recorder = first
+        first.startRecording()
         captureJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(CHUNK_BYTES) // 128 ms, what working head units send
             logger.i("Microphone", "Android Auto: recording, allowed=${UsbLinkForegroundService.micReady}")
+            var audioRecord = first
             var peak = 0
-            var reportAt = System.currentTimeMillis() + 2_000L
+            val startedAt = System.currentTimeMillis()
+            var bytes = 0L
+            var switched = false
+            var reportAt = startedAt + 2_000L
             try {
                 while (isActive && recorder === audioRecord) {
                     val read = audioRecord.read(buffer, 0, buffer.size)
                     if (read < 0) break
                     if (read > 0) onPcmChunk(buffer.copyOf(read))
+                    bytes += read.coerceAtLeast(0)
                     for (i in 0 until read - 1 step 2) peak = maxOf(peak, kotlin.math.abs((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)))
+                    // Owner log 6-12-2026 21:25: right after the dashboard's voice search Android Auto heard nothing, and the
+                    // "microphone" gave pure zeros faster than real time (79 chunks in 2 s): a dead input, not a quiet car.
+                    // Once per opening: the plain MIC source instead.
+                    val ms = System.currentTimeMillis() - startedAt
+                    if (!switched && peak == 0 && ms >= 700 && bytes / 32.0 > ms * 1.5) {
+                        switched = true
+                        val other = open(MediaRecorder.AudioSource.MIC)
+                        logger.w("Microphone", "Android Auto: pure silence, ${bytes / 32} ms of sound in $ms ms: switching to the MIC source = ${other != null}")
+                        if (other != null) {
+                            runCatching { audioRecord.stop() }
+                            runCatching { audioRecord.release() }
+                            audioRecord = other
+                            recorder = other
+                            other.startRecording()
+                        }
+                    }
                     if (System.currentTimeMillis() >= reportAt) {
                         reportAt = System.currentTimeMillis() + 5_000L
                         val silenced = android.os.Build.VERSION.SDK_INT >= 29 && audioRecord.activeRecordingConfiguration?.isClientSilenced == true
@@ -331,7 +367,10 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
         captureJob = null
     }
 
-    private companion object { const val CHUNK_BYTES = 4096 }
+    private companion object {
+        const val CHUNK_BYTES = 4096
+        const val SAMPLE_RATE = 16000
+    }
 }
 
 /**

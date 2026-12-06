@@ -46,6 +46,9 @@ object AaServiceDiscovery {
         return VideoSpec(width, height, resolutionEnum, density, fpsEnum)
     }
 
+    /** The Android Auto picture size we ask for: the video decoder must be built for this same size. */
+    fun videoSize(settings: AppSettings): Pair<Int, Int> = videoSpec(settings).let { it.width to it.height }
+
     /** Diagnostics: the Android Auto picture we ask the phone for. */
     fun describe(settings: AppSettings): String = videoSpec(settings).run {
         val tier = when (resolutionEnum) { 3 -> "1920x1080"; 2 -> "1280x720"; else -> "800x480" }

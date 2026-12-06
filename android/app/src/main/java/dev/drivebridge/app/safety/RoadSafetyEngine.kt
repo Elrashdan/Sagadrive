@@ -165,6 +165,7 @@ object RoadSafetyEngine {
     // Alert bookkeeping
     private var announced: RadarPoint? = null
     private var announcedSeenAt = 0L
+    private val otherSideLogged = HashSet<String>()
     private var shownAlert: RadarAlert? = null
     private var shownAt = 0L
     private var beeper: RadarBeeper? = null
@@ -312,20 +313,16 @@ object RoadSafetyEngine {
     }
 
     private fun findRadarAhead(lat: Double, lng: Double, t: TelemetryState, leadM: Int): RadarAlert? {
-        val moving = t.speedKmh >= 8
-        var best: RadarAlert? = null
-        for (c in cameras) {
-            val d = haversine(lat, lng, c.lat, c.lng)
-            if (d > leadM) continue
-            if (moving) {
-                val brg = bearing(lat, lng, c.lat, c.lng)
-                if (!cameraAhead(d, RoadMatcher.angleDiff(brg, t.bearingDeg.toDouble()))) continue
-            } else continue // parked: no alerts (heading is unreliable when stopped)
-            if (best == null || d < best.distanceM) {
-                best = RadarAlert(c, d.roundToInt(), c.maxSpeed ?: postedLimit)
-            }
+        if (t.speedKmh < 8) return null // parked: no alerts (heading is unreliable when stopped)
+        // Same road and direction only: a camera of the carriageway coming back is skipped (RadarPick).
+        val held = announced?.takeIf { System.currentTimeMillis() - announcedSeenAt < 10_000L }
+        val skip = { cam: RadarPoint ->
+            if (otherSideLogged.add(cam.id)) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "camera ${cam.id} skipped: on the carriageway coming the other way")
         }
-        return best
+        val (c, d) = RadarPick.pick(cameras, lat, lng, t.bearingDeg.toDouble(), leadM, held, skip) { cam ->
+            roadCells["${floor(cam.lat / CELL_DEG).toInt()}_${floor(cam.lng / CELL_DEG).toInt()}"]
+        } ?: return null
+        return RadarAlert(c, d.roundToInt(), c.maxSpeed ?: postedLimit)
     }
 
     private fun handleAlertAudio(alert: RadarAlert?, speedKmh: Int, prefs: dev.drivebridge.app.dashboard.DashPrefs) {
@@ -336,11 +333,13 @@ object RoadSafetyEngine {
             beeper?.stop()
         }
         if (alert == null) return
-        // Said once per camera: not again after a red light, nor for its twin on the other carriageway.
+        // Said once per camera: not again after a red light.
         val now = System.currentTimeMillis()
         val before = announced
+        // The other carriageway's twin is no longer picked (RadarPick), so only the same camera (or a second map
+        // point for it, a few metres away) counts as said: a second camera 50-100 m on is announced (log 6-12-2026).
         val same = before != null && now - announcedSeenAt < 120_000L &&
-            (before.id == alert.point.id || haversine(before.lat, before.lng, alert.point.lat, alert.point.lng) < 100)
+            (before.id == alert.point.id || haversine(before.lat, before.lng, alert.point.lat, alert.point.lng) < 30)
         announcedSeenAt = now
         if (!same) {
             announced = alert.point

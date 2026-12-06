@@ -213,6 +213,11 @@ class DriveNotificationListenerService : NotificationListenerService() {
     }
 
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+
+    private val onPhoneState: (PhoneCallState.State) -> Unit = { s ->
+        (application as? DriveBridgeApp)?.logger?.i("Call", "phone call state: $s")
+        refreshActiveNotifications()
+    }
     private var lastCallLog: String? = null
 
     /** Ringing → answered often changes no notification; the phone's sound mode does. */
@@ -273,6 +278,7 @@ class DriveNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        PhoneCallState.stop(this)
         NotificationBridge.detachService(this)
         serviceScope.cancel()
         super.onDestroy()
@@ -285,11 +291,21 @@ class DriveNotificationListenerService : NotificationListenerService() {
         var headsUp: CarNotification? = null
 
         val mode = audio?.mode ?: AudioManager.MODE_NORMAL
-        val calls = raw.mapNotNull { sbn -> CallControl.read(sbn, resolveAppIcon(sbn.packageName), mode) }
+        // Started here too: the permission may be granted after the listener connected.
+        PhoneCallState.start(this, mainExecutor, onPhoneState)
+        val phone = PhoneCallState.state
+        val calls = raw.mapNotNull { sbn -> CallControl.read(sbn, resolveAppIcon(sbn.packageName), mode) }.map { c ->
+            // A SIM call: the phone's call state wins over the notification and the sound mode.
+            if (CallControl.isPhoneCall(this, c)) when (phone) {
+                PhoneCallState.State.RINGING -> c.copy(ringing = true)
+                PhoneCallState.State.TALKING -> c.copy(ringing = false)
+                else -> c
+            } else c
+        }
         val call = calls.firstOrNull { it.ringing } ?: calls.firstOrNull()
         // Which buttons the call notification really carries (owner 2026-12-03: Samsung shows Speaker once expanded).
         val buttons = call?.let { c -> raw.firstOrNull { it.key == c.key }?.notification?.actions?.joinToString(",") { a -> a.title?.toString().orEmpty() } }
-        val seen = call?.let { "${it.packageName} ringing=${it.ringing} mode=$mode buttons=[$buttons] speaker=${it.speaker != null}" }
+        val seen = call?.let { "${it.packageName} ringing=${it.ringing} phone=$phone mode=$mode buttons=[$buttons] speaker=${it.speaker != null}" }
         if (seen != lastCallLog) {
             lastCallLog = seen
             (application as? DriveBridgeApp)?.logger?.i("Call", seen ?: "no call")

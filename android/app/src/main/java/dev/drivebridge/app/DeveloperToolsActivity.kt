@@ -27,10 +27,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,9 +59,6 @@ class DeveloperToolsActivity : ComponentActivity() {
                 val snifferEnabled by app.logger.snifferEnabled.collectAsState()
                 val perf by app.logger.perf.collectAsState()
                 var modeTab by remember { mutableIntStateOf(0) } // 0 = Sniffer, 1 = Event Log
-                var ownCert by remember { mutableStateOf(app.aaIdentity.ownCertificateActive) }
-                var certBusy by remember { mutableStateOf(false) }
-                val scope = rememberCoroutineScope()
 
                 Scaffold(
                     containerColor = DriveBridgeColors.BgCanvas,
@@ -115,42 +109,6 @@ class DeveloperToolsActivity : ComponentActivity() {
                                     fontSize = 11.sp,
                                     color = DriveBridgeColors.TextSecondary,
                                 )
-                            }
-                        }
-
-                        // TEST: Dashvia's own Android Auto certificate instead of the downloaded aasdk one
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = DriveBridgeColors.SurfaceCard),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    if (ownCert) "شهادة Dashvia الخاصة: مفعّلة (تجربة)" else "شهادة Android Auto: المحمّلة (aasdk)",
-                                    fontWeight = FontWeight.Bold,
-                                    color = DriveBridgeColors.TextPrimary,
-                                )
-                                Text(
-                                    "تجربة: هل يقبل Android Auto شهادة خاصة بالتطبيق؟ بعد التبديل افصل كابل السيارة ثم أعد توصيله، " +
-                                        "ثم أرسل السجل. إذا لم يعمل Android Auto فارجع إلى الشهادة المحمّلة.",
-                                    fontSize = 12.sp,
-                                    color = DriveBridgeColors.TextSecondary,
-                                )
-                                OutlinedButton(
-                                    enabled = !certBusy,
-                                    onClick = {
-                                        certBusy = true
-                                        scope.launch {
-                                            runCatching {
-                                                if (ownCert) app.aaIdentity.useDownloadedCertificate() else app.aaIdentity.useOwnCertificate()
-                                            }.onFailure { app.logger.e("AaIdentity", "Own certificate switch failed", it) }
-                                            ownCert = app.aaIdentity.ownCertificateActive
-                                            certBusy = false
-                                        }
-                                    },
-                                ) {
-                                    Text(if (ownCert) "ارجع للشهادة المحمّلة" else "جرّب شهادة Dashvia الخاصة")
-                                }
                             }
                         }
 

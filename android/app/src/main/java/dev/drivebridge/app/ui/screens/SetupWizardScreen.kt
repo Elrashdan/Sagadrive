@@ -75,7 +75,7 @@ object SetupChecks {
     }
 
     /** For the phone screen on the dashboard; the rest of the app works without them. */
-    val phonePermissions = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
+    val phonePermissions = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_PHONE_STATE)
 
     fun permissionsGranted(context: Context): Boolean = runtimePermissions().all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
