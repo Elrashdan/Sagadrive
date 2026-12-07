@@ -94,12 +94,12 @@ class BatteryBarView(context: Context) : View(context) {
 }
 
 /** Phone link signs for the status bubble under the clock (owner 1.27.0), drawn here in the bubble's dark ink. */
-class LinkGlyphView(context: Context, private val bluetooth: Boolean) : View(context) {
+class LinkGlyphView(context: Context, private val bluetooth: Boolean, inkColor: Int = Color.parseColor("#1C1C1E")) : View(context) {
     /** Signal: 0..4 bars filled (-1 = no SIM: all faint). Bluetooth: 1 = connected, 0 = on, -1 = off (faintest). */
     var level: Int = 0
         set(value) { if (field != value) { field = value; invalidate() } }
 
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1C1C1E"); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inkColor; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
 
     override fun onDraw(c: Canvas) {
         val s = min(width, height).toFloat()

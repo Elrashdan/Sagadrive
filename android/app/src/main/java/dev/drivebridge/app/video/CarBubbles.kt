@@ -44,6 +44,8 @@ abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> 
         addView(body, LinearLayout.LayoutParams(size, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
     val size: Int get() = kit.dp(SIZE_DP)
+    /** In the strip beside Android Auto: stays in its slot (no drag, no saved spot) and opens inside the strip. */
+    var docked = false
     var isOpen = false
         private set
     private var grow: ValueAnimator? = null
@@ -92,6 +94,7 @@ abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> 
 
     /** At the saved spot (a fraction of the free area); open, it moves up if it would not fit below. */
     fun place() {
+        if (docked) { translationX = 0f; translationY = 0f; moved(); return }
         val area = parent as? View ?: return
         if (area.width == 0) return
         val p = DashboardPrefs.current
@@ -180,7 +183,7 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
                     dragged = false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (abs(e.rawX - startX) + abs(e.rawY - startY) > kit.dp(16f)) dragged = true
+                    if (!docked && abs(e.rawX - startX) + abs(e.rawY - startY) > kit.dp(16f)) dragged = true
                     if (dragged) {
                         translationX = (e.rawX - dx).coerceIn(0f, (area.width - width).toFloat().coerceAtLeast(0f))
                         translationY = (e.rawY - dy).coerceIn(0f, (area.height - height).toFloat().coerceAtLeast(0f))

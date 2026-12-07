@@ -104,6 +104,14 @@ class CarSettingsPanel(
     // ------------------------------------------------------------------ Appearance
 
     private fun look() {
+        if (DashboardPrefs.current.dashStyle == 1) {
+            // Tesla-like: the screen is always plain dark, so the wallpapers would change nothing.
+            body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
+            body.addView(kit.group(kit.settingRow(t("خلفية داكنة ثابتة", "Plain dark background"),
+                t("شكل «مثل تسلا» يستخدم خلفية داكنة. لاختيار خلفية أخرى اختر الشكل الحالي من «الشاشة والتخطيط».",
+                    "The Tesla-like look uses a plain dark screen. To pick a wallpaper, choose the current look under Screen & layout."), null)))
+            return
+        }
         body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
         val grid = GridLayout(context).apply { columnCount = 4 }
         val choice = DashboardWallpaper.choice(context)
@@ -195,6 +203,18 @@ class CarSettingsPanel(
                 }
             }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }))
+        body.addView(kit.sectionLabel(t("شكل الشاشة الرئيسية", "Home screen style")))
+        body.addView(kit.group(LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(kit.dp(14f), kit.dp(14f), kit.dp(14f), kit.dp(14f))
+            addView(kit.segmented(listOf(t("الحالي", "Current"), t("مثل تسلا (تجريبي)", "Tesla-like (beta)")),
+                { DashboardPrefs.current.dashStyle },
+            ) { i -> DashboardPrefs.update { it.copy(dashStyle = i) } }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(kit.secondary(t("مثل تسلا: خريطة كبيرة، وشريط في الأسفل فيه الساعة والسرعة والتطبيقات.",
+                "Tesla-like: a big map and a bar along the bottom with the clock, speed and apps.")).apply {
+                setPadding(kit.dp(4f), kit.dp(10f), 0, 0)
+            })
+        }))
         body.addView(kit.sectionLabel(t("مكان الشريط الجانبي", "Dock position")))
         val dock = kit.segmented(
             listOf(t("تلقائي", "Auto"), t("يسار (جهة السائق)", "Left (driver)"), t("يمين", "Right")),
@@ -212,6 +232,14 @@ class CarSettingsPanel(
             kit.toggleRow(t("نظام 24 ساعة", "24-hour clock"), t("عند إيقافه تظهر الساعة بنظام 12 ساعة", "Off shows a 12-hour clock"),
                 { DashboardPrefs.current.clock24h }) { v -> DashboardPrefs.update { it.copy(clock24h = v) } },
         ))
+        body.addView(kit.sectionLabel(t("شريط بجانب Android Auto (تجريبي)", "Strip beside Android Auto (beta)")))
+        body.addView(kit.group(kit.toggleRow(t("شريط على يمين Android Auto", "Strip on the right of Android Auto"),
+            t("يصغر Android Auto قليلًا، وتظهر السرعة والرادار والموسيقى والراديو في شريط بجانبه بدل الأزرار العائمة فوقه. يُعاد تشغيل Android Auto مرة واحدة.",
+                "Android Auto gets a little narrower; speed, cameras, music and radio sit in a strip beside it instead of floating on it. Android Auto restarts once."),
+            { DashboardPrefs.current.aaSideStrip }) { v ->
+            DashboardPrefs.update { it.copy(aaSideStrip = v) }
+            dev.drivebridge.app.aa.AaReconnectBus.requestReconnect("Android Auto side strip")
+        }))
         body.addView(kit.sectionLabel(t("حجم واجهة Android Auto", "Android Auto size")))
         val aaSizes = listOf(200, 240, 280)
         body.addView(kit.group(LinearLayout(context).apply {

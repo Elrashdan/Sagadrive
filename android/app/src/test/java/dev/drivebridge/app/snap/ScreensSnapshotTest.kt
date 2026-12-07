@@ -107,6 +107,128 @@ class CarSnapshotTest {
     }
     @Test fun notifications() = paparazzi.snapshot(dash().apply { tab("NOTIFICATIONS") })
 
+    /** Owner 2026-12-07 (beta): the Tesla-like home screen, the dock along the bottom and the car on its road. */
+    @Test fun teslaHome() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            paparazzi.snapshot(dash().withWeather())
+        } finally {
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    @Test fun teslaRadar() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            withNav(driving) {
+                injectRadar()
+                val d = settled(dash())
+                assertOverSpeedCard(d)
+                paparazzi.snapshot(d)
+            }
+        } finally {
+            clearRadar()
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    /** Owner 2026-12-07: tapping the weather widget opens the full weather screen. */
+    @Test fun weatherScreen() {
+        val hours = (0 until 12).map { dev.drivebridge.app.telemetry.ForecastHour("%02d:00".format(14 + it % 10), 18.0 - it * 0.6, if (it < 4) "PARTLY" else "MOON", if (it == 6) 30 else 0) }
+        val names = listOf("SUN", "PARTLY", "CLOUD", "RAIN", "SUN", "SUN", "STORM")
+        val days = (0 until 7).map { dev.drivebridge.app.telemetry.ForecastDay("2026-12-%02d".format(7 + it), 11.0 + it % 3, 19.0 + it % 4, names[it], if (names[it] == "RAIN") 60 else 0, "06:31", "16:58") }
+        val f = dev.drivebridge.app.telemetry.WeatherForecast(18.0, 17.0, 55, 9.0, 2, true, hours, days, System.currentTimeMillis())
+        dev.drivebridge.app.telemetry.WeatherForecastClient::class.java.getDeclaredField("last").apply { isAccessible = true }.set(dev.drivebridge.app.telemetry.WeatherForecastClient, f)
+        val d = dash().withWeather()
+        field<android.view.View>(d, "weatherCard").performClick()
+        val panel = field<android.view.View>(d, "weatherPanel")
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, panel.visibility)
+        paparazzi.snapshot(syncAll(d))
+    }
+
+    /** Beta strip beside Android Auto: speed, the camera, the music, with Android Auto's room shown grey. */
+    @Test fun aaSideStrip() {
+        injectRadar()
+        try {
+            val ctx = paparazzi.context
+            val scale = dev.drivebridge.app.video.CarScreenGeometry.computeDashboardUiScale(1024, 592, 160)
+            val strip = dev.drivebridge.app.video.AaStrip.stripWidth(1024)
+            val root = android.widget.FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.parseColor("#3A3F47")) }
+            val v = dev.drivebridge.app.video.AaSideStripView(ctx, true, scale, 70)
+            root.addView(v, android.widget.FrameLayout.LayoutParams(strip, android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.END))
+            val m = dev.drivebridge.app.video.AaSideStripView::class.java.getDeclaredMethod("sync").apply { isAccessible = true }
+            m.invoke(v)
+            paparazzi.snapshot(root)
+        } finally {
+            clearRadar()
+        }
+    }
+
+    // ---- Owner 2026-12-07: every screen in the Tesla-like style (nothing cut, nothing in a random place) ----
+    private fun tesla(prefs: dev.drivebridge.app.dashboard.DashPrefs = dev.drivebridge.app.dashboard.DashPrefs(), block: () -> Unit) {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", prefs.copy(dashStyle = 1))
+        try { block() } finally { setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs()) }
+    }
+    @Test fun teslaApps() = tesla { paparazzi.snapshot(settled(dash().apply { tab("APPS") })) }
+    @Test fun teslaSettings() = tesla { paparazzi.snapshot(settled(dash().apply { tab("SETTINGS") })) }
+    @Test fun teslaNotifications() = tesla { paparazzi.snapshot(settled(dash().apply { tab("NOTIFICATIONS") })) }
+    @Test fun teslaMediaRadio() = tesla(dev.drivebridge.app.dashboard.DashPrefs(mediaSourceRadio = true)) { paparazzi.snapshot(settled(dash().apply { tab("MEDIA") })) }
+    @Test fun teslaMediaPhone() = tesla { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.apply { tab("MEDIA") })) }
+    @Test fun teslaPhone() = tesla {
+        val d = dash().apply { tab("PHONE") }
+        field<dev.drivebridge.app.video.PhonePanel>(d, "phonePanel").setContacts(listOf(
+            dev.drivebridge.app.contacts.CarContact("أحمد محمود", "0100 123 4567", "جوال", true),
+            dev.drivebridge.app.contacts.CarContact("Mohamed Work", "+20 2 2575 0000", "العمل", false),
+        ))
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun teslaIncomingCall() = tesla { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) }
+    @Test fun teslaNewMessage() = tesla { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) }
+    @Test fun teslaNavigating() = tesla { withNav(driving) { paparazzi.snapshot(settled(dash().withWeather())) } }
+    @Test fun teslaNavigatingMessage() = tesla { withNav(driving) { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) } }
+    @Test fun teslaNavigatingCall() = tesla { withNav(driving) { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) } }
+    @Test fun teslaOverspeed() = tesla {
+        setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state",
+            dev.drivebridge.app.safety.RoadSafetyState(speedKmh = 141, limitKmh = 120, limitSource = dev.drivebridge.app.safety.LimitSource.ESTIMATE, roadName = "محور 26 يوليو", overLimit = true))
+        paparazzi.snapshot(settled(dash()))
+    }
+    @Test fun teslaRouteChoices() = tesla {
+        fun r(m: Double, s: Double) = dev.drivebridge.app.nav.NavRoute(listOf(30.0 to 31.0, 30.01 to 31.01), emptyList(), m, s)
+        val routes = listOf(r(14_800.0, 954.0), r(13_900.0, 1_140.0), r(15_300.0, 1_026.0))
+        withNav(driving.copy(phase = dev.drivebridge.app.nav.NavPhase.PREVIEW, step = null, route = routes[0], routes = routes, remainingM = 14_800.0, remainingS = 954.0)) { paparazzi.snapshot(settled(dash())) }
+    }
+    @Test fun teslaNearby() = tesla {
+        val d = dash()
+        val fuel = dev.drivebridge.app.video.PoiKind.FUEL
+        field<dev.drivebridge.app.video.PlacesListView>(d, "placesList").show("أقرب محطة وقود", listOf(
+            dev.drivebridge.app.video.Poi("مصر للبترول", 30.0681, 31.3359, fuel, "شارع عباس العقاد، القاهرة"),
+            dev.drivebridge.app.video.Poi("Total", 30.0650, 31.3443, fuel, "مدينة نصر"),
+        ), 30.0626, 31.3360)
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun teslaMusicHome() = tesla { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d)) }
+    @Test fun teslaNight() = tesla { val d = dash(); syncAll(d); d.applyNight(true); paparazzi.snapshot(settled(d)) }
+    @Test fun teslaLargestText() = tesla {
+        paparazzi.unsafeUpdateConfig(car.copy(fontScale = 1.25f))
+        val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.withWeather()))
+    }
+    @Test fun teslaWeather() = tesla { weatherScreen() }
+    @Test fun teslaEnglish() = tesla { withNav(driving) { paparazzi.snapshot(settled(dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather())) } }
+
+    /** Owner 2026-12-07: the tail light leaves a long-exposure red trail while the car moves. */
+    @Test fun teslaCarTrail() {
+        injectRadar() // 92 km/h
+        try {
+            val v = dev.drivebridge.app.video.CarSceneView(paparazzi.context)
+            paparazzi.snapshot(android.widget.FrameLayout(paparazzi.context).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                addView(v, android.widget.FrameLayout.LayoutParams(900, 560))
+            })
+        } finally {
+            clearRadar()
+        }
+    }
+
     private fun injectRadar() {
         val f = dev.drivebridge.app.safety.RoadSafetyEngine::class.java.getDeclaredField("_state").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
