@@ -289,7 +289,7 @@ class CarSettingsPanel(
             },
             kit.settingRow(t("تجربة التنبيه", "Try the alert"), t("رادار وهمي يقترب لمدة 15 ثانية.", "A pretend camera comes closer for 15 seconds."),
                 rowButton(t("تجربة", "Try")) { RoadSafetyEngine.playDemo() }),
-            kit.toggleRow(t("جرس التنبيهات", "Alert bell"), t("جرس خفيف مع الرسائل والرادار وتجاوز السرعة.", "A soft bell with messages, cameras and over-speed."), { DashboardPrefs.current.alertBell }) { v ->
+            kit.toggleRow(t("أصوات التنبيه", "Alert sounds"), t("صوت مختلف لكل تنبيه: جرس للرسائل، صفارة خفيفة للرادار، نغمتان لتجاوز السرعة.", "A different sound for each: a bell for messages, a soft siren for cameras, two beeps for over the limit."), { DashboardPrefs.current.alertBell }) { v ->
                 DashboardPrefs.update { it.copy(alertBell = v) }
                 dev.drivebridge.app.safety.AlertBell.ring()
             },

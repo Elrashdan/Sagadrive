@@ -535,22 +535,26 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         }
     }
 
-    private fun arrow(): Bitmap = draw(76) { c, size ->
+    /**
+     * Car arrow like Google Maps (owner 2026-12-07): a big blue arrow on a white disc with a soft shadow. The disc
+     * covers the place where the driven (grey) and coming (blue) parts of the route meet under the car, which looked
+     * odd around the old faint halo.
+     */
+    private fun arrow(): Bitmap = draw(108) { c, size ->
+        val cx = size / 2f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = Color.parseColor("#403B9DFF")
-        c.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.color = Color.WHITE
+        p.setShadowLayer(7f, 0f, 2f, Color.argb(110, 0, 0, 0))
+        c.drawCircle(cx, cx, size / 2f - 9f, p)
+        p.clearShadowLayer()
         val path = Path().apply {
-            moveTo(size / 2f, 12f)
-            lineTo(size - 18f, size - 16f)
-            lineTo(size / 2f, size - 26f)
-            lineTo(18f, size - 16f)
+            moveTo(cx, 20f)
+            lineTo(size - 27f, size - 25f)
+            lineTo(cx, size - 38f)
+            lineTo(27f, size - 25f)
             close()
         }
-        p.color = Color.parseColor("#3B9DFF")
-        c.drawPath(path, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 4f
-        p.color = Color.WHITE
+        p.color = Color.parseColor("#1A73E8")
         c.drawPath(path, p)
     }
 
@@ -627,8 +631,9 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val GLIDE_MS = 1_000
         private const val BROWSE_ZOOM = 16.2
         private const val DRIVE_ZOOM = 17.8
-        private const val BROWSE_ARROW = 1.15f // owner: 1.5 covered a junction at the browsing zoom, 0.85 was too small
-        private const val DRIVE_ARROW = 1.6f
+        // Image is 108 px since 1.28 (disc): 1.0 / 1.35 make the arrow ~25 % larger than before (owner: still small).
+        private const val BROWSE_ARROW = 1.0f
+        private const val DRIVE_ARROW = 1.35f
         private const val TRAFFIC = "pdd-traffic"
         private const val TRAFFIC_MS = 4 * 60_000L
         private const val FOLLOW_AGAIN_MS = 15_000L

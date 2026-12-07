@@ -89,11 +89,19 @@ object AlertDucking {
         app?.logger?.i("Safety", "alert: other apps' music lowered = ${r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED}")
     }
 
+    /** True while the phone has a car (or other) Bluetooth speaker to play to. Unknown (not started): assume yes. */
+    fun bluetoothOutputPresent(): Boolean {
+        val a = audio ?: return true
+        return a.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+    }
+
     /**
      * Straight to the car's Bluetooth. While Android Auto runs, the phone sends every app's media sound into Android
      * Auto ("remote-submix"), which passes it on only for apps that take audio focus: our alerts were silent while
      * WhatsApp and Gemini were heard (owner log 1.21.3). Our player of Android Auto's own music was always pinned like this.
      */
+
     fun pin(t: AudioTrack) {
         val out = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
             .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }

@@ -186,6 +186,8 @@ class InfotainmentDashboardView(
     private lateinit var mapControls: LinearLayout
     private lateinit var widgetsColumn: View
     private lateinit var driveCard: View
+    /** The speed widget at the top of [driveCard]: a camera alert covers only this (owner 2026-12-07). */
+    private lateinit var speedWidget: View
     private val drivePlace = android.graphics.Rect() // the drive card's last place on the home screen
     private var reply: ReplyState? = null
     private var controlsShownUntil = 0L
@@ -265,7 +267,7 @@ class InfotainmentDashboardView(
     private fun loadWallpaper(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
         val day = runCatching { DashboardWallpaper.load(context, w, h) }.getOrNull() ?: return
-        val wall = if (!night) day else day.copy(android.graphics.Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawColor(Color.argb(150, 0, 0, 0)) }
+        val wall = if (!night) day else day.copy(android.graphics.Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawColor(Color.argb(115, 0, 0, 0)) }
         glassSource.prepare(wall)
         background = android.graphics.drawable.BitmapDrawable(resources, wall)
         invalidateGlass(this)
@@ -276,7 +278,9 @@ class InfotainmentDashboardView(
         nightAt = System.currentTimeMillis()
         if (night == on) return
         night = on
-        nightShade.visibility = if (on) VISIBLE else GONE
+        // 1.28.0 (owner: at night everything was dim and unclear): only the wallpaper darkens; the cards and text stay
+        // at full brightness. The whole-screen shade stays off.
+        nightShade.visibility = GONE
         loadWallpaper(width, height)
     }
 
@@ -488,7 +492,12 @@ class InfotainmentDashboardView(
         )
         contentPaneRoot.addView(messageCard, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT)) // placed by placeAlertCard
         buildSafetyBannerOverlay()
-        radarCard = RadarCardView(kit, isAr)
+        radarCard = RadarCardView(kit, isAr).apply {
+            // Owner 2026-12-07: some map cameras do not exist. Long press = "no camera here", with Undo.
+            contentDescription = if (isAr) "رادار، اضغط مطولًا إن لم يكن هنا رادار" else "Camera, long-press if there is no camera here"
+            setOnClickListener { showTransientBanner(if (kitArabic()) "اضغط مطولًا إن لم يكن هنا رادار" else "Long-press if there is no camera here", durationMs = 3_500L) }
+            setOnLongClickListener { hideShownCamera(); true }
+        }
         contentPaneRoot.addView(radarCard, LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT)) // placed by placeAlertCard
         keyboardPopupView = DashboardKeyboardPopupView(
             context = context,
@@ -969,6 +978,7 @@ class InfotainmentDashboardView(
         }
         speed.addView(View(context).apply { setBackgroundColor(Color.argb(36, 255, 255, 255)) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply { setMargins(dp(4f), dp(4f), 0, dp(4f)) })
         speed.addView(tvDriveStatus, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        speedWidget = speed
         card.addView(speed, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.25f).apply { bottomMargin = uiScale.spacingPx })
 
         // Weather | trip, or the next turn while navigating
@@ -1078,6 +1088,13 @@ class InfotainmentDashboardView(
         contentDescription = if (ar) "السرعة، اضغط مطولًا لحفظ رادار هنا" else "Speed, long-press to save a camera here"
         setOnClickListener { showTransientBanner(if (ar) "اضغط مطولًا على السرعة لحفظ رادار هنا" else "Long-press the speed to save a camera here", durationMs = 3_500L) }
         setOnLongClickListener { saveRadarHere(); true }
+    }
+
+    private fun hideShownCamera() {
+        val engine = dev.drivebridge.app.safety.RoadSafetyEngine
+        val id = engine.hideShownCamera() ?: return
+        showBanner(if (kitArabic()) "لن ننبّه عن هذا الرادار بعد الآن" else "This camera will not be announced again", 8_000L,
+            BannerAction(if (kitArabic()) "تراجع" else "Undo") { engine.unhideCamera(id) })
     }
 
     private fun saveRadarHere() {
@@ -2075,7 +2092,11 @@ class InfotainmentDashboardView(
         val quiet = showCall || radar || ((keyboardController.state.value.isVisible || activeTab == InfotainmentTab.NOTIFICATIONS) && reply == null)
         if (quiet) messageCard.hide(keepTime = radar) else messageCard.bind(NotificationBridge.latestHeadsUp.value, reply)
         val card = listOf(callCard, radarCard, messageCard).firstOrNull { it.visibility == VISIBLE }
-        driveCard.visibility = if (card != null && here) INVISIBLE else VISIBLE
+        // A camera covers only the speed widget, the size of it exactly, so the next turn under it stays in view
+        // (owner 2026-12-07); calls and messages need the room of the whole drive card.
+        val small = card === radarCard
+        driveCard.visibility = if (card != null && here && !small) INVISIBLE else VISIBLE
+        speedWidget.visibility = if (card != null && here && small) INVISIBLE else VISIBLE
         // The speed is shown once: in the drive card, or on the map while that card is covered or hidden.
         speedPill.visibility = if (card != null || mapFullscreen) VISIBLE else GONE
         if (card != null && here) placeAlertCard(card)
@@ -2085,9 +2106,10 @@ class InfotainmentDashboardView(
     /** Exactly over the drive card on the home screen. */
     private fun placeAlertCard(card: View) {
         val root = contentPaneRoot
-        if (driveCard.width > 0) {
-            drivePlace.set(0, 0, driveCard.width, driveCard.height)
-            root.offsetDescendantRectToMyCoords(driveCard, drivePlace)
+        val under = if (card === radarCard) speedWidget else driveCard
+        if (under.width > 0) {
+            drivePlace.set(0, 0, under.width, under.height)
+            root.offsetDescendantRectToMyCoords(under, drivePlace)
         }
         if (drivePlace.isEmpty || root.width == 0) return
         card.translationY = 0f

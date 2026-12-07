@@ -84,6 +84,52 @@ class NavRoute(val points: List<Pair<Double, Double>>, val steps: List<NavStep>,
             return NavRoute(pts, steps, r.getDouble("distance"), r.getDouble("duration"))
         }
 
+        /**
+         * TomTom Routing `calculateRoute` answer (`instructionsType=coded`, `traffic=true`), every route in it, turned
+         * into the same steps as OSRM. Travel time includes live traffic.
+         */
+        fun parseTomTom(json: JSONObject): List<NavRoute> {
+            val routes = json.getJSONArray("routes")
+            return (0 until routes.length()).map { ri ->
+                val r = routes.getJSONObject(ri)
+                val pts = ArrayList<Pair<Double, Double>>()
+                val legs = r.getJSONArray("legs")
+                for (l in 0 until legs.length()) {
+                    val pp = legs.getJSONObject(l).getJSONArray("points")
+                    for (i in 0 until pp.length()) pp.getJSONObject(i).let { pts += it.getDouble("latitude") to it.getDouble("longitude") }
+                }
+                val steps = ArrayList<NavStep>()
+                val ins = r.optJSONObject("guidance")?.optJSONArray("instructions")
+                for (i in 0 until (ins?.length() ?: 0)) {
+                    val s = ins!!.getJSONObject(i)
+                    val (type, modifier) = tomTomManeuver(s.optString("maneuver"))
+                    val name = s.optString("street").ifBlank { s.optJSONArray("roadNumbers")?.optString(0).orEmpty() }
+                    steps += NavStep(type, modifier, name, s.optString("signpostText"), s.optInt("roundaboutExitNumber"), s.optDouble("routeOffsetInMeters", 0.0))
+                }
+                val sum = r.getJSONObject("summary")
+                NavRoute(pts, steps, sum.getDouble("lengthInMeters"), sum.getDouble("travelTimeInSeconds"))
+            }
+        }
+
+        /** TomTom maneuver codes → OSRM type/modifier, so NavText and NavTracker need no change. */
+        internal fun tomTomManeuver(m: String): Pair<String, String> = when (m) {
+            "DEPART" -> "depart" to ""
+            "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT" -> "arrive" to ""
+            "TURN_LEFT" -> "turn" to "left"
+            "TURN_RIGHT" -> "turn" to "right"
+            "BEAR_LEFT" -> "turn" to "slight left"
+            "BEAR_RIGHT" -> "turn" to "slight right"
+            "SHARP_LEFT" -> "turn" to "sharp left"
+            "SHARP_RIGHT" -> "turn" to "sharp right"
+            "KEEP_LEFT", "MOTORWAY_EXIT_LEFT" -> "fork" to "slight left"
+            "KEEP_RIGHT", "MOTORWAY_EXIT_RIGHT" -> "fork" to "slight right"
+            "MAKE_UTURN", "TRY_MAKE_UTURN" -> "turn" to "uturn"
+            "ENTER_MOTORWAY", "ENTER_HIGHWAY", "ENTER_FREEWAY" -> "on ramp" to "straight"
+            "TAKE_EXIT" -> "off ramp" to "slight right"
+            "ROUNDABOUT_LEFT", "ROUNDABOUT_RIGHT", "ROUNDABOUT_CROSS", "ROUNDABOUT_BACK" -> "roundabout" to ""
+            else -> "continue" to "straight" // FOLLOW, STRAIGHT, SWITCH_*, ferries
+        }
+
         /** OpenRouteService `/v2/directions/driving-car/geojson` answer, turned into the same steps as OSRM. */
         fun parseOrs(json: JSONObject): NavRoute {
             val f = json.getJSONArray("features").getJSONObject(0)

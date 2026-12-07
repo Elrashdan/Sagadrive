@@ -66,21 +66,50 @@ internal object RadarPick {
         leadM: Int,
         held: RadarPoint?,
         skipped: (RadarPoint) -> Unit = {},
+        path: RadarPath? = null,
+        offPath: (RadarPoint, String) -> Unit = { _, _ -> },
         waysAt: (RadarPoint) -> List<RoadWay>?,
     ): Pair<RadarPoint, Double>? {
         var best: Pair<RadarPoint, Double>? = null
+        // A line shorter than this (map not loaded yet, junction right ahead) says too little: use the narrow cone.
+        val line = path?.takeIf { it.pts.size >= 4 }
         for (c in cameras) {
             val d = dist(lat, lng, c.lat, c.lng)
             if (d > leadM) continue
             val off = RoadMatcher.angleDiff(bearing(lat, lng, c.lat, c.lng), headingDeg)
-            val ahead = cameraAhead(d, off) || (c.id == held?.id && off <= 70.0 && d > 15.0)
-            if (!ahead) continue
+            if (off > 90.0 && d > 15.0) continue // behind the car
+            val isHeld = c.id == held?.id
             val ways = waysAt(c)
+            var along = d
+            if (line != null) {
+                // On the road being driven (or the route), not on a street beside it or crossing it.
+                val at = line.locate(c.lat, c.lng) ?: continue
+                val near = if (isHeld) RadarPath.ON_LINE_M + 12.0 else RadarPath.ON_LINE_M
+                if (at.offM > near || at.alongM < 5.0 || at.alongM > leadM + 20.0) {
+                    if (at.offM <= 80.0 && at.alongM in 5.0..leadM.toDouble()) offPath(c, "${at.offM.toInt()} m from the road ahead")
+                    continue
+                }
+                if (ways != null) {
+                    val other = RadarPath.otherRoadM(ways, line.wayIds, c.lat, c.lng)
+                    if (line.wayIds.isNotEmpty() && other != null && other + RadarPath.OTHER_ROAD_MARGIN_M < at.offM) {
+                        offPath(c, "closer to another road (${other.toInt()} m) than to the road ahead (${at.offM.toInt()} m)")
+                        continue
+                    }
+                }
+                along = at.alongM
+            } else {
+                // No road line: only cameras almost straight ahead (the old wide cone took the street beside).
+                val ahead = narrowAhead(d, off) || (isHeld && off <= 60.0 && d > 15.0)
+                if (!ahead) continue
+            }
             if (ways != null && onOtherSide(sides(ways, c.lat, c.lng, headingDeg))) { skipped(c); continue }
-            if (best == null || d < best.second) best = c to d
+            if (best == null || along < best.second) best = c to along
         }
         return best
     }
+
+    /** Without the road: at most 25 m (+4 % of the distance) to the side of the car's line. */
+    fun narrowAhead(distanceM: Double, off: Double) = off <= 35.0 && distanceM * sin(Math.toRadians(off)) <= 25 + 0.04 * distanceM
 
     // Same formulas as RoadSafetyEngine's; that object needs Android to start, these run in plain tests.
     private fun dist(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {

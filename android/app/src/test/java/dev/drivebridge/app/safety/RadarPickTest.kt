@@ -42,6 +42,40 @@ class RadarPickTest {
         assertEquals("c", pick(listOf(c), null, held = c, heading = 50.0))
     }
 
+    // Owner 2026-12-07: cameras on the side street or a street near the car were announced.
+    private val dLng = 1 / (RoadMatcher.M_LAT * kotlin.math.cos(Math.toRadians(30.0))) // degrees of longitude per metre
+    private val main1 = RoadWay(10, "primary", null, oneway = false, name = "Main", pts = doubleArrayOf(29.995, 31.0, 30.002, 31.0))
+    private val main2 = RoadWay(11, "primary", null, oneway = false, name = "Main", pts = doubleArrayOf(30.002, 31.0, 30.01, 31.0))
+    private val beside = RoadWay(12, "secondary", null, oneway = false, name = "Beside", pts = doubleArrayOf(29.995, 31.0 + 70 * dLng, 30.01, 31.0 + 70 * dLng))
+    private val crossing = RoadWay(13, "residential", null, oneway = false, name = "Cross", pts = doubleArrayOf(30.002, 31.0, 30.002, 31.0 + 300 * dLng))
+    private val town = listOf(main1, main2, beside, crossing)
+
+    private fun pickOnRoad(cams: List<RadarPoint>): String? {
+        val path = RadarPath.follow(main1, lat0, 31.0, 0.0, town, 600.0)
+        return RadarPick.pick(cams, lat0, 31.0, 0.0, 500, null, path = path) { town }?.first?.id
+    }
+
+    @Test fun cameraOnTheStreetBesideIsNotAnnounced() {
+        assertNull(pickOnRoad(listOf(cam("beside", 300.0, 31.0 + 68 * dLng))))
+    }
+
+    @Test fun cameraDownACrossingStreetIsNotAnnounced() {
+        // The crossing street meets the road 222 m ahead; its camera stands 40 m down it.
+        assertNull(pickOnRoad(listOf(RadarPoint("cross", 30.002, 31.0 + 40 * dLng, 50, user = false))))
+    }
+
+    @Test fun cameraOnTheRoadAheadPastAJunctionIsAnnounced() {
+        // Main carries on straight after the junction (a new piece of the same road): its camera counts.
+        assertEquals("ahead", pickOnRoad(listOf(cam("beside", 300.0, 31.0 + 68 * dLng), cam("ahead", 400.0, 31.0 + 8 * dLng))))
+    }
+
+    @Test fun whileNavigatingTheRouteDecides() {
+        // The route turns into the crossing street: its camera is on the way, the one straight on is not.
+        val route = RadarPath(doubleArrayOf(lat0, 31.0, 30.002, 31.0, 30.002, 31.0 + 400 * dLng), emptySet())
+        val cams = listOf(RadarPoint("turn", 30.002, 31.0 + 150 * dLng, 50, user = false), cam("straight", 350.0, 31.0))
+        assertEquals("turn", RadarPick.pick(cams, lat0, 31.0, 0.0, 500, null, path = route) { town }?.first?.id)
+    }
+
     @Test fun nearerCameraAheadWinsThenTheNext() {
         val first = cam("first", 120.0, 31.0)
         val second = cam("second", 200.0, 31.0)

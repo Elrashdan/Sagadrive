@@ -50,7 +50,7 @@ class VoiceDictationHelper(private val context: Context) {
         onPartialResult: (String) -> Unit,
         onFinalResult: (String) -> Unit,
         onError: (String) -> Unit,
-    ) = listen(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry = true)
+    ) = listen(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry = true, again = false)
 
     private fun log(s: String) = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Microphone", "Dashboard: $s")
 
@@ -61,6 +61,7 @@ class VoiceDictationHelper(private val context: Context) {
         onFinalResult: (String) -> Unit,
         onError: (String) -> Unit,
         firstTry: Boolean,
+        again: Boolean,
     ) {
         mainHandler.post {
             if (!canDictate()) {
@@ -71,12 +72,33 @@ class VoiceDictationHelper(private val context: Context) {
                 return@post
             }
             stopInternal()
+            val wasPlaying = audio.isMusicActive
             quietTheCar()
+            // Owner 2026-12-07 (log 19:59:52, 20:00:12): the first try "heard speech" under a second in, while the
+            // music was still fading, then ended with no match. Listen once the car is quiet.
+            val ticket = ++session
+            if (wasPlaying && !again) {
+                mainHandler.postDelayed({ if (ticket == session) begin(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry, again) }, 600L)
+            } else begin(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry, again)
+        }
+    }
+
+    private fun begin(
+        arabicLocale: Boolean,
+        onListeningChanged: (Boolean) -> Unit,
+        onPartialResult: (String) -> Unit,
+        onFinalResult: (String) -> Unit,
+        onError: (String) -> Unit,
+        firstTry: Boolean,
+        again: Boolean,
+    ) {
+        run {
+            val startedAt = System.currentTimeMillis()
             val sr = runCatching { SpeechRecognizer.createSpeechRecognizer(context.applicationContext) }
                 .getOrNull()
             if (sr == null) {
                 onError(if (arabicLocale) "تعذر تشغيل التعرف الصوتي" else "Unable to start speech recognizer")
-                return@post
+                return
             }
             recognizer = sr
             sr.setRecognitionListener(object : RecognitionListener {
@@ -103,7 +125,13 @@ class VoiceDictationHelper(private val context: Context) {
                     }
                     // Busy for a moment, or this phone's recogniser refuses the extra options: once more, plainly.
                     if (firstTry && error in RETRY) {
-                        mainHandler.postDelayed({ listen(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry = false) }, 400L)
+                        mainHandler.postDelayed({ listen(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry = false, again = again) }, 400L)
+                        return
+                    }
+                    // Ended with nothing within the first seconds: listen once more by itself instead of failing.
+                    if (!again && error in EARLY_END && System.currentTimeMillis() - startedAt < 5_000L) {
+                        log("ended early with nothing, listening again")
+                        mainHandler.postDelayed({ listen(arabicLocale, onListeningChanged, onPartialResult, onFinalResult, onError, firstTry, again = true) }, 150L)
                         return
                     }
                     if (!UsbLinkForegroundService.micReady && error !in NETWORK) {
@@ -179,11 +207,15 @@ class VoiceDictationHelper(private val context: Context) {
         }
     }
 
+    /** Bumped by every new start and by stop(): a start still waiting for the music to fade is dropped. */
+    private var session = 0
+
     fun stop() {
-        mainHandler.post { stopInternal() }
+        mainHandler.post { session++; stopInternal() }
     }
 
     private companion object {
+        val EARLY_END = setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
         val NETWORK = setOf(SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER)
         val RETRY = setOf(
             SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_RECOGNIZER_BUSY,

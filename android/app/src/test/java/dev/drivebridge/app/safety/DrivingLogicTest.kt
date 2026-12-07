@@ -128,16 +128,33 @@ class DrivingLogicTest {
         assertNull(RoadMatcher.estimate("residential"))
     }
 
+    @Test
+    fun untaggedPieceTakesTheLimitOfTheSameRoad() {
+        // Owner 2026-12-07: Ring Road pieces without a tag showed 60 although 90 is posted.
+        fun way(id: Long, hw: String, max: Int?, name: String) = RoadWay(id, hw, max, oneway = true, name = name, pts = doubleArrayOf(30.0, 31.0, 30.001, 31.0))
+        val bare = way(1, "trunk", null, "Ring")
+        val around = listOf(bare, way(2, "trunk", 90, "Ring"), way(3, "trunk", 90, "Ring"), way(4, "trunk", 80, "Ring"), way(5, "primary", 50, "Other"))
+        assertEquals(90, RoadMatcher.limitFromSameRoad(bare, around))
+        assertNull("unnamed roads are not joined", RoadMatcher.limitFromSameRoad(way(6, "trunk", null, ""), around))
+        assertNull("streets keep their own guess", RoadMatcher.limitFromSameRoad(way(7, "residential", null, "Ring"), around))
+        assertEquals("city highways are not cut to 60", 90, RoadMatcher.cityLimit("trunk"))
+        assertEquals(60, RoadMatcher.cityLimit("primary"))
+    }
+
     // ------------------------------------------------------------ alerts
 
     @Test
     fun bellIsSoftAndHasNoClicks() {
-        val pcm = AlertBell.pcm()
-        assertEquals(0, pcm.first().toInt())
-        assertEquals(0, pcm.last().toInt())
-        val peak = pcm.maxOf { kotlin.math.abs(it.toInt()) }
-        assertTrue("audible but not clipped: $peak", peak in 9_000..32_000)
-        assertTrue("it rings off", pcm.takeLast(2_000).maxOf { kotlin.math.abs(it.toInt()) } < peak / 20)
+        // Owner 2026-12-07: each alert its own sound (bell = message, siren = camera, beeps = over the limit).
+        val all = AlertBell.Kind.values().map { AlertBell.pcm(it) }
+        for (pcm in all) {
+            assertEquals(0, pcm.first().toInt())
+            assertEquals(0, pcm.last().toInt())
+            val peak = pcm.maxOf { kotlin.math.abs(it.toInt()) }
+            assertTrue("audible but not clipped: $peak", peak in 9_000..32_000)
+            assertTrue("it rings off", pcm.takeLast(2_000).maxOf { kotlin.math.abs(it.toInt()) } < peak / 5)
+        }
+        assertEquals("three different sounds", 3, all.map { it.size }.toSet().size)
     }
 
     // ------------------------------------------------------------ touch

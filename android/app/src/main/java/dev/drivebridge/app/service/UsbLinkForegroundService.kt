@@ -600,10 +600,13 @@ class UsbLinkForegroundService : Service() {
         if (!carLinkWanted || activeTransport !== transport) return
         val now = System.currentTimeMillis()
         val lostSince = carLinkLostSinceMs ?: now.also { carLinkLostSinceMs = it }
-        if (now - lostSince >= CAR_RECONNECT_WINDOW_MS) {
+        // Owner 2026-12-07: car switched off, the app still said "connected" and kept giving alerts for a minute.
+        // The screen AND the car's Bluetooth gone together = the car is off (the reverse camera keeps Bluetooth).
+        val carOff = now - lostSince >= CAR_OFF_WINDOW_MS && !dev.drivebridge.app.safety.AlertDucking.bluetoothOutputPresent()
+        if (carOff || now - lostSince >= CAR_RECONNECT_WINDOW_MS) {
             // The car is off or unplugged: release GPS, microphone, wake lock and the notification.
             // Plugging the cable back in starts everything again.
-            app.logger.i("UsbLinkService", "Car gone for ${(now - lostSince) / 1000}s (${err?.message}) — stopping")
+            app.logger.i("UsbLinkService", "Car gone for ${(now - lostSince) / 1000}s (${err?.message})${if (carOff) ", car Bluetooth gone too: car is off" else ""} — stopping")
             serviceScope.launch {
                 stopBridgeSession()
                 stopSelf()
@@ -897,6 +900,7 @@ class UsbLinkForegroundService : Service() {
         private const val AA_TAP_SLOP_PX = 30
         // 60 s: a reverse in a car park kept the screen away 22 s and the app gave up 1 s before it came back (owner log 1.24.5 15:44).
         private const val CAR_RECONNECT_WINDOW_MS = 60_000L
+        private const val CAR_OFF_WINDOW_MS = 9_000L
         private const val QDLINK_MANUFACTURER = "Neusoft"
         private const val DEFAULT_BITRATE_BPS = 3_500_000
         const val ACTION_STOP = "dev.drivebridge.app.ACTION_STOP"

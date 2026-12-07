@@ -103,6 +103,39 @@ class MediaSessionController(
         }
         registerManagerListener()
         refreshSessions()
+        runCatching { (appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).registerAudioDeviceCallback(carBluetooth, mainHandler) }
+    }
+
+    /**
+     * Owner 2026-12-07: music stopped at every dip of the car's power (key to accessory, indicator, reverse) and
+     * needed pause/play. The car's Bluetooth drops for a few seconds (log 08:38:33–08:38:44) and the music app pauses
+     * itself when its speaker goes. When the same car comes back within two minutes, the music is started again.
+     */
+    private var resumeDevice = ""
+    private var resumeUntil = 0L
+    private val carBluetooth = object : android.media.AudioDeviceCallback() {
+        private fun car(d: android.media.AudioDeviceInfo) = d.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+        override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
+            val gone = removed.firstOrNull(::car) ?: return
+            if (!_state.value.isPlaying) return
+            resumeDevice = gone.productName?.toString().orEmpty()
+            resumeUntil = System.currentTimeMillis() + 120_000L
+            logger.i("MediaSession", "car Bluetooth '$resumeDevice' gone while music played: will play again when it is back")
+        }
+
+        override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
+            val back = added.firstOrNull(::car) ?: return
+            if (System.currentTimeMillis() > resumeUntil || back.productName?.toString().orEmpty() != resumeDevice) return
+            resumeUntil = 0L
+            // Give the phone a moment to move the sound over, then press play if the app paused itself.
+            mainHandler.postDelayed({
+                refreshSessions()
+                if (_state.value.isPlaying) return@postDelayed
+                val c = activeController() ?: return@postDelayed
+                runCatching { c.transportControls.play() }
+                logger.i("MediaSession", "car Bluetooth back: music started again (${c.packageName})")
+            }, 1_500L)
+        }
     }
 
     fun stop() {
@@ -112,6 +145,7 @@ class MediaSessionController(
         }
         val msm = appContext.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
         runCatching { msm?.removeOnActiveSessionsChangedListener(sessionsChangedListener) }
+        runCatching { (appContext.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioDeviceCallback(carBluetooth) }
         clearControllerCallbacks()
     }
 
