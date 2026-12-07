@@ -40,6 +40,9 @@ class CarSceneView(context: Context) : View(context) {
     private var car: Bitmap? = null
     private var offsetM = 0f
     private var lastMs = 0L
+    /** How far back (metres) the tail-light trail reaches now; eases towards the speed's length. */
+    private var trailM = 0f
+    private val trail = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -61,10 +64,12 @@ class CarSceneView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         if (width == 0) return
+        val kmh = RoadSafetyEngine.state.value.speedKmh
+        val first = lastMs == 0L
         drawRoad(c)
         car?.let { c.drawBitmap(it, 0f, 0f, null) }
-        val kmh = RoadSafetyEngine.state.value.speedKmh
-        if (kmh > 0 && isShown) postInvalidateDelayed(33L) else lastMs = 0L
+        drawTrail(c, kmh, first)
+        if ((kmh > 0 || trailM > 0.05f) && isShown) postInvalidateDelayed(33L) else lastMs = 0L
     }
 
     override fun onAttachedToWindow() {
@@ -129,6 +134,50 @@ class CarSceneView(context: Context) : View(context) {
         path.lineTo(sx(x - halfW, z2), sy(0f, z2))
         path.close()
         c.drawPath(path, line)
+    }
+
+    /**
+     * Owner 2026-12-07: "the red light should leave a red trail, like a photo taken with a long exposure". The light
+     * bar's two ends draw bright streaks back along the road (towards us) with a faint red sheet between them; the
+     * longer and stronger the faster the car goes (about a fifth of a second of travel), fading out when it stops.
+     */
+    private fun drawTrail(c: Canvas, kmh: Int, first: Boolean) {
+        val ly = 0.79f
+        val z0 = 0.05f
+        // Never longer than the view: the streak's end stays a little above the bottom edge so its fade shows.
+        val onScreen = f * (camH - ly) / (height * 0.97f - horizon) - camD
+        val target = (kmh / 3.6f * 0.2f).coerceIn(0f, (z0 - onScreen).coerceAtLeast(0f))
+        trailM = if (first) target else trailM + (target - trailM) * 0.12f
+        if (trailM < 0.05f) return
+        val s = (trailM / 1.2f).coerceIn(0f, 1f) // short trails are faint
+        val z1 = z0 - trailM
+        val xe = planHalf(z0 / length, 0.06f) * 0.96f * 0.9f
+        trail.style = Paint.Style.FILL
+
+        /** A streak [half] metres wide at the light, half that at its end, bright at the light and gone at the end. */
+        fun streak(x: Float, half: Float, a0: Int, color: Int) {
+            val h1 = half * 0.5f
+            path.reset()
+            path.moveTo(sx(x - half, z0), sy(ly, z0)); path.lineTo(sx(x + half, z0), sy(ly, z0))
+            path.lineTo(sx(x + h1, z1), sy(ly, z1)); path.lineTo(sx(x - h1, z1), sy(ly, z1)); path.close()
+            val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
+            trail.shader = LinearGradient(0f, sy(ly, z0), 0f, sy(ly, z1),
+                intArrayOf(Color.argb(a0, r, g, b), Color.argb(a0 * 2 / 5, r, g, b), Color.argb(0, r, g, b)),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+            c.drawPath(path, trail)
+        }
+        for (side in listOf(-1f, 1f)) {
+            val x = side * xe
+            // Wide and faint outside, thin and hot inside: a soft glow without a blur filter.
+            streak(x, 0.34f, (22 * s).toInt(), Color.rgb(255, 20, 20))
+            streak(x, 0.20f, (40 * s).toInt(), Color.rgb(255, 25, 25))
+            streak(x, 0.10f, (90 * s).toInt(), Color.rgb(255, 35, 35))
+            streak(x, 0.045f, (200 * s).toInt(), Color.rgb(255, 50, 45))
+            streak(x, 0.016f, (190 * s).toInt(), Color.rgb(255, 200, 190))
+        }
+        // The middle of the bar leaves a much fainter haze between the two streaks.
+        streak(0f, xe * 0.8f, (26 * s).toInt(), Color.rgb(255, 30, 30))
+        trail.shader = null
     }
 
     // ------------------------------------------------------------------ car

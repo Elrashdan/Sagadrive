@@ -164,6 +164,20 @@ class CarSnapshotTest {
         }
     }
 
+    /** Owner 2026-12-07: the tail light leaves a long-exposure red trail while the car moves. */
+    @Test fun teslaCarTrail() {
+        injectRadar() // 92 km/h
+        try {
+            val v = dev.drivebridge.app.video.CarSceneView(paparazzi.context)
+            paparazzi.snapshot(android.widget.FrameLayout(paparazzi.context).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                addView(v, android.widget.FrameLayout.LayoutParams(900, 560))
+            })
+        } finally {
+            clearRadar()
+        }
+    }
+
     private fun injectRadar() {
         val f = dev.drivebridge.app.safety.RoadSafetyEngine::class.java.getDeclaredField("_state").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")

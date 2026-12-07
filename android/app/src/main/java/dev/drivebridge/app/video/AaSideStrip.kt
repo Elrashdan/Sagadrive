@@ -1,5 +1,6 @@
 package dev.drivebridge.app.video
 
+import android.animation.LayoutTransition
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -20,7 +21,8 @@ import dev.drivebridge.app.safety.RoadSafetyEngine
 /**
  * Beta thin strip on the right of Android Auto (owner 2026-12-07, second look: "a thin bar holding all the bubbles,
  * opening inside it, calls too"). The same bubbles that used to float over Android Auto sit here one under the other
- * (speed, the road's limit, camera, call, music) and open downwards inside the strip. Nothing is drawn on top of
+ * (speed, the road's limit, camera, call, music) and open downwards inside the strip. Third look: they stay stacked,
+ * and one that opens (or appears, or goes) slides the ones below it along instead of making them jump. Nothing is drawn on top of
  * Android Auto ([AaStrip]). The dashboard button keeps its place at the top ([topRoomPx]).
  */
 @SuppressLint("ViewConstructor")
@@ -28,7 +30,19 @@ class AaSideStripView(context: Context, private val isAr: Boolean, scale: CarScr
     private val kit = CarKit(context, { scale }, null, { this })
     private val main = Handler(Looper.getMainLooper())
     private val app = context.applicationContext as? dev.drivebridge.app.DriveBridgeApp
-    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+    private val column = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        // Neighbours slide when a bubble shows up or leaves; the bubbles fade/pop in and out on their own.
+        layoutTransition = LayoutTransition().apply {
+            disableTransitionType(LayoutTransition.APPEARING)
+            disableTransitionType(LayoutTransition.DISAPPEARING)
+            setDuration(LayoutTransition.CHANGE_APPEARING, 260L)
+            setDuration(LayoutTransition.CHANGE_DISAPPEARING, 260L)
+            setStartDelay(LayoutTransition.CHANGE_APPEARING, 0L)
+            setStartDelay(LayoutTransition.CHANGE_DISAPPEARING, 0L)
+        }
+    }
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER }
 
     private val media: MediaBubbleView = MediaBubbleView(kit, isAr, app?.mediaController) { }.apply { docked = true }
@@ -85,6 +99,13 @@ class AaSideStripView(context: Context, private val isAr: Boolean, scale: CarScr
         super.onDetachedFromWindow()
     }
 
+    private var wasOpen: Set<View> = emptySet()
+
+    private fun show(v: View, on: Boolean) {
+        val want = if (on) View.VISIBLE else View.GONE
+        if (v.visibility != want) v.visibility = want
+    }
+
     private fun sync() {
         val c = dev.drivebridge.app.notifications.NotificationBridge.call.value
         if (c != null) media.visibility = View.GONE else media.bind(RadioEngine.state.value, app?.mediaController?.state?.value)
@@ -98,11 +119,18 @@ class AaSideStripView(context: Context, private val isAr: Boolean, scale: CarScr
         limitSign.estimated = s.limitSource == LimitSource.ESTIMATE
         limitSign.overLimit = s.overLimit
         limitSign.invalidate()
-        // An open bubble needs the room: speed and limit step aside (the camera card shows its own limit).
-        val opened = listOf(media, radar, call).any { it.visibility == View.VISIBLE && it.isOpen }
-        speed.visibility = if (opened) View.GONE else View.VISIBLE
-        limit.visibility = if (opened || s.limitKmh == null) View.GONE else View.VISIBLE
-        radio.visibility = if (media.visibility == View.VISIBLE || c != null) View.GONE else View.VISIBLE
+        // Everything stays stacked: an open bubble grows downwards and pushes the ones below it (its own animation).
+        show(speed, true)
+        show(limit, s.limitKmh != null)
+        show(radio, media.visibility != View.VISIBLE && c == null)
+        // A bubble that just opened is scrolled into view once it has finished growing.
+        val nowOpen = listOf(media, radar, call).filter { it.visibility == View.VISIBLE && it.isOpen }.toSet()
+        (nowOpen - wasOpen).firstOrNull()?.let { b ->
+            main.postDelayed({
+                if (b.bottom > scroll.scrollY + scroll.height || b.top < scroll.scrollY) scroll.smoothScrollTo(0, (b.top - kit.dp(8f)).coerceAtLeast(0))
+            }, 380L)
+        }
+        wasOpen = nowOpen
         dev.drivebridge.app.notifications.NotificationBridge.clearHeadsUp() // Android Auto shows messages itself
     }
 }
