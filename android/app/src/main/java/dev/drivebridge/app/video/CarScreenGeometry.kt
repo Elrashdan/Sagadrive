@@ -133,6 +133,20 @@ object CarScreenGeometry {
 
     /** Where the Android Auto picture lands: FILL stretches, FIT letterboxes, AUTO_CROP covers and crops. */
     fun videoBox(displayWidth: Int, displayHeight: Int, videoWidth: Int, videoHeight: Int, fillMode: FillMode): Box {
+        val strip = AaStrip.stripPx
+        if (strip > 0 && videoWidth > 0 && videoHeight > 0 && displayWidth > strip && displayHeight > 0) {
+            // Side strip on: Android Auto fills the room left of it. The phone drew its screen narrower and centred
+            // ([AaStrip.marginW]); the black sides of the picture fall off the screen edge and under the strip.
+            val room = displayWidth - strip
+            val margin = AaStrip.marginW.coerceIn(0, videoWidth - 1)
+            val content = videoWidth - margin
+            val scale = minOf(room.toFloat() / content, displayHeight.toFloat() / videoHeight)
+            val w = (videoWidth * scale).roundToInt()
+            val h = (videoHeight * scale).roundToInt()
+            val left = ((room - content * scale) / 2f - margin / 2f * scale).roundToInt()
+            val top = (displayHeight - h) / 2
+            return Box(left, top, left + w, top + h)
+        }
         if (fillMode == FillMode.FILL || videoWidth <= 0 || videoHeight <= 0) {
             return Box(0, 0, displayWidth, displayHeight)
         }
@@ -163,4 +177,32 @@ object CarScreenGeometry {
             ((y - box.top).toLong() * videoHeight / box.height).toInt().coerceIn(0, videoHeight - 1),
         )
     }
+}
+
+/**
+ * Beta side strip beside Android Auto (owner 2026-12-07): Android Auto keeps its picture size but is asked to draw
+ * its screen narrower (a side margin), and the car shows that part left of our strip, so nothing of ours is drawn on
+ * top of Android Auto. Pure numbers; the car screen and the Android Auto set-up fill in the values.
+ */
+object AaStrip {
+    /** Width of the strip in car pixels while it is shown, 0 = no strip. */
+    @Volatile var stripPx = 0
+    /** Car screen size, once the car screen is up (0 = not known yet). */
+    @Volatile var displayW = 0
+    @Volatile var displayH = 0
+    /** Side margin asked of the phone at the last Android Auto start (0 = full width). */
+    @Volatile var marginW = 0
+    /** Bumped when any of the above changes, so the car screen lays the picture out again. */
+    val version = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    fun stripWidth(displayW: Int): Int = (displayW * 0.2f).roundToInt()
+
+    /** The margin that gives Android Auto's drawn part the shape of the room left of the strip: even, never negative. */
+    fun marginFor(videoW: Int, videoH: Int, displayW: Int, displayH: Int, strip: Int): Int {
+        if (strip <= 0 || displayW <= strip || displayH <= 0 || videoW <= 0 || videoH <= 0) return 0
+        val content = (videoH.toLong() * (displayW - strip) / displayH).toInt()
+        return (videoW - content).coerceIn(0, videoW / 2) / 2 * 2
+    }
+
+    fun changed() { version.value = version.value + 1 }
 }

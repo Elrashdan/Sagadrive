@@ -52,7 +52,16 @@ object AaServiceDiscovery {
     /** Diagnostics: the Android Auto picture we ask the phone for. */
     fun describe(settings: AppSettings): String = videoSpec(settings).run {
         val tier = when (resolutionEnum) { 3 -> "1920x1080"; 2 -> "1280x720"; else -> "800x480" }
-        "video ${width}x$height (AA tier $tier) @ ${density}dpi, ${if (fpsEnum == 1) 60 else 30} fps, margins 0x0"
+        "video ${width}x$height (AA tier $tier) @ ${density}dpi, ${if (fpsEnum == 1) 60 else 30} fps, margins ${dev.drivebridge.app.video.AaStrip.marginW}x0"
+    }
+
+    /** Side margin for the beta strip beside Android Auto (0 when it is off or the car screen is not up yet). */
+    private fun stripMargin(width: Int, height: Int): Int {
+        val s = dev.drivebridge.app.video.AaStrip
+        val on = dev.drivebridge.app.dashboard.DashboardPrefs.current.aaSideStrip
+        val m = if (on) s.marginFor(width, height, s.displayW, s.displayH, s.stripWidth(s.displayW)) else 0
+        if (m != s.marginW) { s.marginW = m; s.changed() }
+        return m
     }
 
     fun buildResponse(settings: AppSettings): ByteArray {
@@ -94,7 +103,7 @@ object AaServiceDiscovery {
                     writeMessageField(4) {
                         writeInt32Field(1, resolutionEnum)
                         writeInt32Field(2, fpsEnum)
-                        writeInt32Field(3, 0) // margin width
+                        writeInt32Field(3, stripMargin(width, height)) // margin width: the beta side strip, else 0
                         writeInt32Field(4, 0) // margin height
                         writeInt32Field(5, density)
                     }

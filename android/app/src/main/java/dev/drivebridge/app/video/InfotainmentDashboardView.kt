@@ -75,6 +75,8 @@ enum class InfotainmentTab {
     MEDIA,
     PHONE,
     SETTINGS,
+    /** The weather "app" the weather widget opens (owner 2026-12-07). */
+    WEATHER,
 }
 
 /**
@@ -180,6 +182,7 @@ class InfotainmentDashboardView(
     private lateinit var mediaPanel: CarMediaPanel
     private lateinit var settingsPanel: CarSettingsPanel
     private lateinit var phonePanel: PhonePanel
+    private lateinit var weatherPanel: CarWeatherPanel
     private lateinit var searchPill: View
     private lateinit var chipsBar: View
     private lateinit var speedPill: View
@@ -483,6 +486,8 @@ class InfotainmentDashboardView(
         contentPaneRoot.addView(settingsPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         phonePanel = PhonePanel(kit, isAr, keyboardController) { showTransientBanner(it) }
         contentPaneRoot.addView(phonePanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        weatherPanel = CarWeatherPanel(kit, isAr) { selectTab(InfotainmentTab.COCKPIT) }
+        contentPaneRoot.addView(weatherPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         messageCard = MessageHeadsUpView(
             kit, isAr,
             onVoiceReply = { startVoiceReply(it, settingsProvider().language == AppLanguage.AR) },
@@ -526,8 +531,18 @@ class InfotainmentDashboardView(
         selectTab(initialTab)
     }
 
+    private fun tesla() = dev.drivebridge.app.dashboard.DashboardPrefs.current.dashStyle == 1
+
     private fun attachSideBar(onRight: Boolean) {
         rootRow.removeAllViews()
+        if (tesla()) {
+            // Screens on top, the dock as a bar along the bottom.
+            rootRow.orientation = LinearLayout.VERTICAL
+            rootRow.addView(contentPaneRoot, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            rootRow.addView(dockRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(TESLA_BAR_DP)).apply { topMargin = uiScale.spacingPx })
+            lastRailOnRight = onRight
+            return
+        }
         val barLp = LinearLayout.LayoutParams(dp(DOCK_DP), LinearLayout.LayoutParams.MATCH_PARENT)
         if (onRight) {
             rootRow.addView(contentPaneRoot)
@@ -553,11 +568,13 @@ class InfotainmentDashboardView(
      * share whatever height is left, so nothing is ever clipped.
      */
     private fun buildSideBar(isAr: Boolean): LinearLayout {
+        // Tesla-like style (owner 2026-12-07, beta): the same dock lies along the bottom of the screen.
+        val tesla = tesla()
         val bar = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            orientation = if (tesla) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = if (tesla) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
             background = kit.glassBg(this, 28f, soft = true)
-            setPadding(dp(6f), dp(10f), dp(6f), dp(10f))
+            if (tesla) setPadding(dp(18f), dp(4f), dp(18f), dp(4f)) else setPadding(dp(6f), dp(10f), dp(6f), dp(10f))
         }
         // 1. Header: clock, weather and an alerts count; tapping it opens Settings.
         val header = LinearLayout(context).apply {
@@ -634,11 +651,13 @@ class InfotainmentDashboardView(
         signalGlyph = LinkGlyphView(context, bluetooth = false)
         bubble.addView(signalGlyph, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginStart = dp(3f) })
         header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26f)).apply { topMargin = dp(6f) })
-        bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        if (tesla) bar.addView(header, LinearLayout.LayoutParams(dp(110f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        else bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // 2-5. Weighted slots
-        val slots = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        fun slotLp() = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(2f), 0, dp(2f)) }
+        val slots = LinearLayout(context).apply { orientation = if (tesla) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
+        fun slotLp() = if (tesla) LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(4f), 0, dp(4f), 0) }
+            else LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(2f), 0, dp(2f)) }
         slots.addView(dockSlot(glyphTile("#0A84FF", R.drawable.ic_pd_home), if (isAr) "الرئيسية" else "Home") {
             selectTab(InfotainmentTab.COCKPIT)
             centerMap()
@@ -653,7 +672,8 @@ class InfotainmentDashboardView(
             keyboardController.hide()
             onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
         }, slotLp())
-        bar.addView(slots, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6f) })
+        if (tesla) bar.addView(slots, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(12f) })
+        else bar.addView(slots, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6f) })
 
         // More: every app and screen, Settings included.
         slots.addView(dockSlot(glyphTile("#5B6270", R.drawable.ic_pd_apps), if (isAr) "المزيد" else "More") {
@@ -898,7 +918,22 @@ class InfotainmentDashboardView(
         }
         driveCard = buildStatusCard(isAr)
         sideCol.addView(driveCard)
-        sideCol.addView(buildMediaCard(isAr))
+        val media = buildMediaCard(isAr)
+        if (tesla()) {
+            // Tesla-like: the speed card, then the car on its road; music is one tap away in the bottom bar.
+            driveCard.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 2.1f)
+            sideCol.addView(CarSceneView(context).apply {
+                background = kit.glassBg(this, 28f, soft = true)
+                clipToOutline = true
+                outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = uiScale.spacingPx })
+            (mapCard.layoutParams as LinearLayout.LayoutParams).apply { weight = 1.55f; leftMargin = uiScale.spacingPx; rightMargin = 0 }
+            cockpitContainer.addView(sideCol)
+            cockpitContainer.addView(mapCard)
+            widgetsColumn = sideCol
+            return
+        }
+        sideCol.addView(media)
         widgetsColumn = sideCol
         // Owner's 1.27.0 drawing: the widgets sit next to the side bar, the map beyond them.
         if (railRight) {
@@ -989,6 +1024,9 @@ class InfotainmentDashboardView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16f), dp(4f), dp(12f), dp(4f))
             visibility = View.GONE // until there is a forecast: never an empty card
+            // Owner 2026-12-07: a widget opens its full app, like on a phone.
+            contentDescription = if (isAr) "الطقس، اضغط لفتح التوقعات" else "Weather, tap for the forecast"
+            setOnClickListener { selectTab(InfotainmentTab.WEATHER) }
         }
         weatherCard.addView(widgetLabel(if (isAr) "الطقس" else "Weather").apply { setTextColor(Color.WHITE) })
         val tempRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1042,6 +1080,8 @@ class InfotainmentDashboardView(
         }
         turn.addView(sideTurn, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
         turnCard = turn
+        turn.contentDescription = if (isAr) "المنعطف التالي، اضغط لتكبير الخريطة" else "Next turn, tap for the full map"
+        turn.setOnClickListener { setMapFullscreen(true) } // a widget opens its full app (owner 2026-12-07)
         middle.addView(turn, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         card.addView(middle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         return card
@@ -1843,6 +1883,8 @@ class InfotainmentDashboardView(
         mediaPanel.visibility = vis(InfotainmentTab.MEDIA)
         settingsPanel.visibility = vis(InfotainmentTab.SETTINGS)
         phonePanel.visibility = vis(InfotainmentTab.PHONE)
+        weatherPanel.visibility = vis(InfotainmentTab.WEATHER)
+        if (tab == InfotainmentTab.WEATHER && changed) weatherPanel.open(telemetryRepository.state.value.weather)
         if (tab == InfotainmentTab.PHONE) phonePanel.find("")
         if (tab != InfotainmentTab.COCKPIT) setMapFullscreen(false)
         if (tab != InfotainmentTab.BROWSER) browser?.exitVideo()
@@ -1864,6 +1906,7 @@ class InfotainmentDashboardView(
             InfotainmentTab.MEDIA -> mediaPanel
             InfotainmentTab.SETTINGS -> settingsPanel
             InfotainmentTab.PHONE -> phonePanel
+            InfotainmentTab.WEATHER -> weatherPanel
             else -> return
         }
         v.animate().cancel()
@@ -2441,6 +2484,8 @@ class InfotainmentDashboardView(
         const val MAP_CONTROLS_MS = 5_000L
         /** The dock's width: icons only since 1.27.0 (was 86 with names). */
         const val DOCK_DP = 84f
+        /** Height of the dock lying along the bottom in the Tesla-like style. */
+        const val TESLA_BAR_DP = 72f
         const val GOOGLE_MAPS_PKG = "com.google.android.apps.maps"
         const val YOUTUBE_PKG = "com.google.android.youtube"
         const val CHROME_PKG = "com.android.chrome"

@@ -70,6 +70,13 @@ data class DashPrefs(
     val aaDpi: Int = 240,
     /** Android Auto at 800x480 instead of 1280x720: less work for the phone, a softer picture. Off by default (owner). */
     val aaLight: Boolean = false,
+    /**
+     * Beta (owner 2026-12-07): Android Auto drawn narrower with our own strip on its right (speed, camera, music,
+     * radio), so nothing of ours is drawn over Android Auto. Off by default until tried in the car.
+     */
+    val aaSideStrip: Boolean = false,
+    /** Home screen style: 0 = the current one, 1 = like a Tesla (big map, a bar along the bottom). Beta. */
+    val dashStyle: Int = 0,
     val homeLat: Double? = null,
     val homeLng: Double? = null,
     val homeName: String = "",
@@ -137,6 +144,8 @@ object DashboardPrefs {
             putBoolean("night_dim", n.nightDim)
             putInt("aa_dpi", n.aaDpi)
             putBoolean("aa_light", n.aaLight)
+            putBoolean("aa_side_strip", n.aaSideStrip)
+            putInt("dash_style", n.dashStyle)
             putString("home_name", n.homeName); putString("work_name", n.workName)
             putCoord("home_lat", n.homeLat); putCoord("home_lng", n.homeLng)
             putCoord("work_lat", n.workLat); putCoord("work_lng", n.workLng)
@@ -177,6 +186,8 @@ object DashboardPrefs {
         nightDim = p.getBoolean("night_dim", true),
         aaDpi = p.getInt("aa_dpi", 240).coerceIn(160, 320),
         aaLight = p.getBoolean("aa_light", false),
+        aaSideStrip = p.getBoolean("aa_side_strip", false),
+        dashStyle = p.getInt("dash_style", 0).coerceIn(0, 1),
         homeLat = p.getString("home_lat", null)?.toDoubleOrNull(),
         homeLng = p.getString("home_lng", null)?.toDoubleOrNull(),
         homeName = p.getString("home_name", null).orEmpty(),

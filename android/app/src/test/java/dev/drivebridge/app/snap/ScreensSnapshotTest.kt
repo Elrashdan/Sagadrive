@@ -107,6 +107,63 @@ class CarSnapshotTest {
     }
     @Test fun notifications() = paparazzi.snapshot(dash().apply { tab("NOTIFICATIONS") })
 
+    /** Owner 2026-12-07 (beta): the Tesla-like home screen, the dock along the bottom and the car on its road. */
+    @Test fun teslaHome() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            paparazzi.snapshot(dash().withWeather())
+        } finally {
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    @Test fun teslaRadar() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            withNav(driving) {
+                injectRadar()
+                val d = settled(dash())
+                assertOverSpeedCard(d)
+                paparazzi.snapshot(d)
+            }
+        } finally {
+            clearRadar()
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    /** Owner 2026-12-07: tapping the weather widget opens the full weather screen. */
+    @Test fun weatherScreen() {
+        val hours = (0 until 12).map { dev.drivebridge.app.telemetry.ForecastHour("%02d:00".format(14 + it % 10), 18.0 - it * 0.6, if (it < 4) "PARTLY" else "MOON", if (it == 6) 30 else 0) }
+        val names = listOf("SUN", "PARTLY", "CLOUD", "RAIN", "SUN", "SUN", "STORM")
+        val days = (0 until 7).map { dev.drivebridge.app.telemetry.ForecastDay("2026-12-%02d".format(7 + it), 11.0 + it % 3, 19.0 + it % 4, names[it], if (names[it] == "RAIN") 60 else 0, "06:31", "16:58") }
+        val f = dev.drivebridge.app.telemetry.WeatherForecast(18.0, 17.0, 55, 9.0, 2, true, hours, days, System.currentTimeMillis())
+        dev.drivebridge.app.telemetry.WeatherForecastClient::class.java.getDeclaredField("last").apply { isAccessible = true }.set(dev.drivebridge.app.telemetry.WeatherForecastClient, f)
+        val d = dash().withWeather()
+        field<android.view.View>(d, "weatherCard").performClick()
+        val panel = field<android.view.View>(d, "weatherPanel")
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, panel.visibility)
+        paparazzi.snapshot(syncAll(d))
+    }
+
+    /** Beta strip beside Android Auto: speed, the camera, the music, with Android Auto's room shown grey. */
+    @Test fun aaSideStrip() {
+        injectRadar()
+        try {
+            val ctx = paparazzi.context
+            val scale = dev.drivebridge.app.video.CarScreenGeometry.computeDashboardUiScale(1024, 592, 160)
+            val strip = dev.drivebridge.app.video.AaStrip.stripWidth(1024)
+            val root = android.widget.FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.parseColor("#3A3F47")) }
+            val v = dev.drivebridge.app.video.AaSideStripView(ctx, true, scale, 70)
+            root.addView(v, android.widget.FrameLayout.LayoutParams(strip, android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.END))
+            val m = dev.drivebridge.app.video.AaSideStripView::class.java.getDeclaredMethod("sync").apply { isAccessible = true }
+            m.invoke(v)
+            paparazzi.snapshot(root)
+        } finally {
+            clearRadar()
+        }
+    }
+
     private fun injectRadar() {
         val f = dev.drivebridge.app.safety.RoadSafetyEngine::class.java.getDeclaredField("_state").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")

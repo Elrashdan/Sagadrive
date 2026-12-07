@@ -49,11 +49,14 @@ class CarPresentation(
     private val dashboardHost = FrameLayout(context)
     private val aaChrome = FrameLayout(context)
     private var overlayLayer: AaOverlayLayer? = null
+    private var videoView: SurfaceView? = null
+    @Volatile private var sideStrip: AaSideStripView? = null
     private var dashboardView: InfotainmentDashboardView? = null
     private var watchJob: Job? = null
     private var builtDock = DashboardPrefs.current.dockSide
     private var builtScale = DashboardPrefs.current.textScale
     private var builtRevision = DashboardPrefs.current.uiRevision
+    private var builtStyle = DashboardPrefs.current.dashStyle
     private var builtLang: dev.drivebridge.app.settings.AppLanguage? = null
     private var mode = DisplayMode.DASHBOARD
 
@@ -64,9 +67,11 @@ class CarPresentation(
         val metrics = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
         val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
 
-        val video = CarDisplay.videoRect(metrics.widthPixels, metrics.heightPixels, aaWidth, aaHeight, fillMode)
+        AaStrip.displayW = metrics.widthPixels
+        AaStrip.displayH = metrics.heightPixels
+        AaStrip.stripPx = if (DashboardPrefs.current.aaSideStrip) AaStrip.stripWidth(metrics.widthPixels) else 0
         root.addView(SurfaceView(context).apply {
-            layoutParams = FrameLayout.LayoutParams(video.width(), video.height(), Gravity.CENTER)
+            videoView = this
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) = onVideoSurfaceReady(holder.surface)
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
@@ -98,6 +103,7 @@ class CarPresentation(
         root.addView(aaChrome, match())
         root.addView(dashboardHost, match())
         setContentView(root)
+        layoutVideo()
 
         buildOverlay()
         rebuildDashboard(InfotainmentTab.COCKPIT)
@@ -106,8 +112,15 @@ class CarPresentation(
         // Dock side, text size or language changed (car Settings or phone): rebuild in place.
         watchJob = CoroutineScope(Dispatchers.Main).launch {
             launch {
+                // The beta strip beside Android Auto: switched, or Android Auto restarted with its new margin.
+                AaStrip.version.collect { layoutVideo() }
+            }
+            launch {
                 DashboardPrefs.state.collect { p ->
-                    if (p.dockSide != builtDock || p.textScale != builtScale || p.uiRevision != builtRevision) {
+                    val strip = if (p.aaSideStrip) AaStrip.stripWidth(AaStrip.displayW) else 0
+                    if (strip != AaStrip.stripPx) { AaStrip.stripPx = strip; AaStrip.changed() }
+                    if (p.dockSide != builtDock || p.textScale != builtScale || p.uiRevision != builtRevision || p.dashStyle != builtStyle) {
+                        builtStyle = p.dashStyle
                         builtDock = p.dockSide
                         builtScale = p.textScale
                         builtRevision = p.uiRevision
@@ -133,7 +146,7 @@ class CarPresentation(
         val scale = CarScreenGeometry.computeDashboardUiScale(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
         overlayLayer?.let { aaChrome.removeView(it) }
         overlayLayer = AaOverlayLayer(context, settingsProvider().language == dev.drivebridge.app.settings.AppLanguage.AR, scale)
-            .also { aaChrome.addView(it, match()) }
+            .also { aaChrome.addView(it, match()); if (AaStrip.stripPx > 0) it.visibility = View.GONE }
     }
 
     private fun rebuildDashboard(initialTab: InfotainmentTab) {
@@ -150,6 +163,31 @@ class CarPresentation(
         dashboardView = buildDashboard(scaled, initialTab).also { dashboardHost.addView(it, match()) }
     }
 
+    /**
+     * Places the Android Auto picture, and the beta strip on its right when it is on: the picture then fills the room
+     * left of the strip ([CarDisplay.videoRect] and the touch mapping use the same numbers).
+     */
+    private fun layoutVideo() {
+        val v = videoView ?: return
+        val metrics = android.util.DisplayMetrics().also { display.getRealMetrics(it) }
+        val box = CarDisplay.videoRect(metrics.widthPixels, metrics.heightPixels, aaWidth, aaHeight, fillMode)
+        v.layoutParams = FrameLayout.LayoutParams(box.width(), box.height(), Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = box.left
+            topMargin = box.top
+        }
+        sideStrip?.let { aaChrome.removeView(it) }
+        sideStrip = null
+        val strip = AaStrip.stripPx
+        if (strip > 0) {
+            val scale = CarScreenGeometry.computeDashboardUiScale(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+            val button = CarDisplay.switchButtonRect(metrics.widthPixels, metrics.heightPixels)
+            sideStrip = AaSideStripView(context, settingsProvider().language == dev.drivebridge.app.settings.AppLanguage.AR, scale, button.bottom + button.top)
+                .also { aaChrome.addView(it, 0, FrameLayout.LayoutParams(strip, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT).apply { leftMargin = metrics.widthPixels - strip }) }
+        }
+        // Nothing of ours on top of Android Auto while the strip is on.
+        overlayLayer?.visibility = if (strip > 0) View.GONE else View.VISIBLE
+    }
+
     /** Dashboard or Android Auto, instantly. */
     fun show(mode: DisplayMode) {
         this.mode = mode
@@ -158,7 +196,11 @@ class CarPresentation(
     }
 
     /** Called from the car-link thread: does this touch belong to a control floating over Android Auto? */
-    fun overlayHit(x: Int, y: Int): Boolean = overlayLayer?.hitTest(x, y) == true
+    fun overlayHit(x: Int, y: Int): Boolean {
+        val strip = AaStrip.stripPx
+        if (strip > 0 && sideStrip != null) return x >= AaStrip.displayW - strip
+        return overlayLayer?.takeIf { it.visibility == View.VISIBLE }?.hitTest(x, y) == true
+    }
 
     fun showTransientBanner(message: String, fallbackPkg: String? = null) {
         dashboardView?.showTransientBanner(message, fallbackPkg)
