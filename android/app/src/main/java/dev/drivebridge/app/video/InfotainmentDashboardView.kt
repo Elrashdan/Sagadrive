@@ -191,6 +191,8 @@ class InfotainmentDashboardView(
     private lateinit var driveCard: View
     /** The speed widget at the top of [driveCard]: a camera alert covers only this (owner 2026-12-07). */
     private lateinit var speedWidget: View
+    private var teslaHeader: TeslaSpeedHeader? = null
+    private var teslaInfo: View? = null
     private val drivePlace = android.graphics.Rect() // the drive card's last place on the home screen
     private var reply: ReplyState? = null
     private var controlsShownUntil = 0L
@@ -269,7 +271,9 @@ class InfotainmentDashboardView(
     /** Loads the chosen wallpaper at the dashboard's exact size and refreshes every glass surface. */
     private fun loadWallpaper(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
-        val day = runCatching { DashboardWallpaper.load(context, w, h) }.getOrNull() ?: return
+        // Tesla-like style: a plain dark screen, no picture behind the cards.
+        val day = if (tesla()) android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(Color.parseColor("#08090B")) }
+            else runCatching { DashboardWallpaper.load(context, w, h) }.getOrNull() ?: return
         val wall = if (!night) day else day.copy(android.graphics.Bitmap.Config.ARGB_8888, true).also { Canvas(it).drawColor(Color.argb(115, 0, 0, 0)) }
         glassSource.prepare(wall)
         background = android.graphics.drawable.BitmapDrawable(resources, wall)
@@ -573,7 +577,7 @@ class InfotainmentDashboardView(
         val bar = LinearLayout(context).apply {
             orientation = if (tesla) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = if (tesla) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
-            background = kit.glassBg(this, 28f, soft = true)
+            background = if (tesla) roundedBg("#F20B0C0E", dpF(22f)) else kit.glassBg(this, 28f, soft = true)
             if (tesla) setPadding(dp(18f), dp(4f), dp(18f), dp(4f)) else setPadding(dp(6f), dp(10f), dp(6f), dp(10f))
         }
         // 1. Header: clock, weather and an alerts count; tapping it opens Settings.
@@ -679,6 +683,26 @@ class InfotainmentDashboardView(
         slots.addView(dockSlot(glyphTile("#5B6270", R.drawable.ic_pd_apps), if (isAr) "المزيد" else "More") {
             selectTab(if (activeTab == InfotainmentTab.APPS) InfotainmentTab.COCKPIT else InfotainmentTab.APPS)
         }.also { dockTabItems[InfotainmentTab.APPS] = it }, slotLp())
+        if (tesla) {
+            // Like a Tesla's bottom bar: the outside temperature (opens the weather) and the volume at the end.
+            bar.addView(tvWeather.apply {
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                typeface = CarType.bold(context)
+                textDirection = View.TEXT_DIRECTION_LTR
+                contentDescription = if (isAr) "الطقس" else "Weather"
+                setOnClickListener { selectTab(InfotainmentTab.WEATHER) }
+            }, LinearLayout.LayoutParams(dp(70f), LinearLayout.LayoutParams.MATCH_PARENT).apply { marginStart = dp(8f) })
+            for (raise in listOf(false, true)) {
+                bar.addView(ImageView(context).apply {
+                    setImageResource(if (raise) R.drawable.ic_pd_vol_up else R.drawable.ic_pd_vol_down)
+                    setColorFilter(Color.WHITE)
+                    setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+                    contentDescription = if (raise) (if (isAr) "رفع الصوت" else "Volume up") else (if (isAr) "خفض الصوت" else "Volume down")
+                    setOnClickListener { changeVolume(raise) }
+                }, LinearLayout.LayoutParams(dp(52f), dp(52f)))
+            }
+        }
         return bar
     }
 
@@ -920,14 +944,28 @@ class InfotainmentDashboardView(
         sideCol.addView(driveCard)
         val media = buildMediaCard(isAr)
         if (tesla()) {
-            // Tesla-like: the speed card, then the car on its road; music is one tap away in the bottom bar.
-            driveCard.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 2.1f)
-            sideCol.addView(CarSceneView(context).apply {
-                background = kit.glassBg(this, 28f, soft = true)
+            // Tesla-like (owner 2026-12-07, second look): one dark car panel on the driver's side: the speed large at
+            // the top, the car on its road, then weather and trip (or the next turn). Music is in the bottom bar.
+            val status = driveCard as LinearLayout
+            status.removeView(speedWidget)
+            sideCol.removeAllViews()
+            val panel = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg("#F2121316", dpF(24f))
                 clipToOutline = true
                 outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = uiScale.spacingPx })
-            (mapCard.layoutParams as LinearLayout.LayoutParams).apply { weight = 1.55f; leftMargin = uiScale.spacingPx; rightMargin = 0 }
+            }
+            val header = TeslaSpeedHeader(kit, isAr)
+            teslaHeader = header
+            panel.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            panel.addView(CarSceneView(context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            status.setPadding(dp(8f), 0, dp(8f), dp(8f))
+            panel.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96f)))
+            teslaInfo = status // only the next turn shows here (weather is in the bottom bar)
+            speedWidget = header // a camera covers the speed, as on the other home screen
+            driveCard = panel // calls and messages cover the whole car panel
+            sideCol.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+            (mapCard.layoutParams as LinearLayout.LayoutParams).apply { weight = 1.5f; leftMargin = uiScale.spacingPx; rightMargin = 0 }
             cockpitContainer.addView(sideCol)
             cockpitContainer.addView(mapCard)
             widgetsColumn = sideCol
@@ -2038,9 +2076,14 @@ class InfotainmentDashboardView(
             headlampsOn = liveCar.headlampsOn,
             isArabic = isAr,
         )
+        teslaHeader?.bind(displaySpeed, unitLabel, speedLimitBadge.limitKmh, speedLimitBadge.overLimit, speedLimitBadge.estimated, tvDriveStatus.text, telemetry.batteryPercent)
         liveMapView.updateLocation(dev.drivebridge.app.safety.RoadSafetyEngine.onRoad(telemetry), isAr)
         bindMapCameras(telemetry.latitude, telemetry.longitude)
         bindNavigation()
+        teslaInfo?.let { info ->
+            val v = if (turnCard.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+            if (info.visibility != v) info.visibility = v
+        }
         waitingFor?.let { home ->
             if (telemetry.latitude != null) {
                 waitingFor = null

@@ -195,7 +195,13 @@ object AaStrip {
     /** Bumped when any of the above changes, so the car screen lays the picture out again. */
     val version = kotlinx.coroutines.flow.MutableStateFlow(0)
 
-    fun stripWidth(displayW: Int): Int = (displayW * 0.2f).roundToInt()
+    /** The strip's width once the car screen is up: one bubble and a little room ([STRIP_DP]); 0 = not known yet. */
+    @Volatile var wantPx = 0
+
+    /** Before the car screen is up: about one bubble wide on a usual car screen. */
+    fun stripWidth(displayW: Int): Int = wantPx.takeIf { it > 0 } ?: (displayW * 0.075f).roundToInt()
+
+    const val STRIP_DP = 76f
 
     /** The margin that gives Android Auto's drawn part the shape of the room left of the strip: even, never negative. */
     fun marginFor(videoW: Int, videoH: Int, displayW: Int, displayH: Int, strip: Int): Int {

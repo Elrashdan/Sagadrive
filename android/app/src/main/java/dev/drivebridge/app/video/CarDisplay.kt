@@ -69,6 +69,7 @@ class CarPresentation(
 
         AaStrip.displayW = metrics.widthPixels
         AaStrip.displayH = metrics.heightPixels
+        AaStrip.wantPx = CarScreenGeometry.computeDashboardUiScale(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi).rawDp(AaStrip.STRIP_DP)
         AaStrip.stripPx = if (DashboardPrefs.current.aaSideStrip) AaStrip.stripWidth(metrics.widthPixels) else 0
         root.addView(SurfaceView(context).apply {
             videoView = this

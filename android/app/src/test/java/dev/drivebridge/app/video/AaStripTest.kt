@@ -12,6 +12,7 @@ class AaStripTest {
     fun off() {
         AaStrip.stripPx = 0
         AaStrip.marginW = 0
+        AaStrip.wantPx = 0
     }
 
     @Test
