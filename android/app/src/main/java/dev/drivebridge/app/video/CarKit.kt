@@ -53,11 +53,16 @@ class CarKit(
     /** Glass for cards on the map: the map itself shows through blurred, like the rest of the dashboard shows the wallpaper. */
     /** Dark enough that white text and icons read over the light day map too (owner photo 2026-12-03). */
     fun mapGlassBg(host: View, radiusDp: Float, tint: Int = Color.argb(178, 14, 16, 22), rim: Boolean = true): android.graphics.drawable.Drawable =
-        mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }, rim = rim) } ?: glassBg(host, radiusDp, strong = true)
+        if (teslaFlat()) flatPanel(radiusDp, Color.argb(238, 22, 23, 26)) else mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }, rim = rim) } ?: glassBg(host, radiusDp, strong = true)
 
     /** Glass over the wallpaper (dashboard), or dark translucent glass when there is none (over Android Auto). */
     /** [soft]: the dashboard's big cards (1.27.0, CarPlay-like): lighter, so the wallpaper's colour shows, and no rim. */
     fun glassBg(host: View, radiusDp: Float, strong: Boolean = false, soft: Boolean = false): android.graphics.drawable.Drawable {
+        if (teslaFlat()) return flatPanel(radiusDp, when {
+            soft -> Color.parseColor("#121316")
+            strong -> Color.parseColor("#1D1F23")
+            else -> Color.parseColor("#17181B")
+        })
         val src = glass
         return if (src != null) {
             GlassDrawable(host, src, rootProvider, dpF(radiusDp), tintProvider = {
@@ -108,6 +113,19 @@ class CarKit(
             }, android.widget.FrameLayout.LayoutParams(dp(micDp), dp(micDp), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(5f) })
         }
 
+    /**
+     * Tesla-like style (owner 2026-12-07: "make it the same on every screen, not the iPhone look"): no glass, no rim,
+     * no highlight; flat dark panels with a hairline edge, on the plain dark screen. Only on the dashboard (it has the
+     * wallpaper glass); the bubbles over Android Auto keep their own look.
+     */
+    fun teslaFlat(): Boolean = glass != null && DashboardPrefs.current.dashStyle == 1
+
+    fun flatPanel(radiusDp: Float, fill: Int): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = dpF(radiusDp)
+        setColor(fill)
+        setStroke(dp(1f).coerceAtLeast(1), Color.argb(22, 255, 255, 255))
+    }
+
     fun rounded(color: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dpF(radiusDp)
         setColor(color)
@@ -115,7 +133,7 @@ class CarKit(
     }
 
     fun text(value: CharSequence = "", sp: Float = 18f, color: Int = Color.parseColor(Tokens.TEXT), bold: Boolean = false, lines: Int = 1): TextView =
-        TextView(context).apply {
+        CarText(context).apply {
                 typeface = CarType.regular(context)
             text = value
             setTextColor(color)
@@ -310,5 +328,20 @@ object LogoLoader {
                 main.post { if (into.tag == url) into.setImageBitmap(bmp) }
             }
         }
+    }
+}
+
+/**
+ * A line of text that keeps to the screen's side (owner 2026-12-07: "names show up in random places"). A plain
+ * TextView with START gravity lines a Latin name ("YT Music", "Total") up on the left even on the Arabic screen, apart
+ * from its Arabic neighbours. Here START means the screen's start whatever the text's own language; centred (or
+ * otherwise placed) text keeps its gravity.
+ */
+class CarText(context: Context) : TextView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val h = gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK
+        val want = if (h == Gravity.START) View.TEXT_ALIGNMENT_VIEW_START else View.TEXT_ALIGNMENT_GRAVITY
+        if (textAlignment != want) textAlignment = want
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }

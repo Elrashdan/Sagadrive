@@ -104,6 +104,14 @@ class CarSettingsPanel(
     // ------------------------------------------------------------------ Appearance
 
     private fun look() {
+        if (DashboardPrefs.current.dashStyle == 1) {
+            // Tesla-like: the screen is always plain dark, so the wallpapers would change nothing.
+            body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
+            body.addView(kit.group(kit.settingRow(t("خلفية داكنة ثابتة", "Plain dark background"),
+                t("شكل «مثل تسلا» يستخدم خلفية داكنة. لاختيار خلفية أخرى اختر الشكل الحالي من «الشاشة والتخطيط».",
+                    "The Tesla-like look uses a plain dark screen. To pick a wallpaper, choose the current look under Screen & layout."), null)))
+            return
+        }
         body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
         val grid = GridLayout(context).apply { columnCount = 4 }
         val choice = DashboardWallpaper.choice(context)

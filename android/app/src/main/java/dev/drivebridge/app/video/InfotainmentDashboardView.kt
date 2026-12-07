@@ -637,22 +637,24 @@ class InfotainmentDashboardView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = roundedBg("#F2F4F7", dpF(13f))
+            // Tesla-like: a dark chip with light signs instead of the white iPhone-style bubble.
+            background = if (tesla) roundedBg("#1D1F23", dpF(13f)) else roundedBg("#F2F4F7", dpF(13f))
             setPadding(dp(6f), 0, dp(6f), 0)
             contentDescription = if (isAr) "الرسائل والاتصال" else "Messages and connection"
             setOnClickListener { selectTab(if (activeTab == InfotainmentTab.NOTIFICATIONS) InfotainmentTab.COCKPIT else InfotainmentTab.NOTIFICATIONS) }
         }
         val bell = FrameLayout(context)
-        bell.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_bell); setColorFilter(Color.parseColor("#1C1C1E")) }, FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER))
+        bell.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_bell); setColorFilter(Color.parseColor(if (tesla) "#E8EAED" else "#1C1C1E")) }, FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER))
         messagesPill = View(context).apply {
             background = roundedBg("#FF3B30", dpF(4f))
             visibility = View.GONE
         }
         bell.addView(messagesPill, FrameLayout.LayoutParams(dp(8f), dp(8f), Gravity.TOP or Gravity.END))
         bubble.addView(bell, LinearLayout.LayoutParams(dp(19f), dp(19f)))
-        btGlyph = LinkGlyphView(context, bluetooth = true)
+        val ink = Color.parseColor(if (tesla) "#E8EAED" else "#1C1C1E")
+        btGlyph = LinkGlyphView(context, bluetooth = true, inkColor = ink)
         bubble.addView(btGlyph, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginStart = dp(3f) })
-        signalGlyph = LinkGlyphView(context, bluetooth = false)
+        signalGlyph = LinkGlyphView(context, bluetooth = false, inkColor = ink)
         bubble.addView(signalGlyph, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginStart = dp(3f) })
         header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26f)).apply { topMargin = dp(6f) })
         if (tesla) bar.addView(header, LinearLayout.LayoutParams(dp(110f), LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -958,12 +960,16 @@ class InfotainmentDashboardView(
             val header = TeslaSpeedHeader(kit, isAr)
             teslaHeader = header
             panel.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            panel.addView(CarSceneView(context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            // The car and the next turn under the speed: calls and messages cover this part only, so the speed and the
+            // road's limit stay where they always are (owner 2026-12-07: everything in its fixed place).
+            val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            body.addView(CarSceneView(context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             status.setPadding(dp(8f), 0, dp(8f), dp(8f))
-            panel.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96f)))
+            body.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96f)))
+            panel.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             teslaInfo = status // only the next turn shows here (weather is in the bottom bar)
             speedWidget = header // a camera covers the speed, as on the other home screen
-            driveCard = panel // calls and messages cover the whole car panel
+            driveCard = body
             sideCol.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
             (mapCard.layoutParams as LinearLayout.LayoutParams).apply { weight = 1.5f; leftMargin = uiScale.spacingPx; rightMargin = 0 }
             cockpitContainer.addView(sideCol)
@@ -2184,7 +2190,8 @@ class InfotainmentDashboardView(
         driveCard.visibility = if (card != null && here && !small) INVISIBLE else VISIBLE
         speedWidget.visibility = if (card != null && here && small) INVISIBLE else VISIBLE
         // The speed is shown once: in the drive card, or on the map while that card is covered or hidden.
-        speedPill.visibility = if (card != null || mapFullscreen) VISIBLE else GONE
+        // Tesla-like: the speed never leaves the car panel (an alert covers only the car), so no second one on the map.
+        speedPill.visibility = if ((card != null && !tesla()) || mapFullscreen) VISIBLE else GONE
         if (card != null && here) placeAlertCard(card)
         if (card != null && !here) showBar(card) else hideBar()
     }

@@ -69,13 +69,43 @@ class CarMediaPanel(
         orientation = HORIZONTAL
 
         // ---- Now playing
-        val np = LinearLayout(context).apply {
+        lateinit var art: FrameLayout
+        // A short screen (the Tesla-like bottom bar takes room, or large text): the cover shrinks, then goes, so the
+        // buttons at the bottom are never cut off (owner 2026-12-07).
+        val np = object : LinearLayout(context) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val full = kit.dp(112f)
+                art.visibility = View.VISIBLE
+                eq.visibility = View.VISIBLE
+                (art.layoutParams as LayoutParams).let { it.width = full; it.height = full }
+                super.onMeasure(widthSpec, heightSpec)
+                if (MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) return
+                var need = paddingTop + paddingBottom
+                for (i in 0 until childCount) {
+                    val c = getChildAt(i)
+                    if (c.visibility == View.GONE) continue
+                    val lp = c.layoutParams as LayoutParams
+                    if (lp.weight > 0f) continue
+                    need += c.measuredHeight + lp.topMargin + lp.bottomMargin
+                }
+                val over = need - MeasureSpec.getSize(heightSpec)
+                if (over <= 0) return
+                val size = full - over
+                if (size >= kit.dp(56f)) {
+                    (art.layoutParams as LayoutParams).let { it.width = size; it.height = size }
+                } else {
+                    art.visibility = View.GONE
+                    if (over - full > 0) eq.visibility = View.GONE
+                }
+                super.onMeasure(widthSpec, heightSpec)
+            }
+        }.apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(14f), kit.dp(18f), kit.dp(14f), kit.dp(14f))
         }
-        val art = FrameLayout(context).apply {
+        art = FrameLayout(context).apply {
             background = kit.rounded(Color.argb(46, 255, 255, 255), 22f)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND

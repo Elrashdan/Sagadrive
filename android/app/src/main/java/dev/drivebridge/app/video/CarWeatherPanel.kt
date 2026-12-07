@@ -85,7 +85,7 @@ class CarWeatherPanel(private val kit: CarKit, private val isAr: Boolean, privat
         addView(child, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    private fun sky(isDay: Boolean) = GradientDrawable(
+    private fun sky(isDay: Boolean) = if (kit.teslaFlat()) kit.flatPanel(28f, Color.parseColor("#121316")) else GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
         if (isDay) intArrayOf(Color.parseColor("#4F9BE0"), Color.parseColor("#2C6DB4")) else intArrayOf(Color.parseColor("#1E2D57"), Color.parseColor("#0C1330")),
     ).apply { cornerRadius = kit.dpF(28f) }

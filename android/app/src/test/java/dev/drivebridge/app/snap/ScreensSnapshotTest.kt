@@ -164,6 +164,57 @@ class CarSnapshotTest {
         }
     }
 
+    // ---- Owner 2026-12-07: every screen in the Tesla-like style (nothing cut, nothing in a random place) ----
+    private fun tesla(prefs: dev.drivebridge.app.dashboard.DashPrefs = dev.drivebridge.app.dashboard.DashPrefs(), block: () -> Unit) {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", prefs.copy(dashStyle = 1))
+        try { block() } finally { setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs()) }
+    }
+    @Test fun teslaApps() = tesla { paparazzi.snapshot(settled(dash().apply { tab("APPS") })) }
+    @Test fun teslaSettings() = tesla { paparazzi.snapshot(settled(dash().apply { tab("SETTINGS") })) }
+    @Test fun teslaNotifications() = tesla { paparazzi.snapshot(settled(dash().apply { tab("NOTIFICATIONS") })) }
+    @Test fun teslaMediaRadio() = tesla(dev.drivebridge.app.dashboard.DashPrefs(mediaSourceRadio = true)) { paparazzi.snapshot(settled(dash().apply { tab("MEDIA") })) }
+    @Test fun teslaMediaPhone() = tesla { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.apply { tab("MEDIA") })) }
+    @Test fun teslaPhone() = tesla {
+        val d = dash().apply { tab("PHONE") }
+        field<dev.drivebridge.app.video.PhonePanel>(d, "phonePanel").setContacts(listOf(
+            dev.drivebridge.app.contacts.CarContact("أحمد محمود", "0100 123 4567", "جوال", true),
+            dev.drivebridge.app.contacts.CarContact("Mohamed Work", "+20 2 2575 0000", "العمل", false),
+        ))
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun teslaIncomingCall() = tesla { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) }
+    @Test fun teslaNewMessage() = tesla { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) }
+    @Test fun teslaNavigating() = tesla { withNav(driving) { paparazzi.snapshot(settled(dash().withWeather())) } }
+    @Test fun teslaNavigatingMessage() = tesla { withNav(driving) { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) } }
+    @Test fun teslaNavigatingCall() = tesla { withNav(driving) { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) } }
+    @Test fun teslaOverspeed() = tesla {
+        setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state",
+            dev.drivebridge.app.safety.RoadSafetyState(speedKmh = 141, limitKmh = 120, limitSource = dev.drivebridge.app.safety.LimitSource.ESTIMATE, roadName = "محور 26 يوليو", overLimit = true))
+        paparazzi.snapshot(settled(dash()))
+    }
+    @Test fun teslaRouteChoices() = tesla {
+        fun r(m: Double, s: Double) = dev.drivebridge.app.nav.NavRoute(listOf(30.0 to 31.0, 30.01 to 31.01), emptyList(), m, s)
+        val routes = listOf(r(14_800.0, 954.0), r(13_900.0, 1_140.0), r(15_300.0, 1_026.0))
+        withNav(driving.copy(phase = dev.drivebridge.app.nav.NavPhase.PREVIEW, step = null, route = routes[0], routes = routes, remainingM = 14_800.0, remainingS = 954.0)) { paparazzi.snapshot(settled(dash())) }
+    }
+    @Test fun teslaNearby() = tesla {
+        val d = dash()
+        val fuel = dev.drivebridge.app.video.PoiKind.FUEL
+        field<dev.drivebridge.app.video.PlacesListView>(d, "placesList").show("أقرب محطة وقود", listOf(
+            dev.drivebridge.app.video.Poi("مصر للبترول", 30.0681, 31.3359, fuel, "شارع عباس العقاد، القاهرة"),
+            dev.drivebridge.app.video.Poi("Total", 30.0650, 31.3443, fuel, "مدينة نصر"),
+        ), 30.0626, 31.3360)
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun teslaMusicHome() = tesla { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d)) }
+    @Test fun teslaNight() = tesla { val d = dash(); syncAll(d); d.applyNight(true); paparazzi.snapshot(settled(d)) }
+    @Test fun teslaLargestText() = tesla {
+        paparazzi.unsafeUpdateConfig(car.copy(fontScale = 1.25f))
+        val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.withWeather()))
+    }
+    @Test fun teslaWeather() = tesla { weatherScreen() }
+    @Test fun teslaEnglish() = tesla { withNav(driving) { paparazzi.snapshot(settled(dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather())) } }
+
     /** Owner 2026-12-07: the tail light leaves a long-exposure red trail while the car moves. */
     @Test fun teslaCarTrail() {
         injectRadar() // 92 km/h

@@ -352,7 +352,9 @@ class TeslaSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : Lin
         val s = "$kmh"
         if (speed.text.toString() != s) speed.text = s
         speed.setTextColor(if (over) Color.parseColor(Tokens.DANGER) else Color.WHITE)
-        if (unit.text.toString() != unitLabel) unit.text = unitLabel
+        // In Arabic the unit is Arabic too, as on every other speed card (it showed "km/h").
+        val u = if (!isAr) unitLabel else if (unitLabel == "mph") "ميل/س" else "كم/س"
+        if (unit.text.toString() != u) unit.text = u
         sign.visibility = if (limit == null) View.INVISIBLE else View.VISIBLE
         sign.limitKmh = limit
         sign.overLimit = over
@@ -360,6 +362,6 @@ class TeslaSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : Lin
         if (status.text.toString() != line.toString()) status.text = line
         battery.percent = batteryPct
         battery.visibility = if (batteryPct >= 0) View.VISIBLE else View.INVISIBLE
-        contentDescription = if (isAr) "السرعة $kmh $unitLabel" else "Speed $kmh $unitLabel"
+        contentDescription = if (isAr) "السرعة $kmh $u" else "Speed $kmh $unitLabel"
     }
 }
