@@ -80,6 +80,9 @@ class RadarCardView(private val kit: CarKit, private val isAr: Boolean) : Linear
             addView(kit.text(if (isAr) "كم/س" else "km/h", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER })
         })
     }
+    /** Home card over the speed widget only (owner 2026-12-07): kind and distance | sign and speed, side by side. */
+    private val left = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER }
+
     /** True = the wide bar at the bottom of other screens (owner 1.25.2). */
     var wide = false
         private set
@@ -99,22 +102,35 @@ class RadarCardView(private val kit: CarKit, private val isAr: Boolean) : Linear
         arrange()
     }
 
-    /** Card: kind, distance, sign and speed under each other. Bar: the same in one row. */
+    /** Card (over the speed widget): kind and distance | sign and speed. Bar: all in one row. */
     private fun arrange() {
         listOf(head, distance, now).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        left.removeAllViews()
         removeAllViews()
         if (!wide) {
-            orientation = VERTICAL
-            setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
-            distance.textSize = 46f
+            orientation = HORIZONTAL
+            setPadding(kit.dp(12f), kit.dp(4f), kit.dp(12f), kit.dp(4f))
+            // The speed card is short: one line for the kind, a smaller distance, so nothing is cut.
+            distance.textSize = 34f
+            label.textSize = 19f
+            label.maxLines = 1
+            head.getChildAt(0)?.visibility = View.GONE // the glowing red edge already says "camera"; the words need the room
+            (sign.layoutParams as? LayoutParams)?.apply { width = kit.dp(56f); height = kit.dp(56f); marginEnd = kit.dp(14f) }
+            speed.textSize = 30f
             head.gravity = Gravity.CENTER
-            addView(head)
-            addView(distance, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-            addView(now, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(6f) })
+            left.addView(head)
+            left.addView(distance, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(left, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(now, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         } else {
             orientation = HORIZONTAL
             setPadding(kit.dp(18f), kit.dp(6f), kit.dp(18f), kit.dp(6f))
             distance.textSize = 38f
+            label.textSize = 22f
+            label.maxLines = 2
+            head.getChildAt(0)?.visibility = View.VISIBLE
+            (sign.layoutParams as? LayoutParams)?.apply { width = kit.dp(66f); height = kit.dp(66f); marginEnd = kit.dp(20f) }
+            speed.textSize = 34f
             head.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             addView(head, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             addView(distance, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = kit.dp(24f) })

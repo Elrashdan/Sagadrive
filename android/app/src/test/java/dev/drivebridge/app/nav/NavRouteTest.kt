@@ -167,4 +167,34 @@ class NavRouteTest {
         assertEquals("350 m", NavText.distance(361.0, false))
         assertEquals("40 م", NavText.distance(43.0, true))
     }
+
+    @Test
+    fun readsTomTomRouteWithTraffic() {
+        // Shape of TomTom's calculateRoute answer (instructionsType=coded): two routes, coded maneuvers.
+        val json = org.json.JSONObject(
+            """{"routes":[
+              {"summary":{"lengthInMeters":1200,"travelTimeInSeconds":300,"trafficDelayInSeconds":60},
+               "legs":[{"points":[{"latitude":30.0,"longitude":31.0},{"latitude":30.005,"longitude":31.0},{"latitude":30.005,"longitude":31.006}]}],
+               "guidance":{"instructions":[
+                 {"routeOffsetInMeters":0,"maneuver":"DEPART","street":"A"},
+                 {"routeOffsetInMeters":556,"maneuver":"TURN_RIGHT","street":"شارع ب"},
+                 {"routeOffsetInMeters":800,"maneuver":"ROUNDABOUT_RIGHT","roundaboutExitNumber":2},
+                 {"routeOffsetInMeters":1200,"maneuver":"ARRIVE"}]}},
+              {"summary":{"lengthInMeters":1500,"travelTimeInSeconds":320},
+               "legs":[{"points":[{"latitude":30.0,"longitude":31.0},{"latitude":30.006,"longitude":31.006}]}]}
+            ]}""",
+        )
+        val routes = NavRoute.parseTomTom(json)
+        assertEquals(2, routes.size)
+        val r = routes[0]
+        assertEquals(3, r.points.size)
+        assertEquals(300.0, r.seconds, 0.1)
+        assertEquals("turn" to "right", r.steps[1].type to r.steps[1].modifier)
+        assertEquals("شارع ب", r.steps[1].name)
+        assertEquals(556.0, r.steps[1].alongM, 0.1)
+        assertEquals("roundabout", r.steps[2].type)
+        assertEquals(2, r.steps[2].exit)
+        assertEquals("arrive", r.steps[3].type)
+        assertTrue(routes[1].steps.isEmpty())
+    }
 }

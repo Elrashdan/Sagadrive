@@ -252,7 +252,7 @@ private fun SafetySection(isArabic: Boolean) {
         }
         ToggleRow(t("تحذير منطوق", "Spoken warning"), null, prefs.radarVoice) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } }
         ToggleRow(t("نغمة الاقتراب", "Approach beeps"), t("نغمة خفيفة قرب الرادار فقط، تعلو كلما اقتربت", "Soft beeps near the camera only, louder as you get closer"), prefs.radarChime) { v -> DashboardPrefs.update { it.copy(radarChime = v) } }
-        ToggleRow(t("جرس التنبيهات", "Alert bell"), t("جرس خفيف مع الرسائل والرادار وتجاوز السرعة", "A soft bell with messages, cameras and over-speed"), prefs.alertBell) { v ->
+        ToggleRow(t("أصوات التنبيه", "Alert sounds"), t("صوت مختلف لكل تنبيه: جرس للرسائل، صفارة خفيفة للرادار، نغمتان لتجاوز السرعة", "A different sound for each: a bell for messages, a soft siren for cameras, two beeps for over the limit"), prefs.alertBell) { v ->
             DashboardPrefs.update { it.copy(alertBell = v) }
             dev.drivebridge.app.safety.AlertBell.ring()
         }

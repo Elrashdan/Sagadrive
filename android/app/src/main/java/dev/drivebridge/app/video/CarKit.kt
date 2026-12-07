@@ -62,10 +62,11 @@ class CarKit(
         return if (src != null) {
             GlassDrawable(host, src, rootProvider, dpF(radiusDp), tintProvider = {
                 val base = DashboardPrefs.current.glassTintAlpha
-                // Soft (owner's 1.27.0 drawing): about half the tint, slightly blue, so the waves show through.
-                if (soft) Color.argb((base * 0.5f).toInt().coerceIn(48, 150), 20, 26, 62)
+                // Soft (owner's 1.27.0 drawing): a lighter, slightly blue tint so the waves show through. 1.28.0 (owner:
+                // "still not clear"): a bit more tint and the rim + top highlight back, so each card has a clear edge.
+                if (soft) Color.argb((base * 0.62f).toInt().coerceIn(60, 160), 20, 26, 62)
                 else Color.argb((base + if (strong) 40 else 0).coerceAtMost(240), 16, 18, 24)
-            }, rim = !soft)
+            }, rim = true)
         } else {
             GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,

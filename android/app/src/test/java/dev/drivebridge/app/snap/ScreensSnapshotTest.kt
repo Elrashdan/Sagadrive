@@ -200,6 +200,16 @@ class CarSnapshotTest {
         org.junit.Assert.assertEquals(rect(drive), rect(card))
     }
 
+    /** Owner 2026-12-07: the camera card covers only the speed card (the top card), not the whole widget column. */
+    private fun assertOverSpeedCard(d: InfotainmentDashboardView) {
+        val card = field<android.view.View>(d, "radarCard")
+        val speed = field<android.view.View>(d, "speedWidget")
+        fun rect(v: android.view.View) = android.graphics.Rect(0, 0, v.width, v.height).also { d.offsetDescendantRectToMyCoords(v, it) }
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, card.visibility)
+        org.junit.Assert.assertEquals(android.view.View.INVISIBLE, speed.visibility)
+        org.junit.Assert.assertEquals(rect(speed), rect(card))
+    }
+
     private fun opaque(d: InfotainmentDashboardView) = d.apply { field<android.view.View>(d, "messageCard").let { it.animate().cancel(); it.alpha = 1f } }
 
     @Test fun navigatingMessage() = withNav(driving) {
@@ -302,7 +312,7 @@ class CarSnapshotTest {
     @Test fun navigatingRadar() = withNav(driving) {
         injectRadar()
         val d = settled(dash())
-        assertInDriveCard(d, "radarCard")
+        assertOverSpeedCard(d)
         paparazzi.snapshot(d)
     }
 
@@ -312,7 +322,7 @@ class CarSnapshotTest {
         assertInDriveCard(d, "messageCard")
         injectRadar()
         settled(d)
-        assertInDriveCard(d, "radarCard")
+        assertOverSpeedCard(d)
         val card = field<android.view.View>(d, "messageCard")
         val hideAt = card.javaClass.getDeclaredField("hideAt").apply { isAccessible = true }
         card.javaClass.getDeclaredField("pausedAt").apply { isAccessible = true }.setLong(card, System.currentTimeMillis() - 5_000L)

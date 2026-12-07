@@ -61,7 +61,7 @@ class DriveBridgeApp : Application() {
             settingsRepository.settingsFlow.collect { arabicUi = it.language == dev.drivebridge.app.settings.AppLanguage.AR }
         }
         dev.drivebridge.app.safety.RoadSafetyEngine.start(this, { telemetryRepository.state.value }, { arabicUi })
-        dev.drivebridge.app.nav.Navigator.start({ telemetryRepository.state.value }, { arabicUi })
+        dev.drivebridge.app.nav.Navigator.start({ telemetryRepository.state.value }, { arabicUi }) { logger.i("Nav", it) }
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
