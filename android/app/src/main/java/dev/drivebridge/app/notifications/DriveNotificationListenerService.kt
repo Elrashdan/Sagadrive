@@ -219,6 +219,7 @@ class DriveNotificationListenerService : NotificationListenerService() {
         refreshActiveNotifications()
     }
     private var lastCallLog: String? = null
+    private var phonePermissionLogged = false
 
     /** Ringing → answered often changes no notification; the phone's sound mode does. */
     private val modeListener by lazy {
@@ -299,8 +300,19 @@ class DriveNotificationListenerService : NotificationListenerService() {
             if (CallControl.isPhoneCall(this, c)) when (phone) {
                 PhoneCallState.State.RINGING -> c.copy(ringing = true)
                 PhoneCallState.State.TALKING -> c.copy(ringing = false)
-                else -> c
+                // No call state (permission not given, or not reported yet): Samsung keeps the sound mode normal while a
+                // SIM call rings and switches to "in call" once it is answered (owner log 2026-12-08 18:57:56 → 18:58:17,
+                // no Answer button because ringing=false). A live SIM call in normal mode is ringing.
+                else -> when (mode) {
+                    AudioManager.MODE_NORMAL, AudioManager.MODE_RINGTONE -> c.copy(ringing = true)
+                    AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION -> c.copy(ringing = false)
+                    else -> c
+                }
             } else c
+        }
+        if (calls.isNotEmpty() && phone == PhoneCallState.State.UNKNOWN && !PhoneCallState.allowed(this) && !phonePermissionLogged) {
+            phonePermissionLogged = true
+            (application as? DriveBridgeApp)?.logger?.w("Call", "phone call state not readable: READ_PHONE_STATE not granted; ringing is guessed from the sound mode")
         }
         val call = calls.firstOrNull { it.ringing } ?: calls.firstOrNull()
         // Which buttons the call notification really carries (owner 2026-12-03: Samsung shows Speaker once expanded).
