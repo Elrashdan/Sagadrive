@@ -51,10 +51,21 @@ object AlertDucking {
         btOut = bluetoothOutputPresent()
         runCatching {
             audio?.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
-                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) { btOut = bluetoothOutputPresent(); if (btOut) btSeen = true }
-                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) { btOut = bluetoothOutputPresent() }
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                    btOut = bluetoothOutputPresent(); if (btOut) btSeen = true
+                    logCar(ctx, added, true)
+                }
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                    btOut = bluetoothOutputPresent()
+                    logCar(ctx, removed, false)
+                }
             }, android.os.Handler(android.os.Looper.getMainLooper()))
         }
+    }
+
+    private fun logCar(ctx: Context, devices: Array<out AudioDeviceInfo>, came: Boolean) {
+        val car = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } ?: return
+        CarBluetoothLog.changed(ctx, came, car.productName?.toString()) { app?.logger?.i("Bluetooth", it) }
     }
 
     @Volatile private var btOut = true

@@ -523,6 +523,7 @@ class UsbLinkForegroundService : Service() {
                 app.logger.i("UsbLinkService", "Head unit: ${info.optString("HUName")} touch=${info.optBoolean("supportScreenTouch")}")
                 app.logger.i("UsbLinkService", "Head unit info (all fields): $info")
                 dev.drivebridge.app.safety.CarAudioKeepAlive.start(app) { app.logger.i("CarAudio", it) }
+                dev.drivebridge.app.safety.CarBluetoothLog.linkStarted(app) { app.logger.i("Bluetooth", it) }
                 app.connectionState.update {
                     it.copy(carScreenLinked = true, connectedCarName = name.ifBlank { it.connectedCarName })
                 }
