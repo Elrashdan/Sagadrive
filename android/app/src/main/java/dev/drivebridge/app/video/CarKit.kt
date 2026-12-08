@@ -53,12 +53,12 @@ class CarKit(
     /** Glass for cards on the map: the map itself shows through blurred, like the rest of the dashboard shows the wallpaper. */
     /** Dark enough that white text and icons read over the light day map too (owner photo 2026-12-03). */
     fun mapGlassBg(host: View, radiusDp: Float, tint: Int = Color.argb(178, 14, 16, 22), rim: Boolean = true): android.graphics.drawable.Drawable =
-        if (teslaFlat()) flatPanel(radiusDp, Color.argb(238, 22, 23, 26)) else mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }, rim = rim) } ?: glassBg(host, radiusDp, strong = true)
+        if (naylFlat()) flatPanel(radiusDp, Color.argb(238, 22, 23, 26)) else mapGlass?.let { GlassDrawable(host, it, mapRoot, dpF(radiusDp), tintProvider = { tint }, rim = rim) } ?: glassBg(host, radiusDp, strong = true)
 
     /** Glass over the wallpaper (dashboard), or dark translucent glass when there is none (over Android Auto). */
     /** [soft]: the dashboard's big cards (1.27.0, CarPlay-like): lighter, so the wallpaper's colour shows, and no rim. */
     fun glassBg(host: View, radiusDp: Float, strong: Boolean = false, soft: Boolean = false): android.graphics.drawable.Drawable {
-        if (teslaFlat()) return flatPanel(radiusDp, when {
+        if (naylFlat()) return flatPanel(radiusDp, when {
             soft -> Color.parseColor("#121316")
             strong -> Color.parseColor("#1D1F23")
             else -> Color.parseColor("#17181B")
@@ -114,11 +114,11 @@ class CarKit(
         }
 
     /**
-     * Tesla-like style (owner 2026-12-07: "make it the same on every screen, not the iPhone look"): no glass, no rim,
+     * Nayl style (owner 2026-12-07: "make it the same on every screen, not the iPhone look"): no glass, no rim,
      * no highlight; flat dark panels with a hairline edge, on the plain dark screen. Only on the dashboard (it has the
      * wallpaper glass); the bubbles over Android Auto keep their own look.
      */
-    fun teslaFlat(): Boolean = glass != null && DashboardPrefs.current.dashStyle == 1
+    fun naylFlat(): Boolean = glass != null && DashboardPrefs.current.dashStyle == 1
 
     fun flatPanel(radiusDp: Float, fill: Int): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dpF(radiusDp)
@@ -206,7 +206,7 @@ class CarKit(
         if (trailing != null) addView(trailing)
     }
 
-    /** Grouped glass card holding rows, separated by hairlines (iOS-settings style). */
+    /** Grouped glass card holding rows, separated by hairlines (settings style). */
     fun group(vararg rows: View): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         background = glassBg(this, 22f, soft = true)
@@ -265,7 +265,7 @@ class CarKit(
     }
 }
 
-/** iOS-style switch drawn in code (track + knob), coloured with the accent when on. */
+/** drawn switch drawn in code (track + knob), coloured with the accent when on. */
 class SwitchView(context: Context, private val kit: CarKit) : View(context) {
     var checked = false
         set(v) { field = v; invalidate() }

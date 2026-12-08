@@ -157,7 +157,7 @@ export const AppsScreen: React.FC<AppsScreenProps> = ({
 
   return (
     <div className="h-full w-full flex flex-col md:flex-row gap-3.5 overflow-hidden">
-      {/* Start Panel (63%): Real-Icon Liquid Glass App Launcher Grid */}
+      {/* Start Panel (63%): Real-Icon App Launcher Grid */}
       <section className="flex-[63] min-h-0 rounded-[28px] liquid-glass p-5 flex flex-col gap-4 overflow-y-auto auto-scroll">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">

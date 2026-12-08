@@ -107,8 +107,8 @@ class CarSnapshotTest {
     }
     @Test fun notifications() = paparazzi.snapshot(dash().apply { tab("NOTIFICATIONS") })
 
-    /** Owner 2026-12-07 (beta): the Tesla-like home screen, the dock along the bottom and the car on its road. */
-    @Test fun teslaHome() {
+    /** Owner 2026-12-07 (beta): the Nayl home screen, the dock along the bottom and the car on its road. */
+    @Test fun naylHome() {
         setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
         try {
             paparazzi.snapshot(dash().withWeather())
@@ -117,7 +117,7 @@ class CarSnapshotTest {
         }
     }
 
-    @Test fun teslaRadar() {
+    @Test fun naylRadar() {
         setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
         try {
             withNav(driving) {
@@ -132,8 +132,8 @@ class CarSnapshotTest {
         }
     }
 
-    /** Phase 5: a three-digit speed is never cut with "…", in the Tesla header and in the radar card's small column. */
-    @Test fun teslaFastOverLimit() {
+    /** Phase 5: a three-digit speed is never cut with "…", in the Nayl header and in the radar card's small column. */
+    @Test fun naylFastOverLimit() {
         setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
         try {
             setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state", dev.drivebridge.app.safety.RoadSafetyState(speedKmh = 188, limitKmh = 120, overLimit = true))
@@ -156,14 +156,14 @@ class CarSnapshotTest {
     }
 
     /** Phase 5: the battery is a ring with its number, and stays clear of a long road name beside it. */
-    @Test fun teslaHeaderBattery() {
+    @Test fun naylHeaderBattery() {
         val ctx = paparazzi.context
         val scale = dev.drivebridge.app.video.CarScreenGeometry.computeDashboardUiScale(1024, 592, 160)
         val col = android.widget.LinearLayout(ctx).apply { orientation = android.widget.LinearLayout.VERTICAL; setBackgroundColor(android.graphics.Color.parseColor("#16181C")) }
         val kit = dev.drivebridge.app.video.CarKit(ctx, { scale }, null, { col })
         val road = "شارع مصطفى النحاس الطويل جدًا في مدينة نصر"
         listOf(82, 23, 9, 100).forEach { pct ->
-            val h = dev.drivebridge.app.video.TeslaSpeedHeader(kit, true)
+            val h = dev.drivebridge.app.video.NaylSpeedHeader(kit, true)
             h.bind(if (pct == 100) 120 else 64, "km/h", 80, pct == 100, false, road, pct)
             col.addView(h, android.widget.LinearLayout.LayoutParams(380, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
         }
@@ -172,8 +172,8 @@ class CarSnapshotTest {
         col.layout(0, 0, 380, col.measuredHeight)
         for (i in 0 until col.childCount) {
             val h = col.getChildAt(i) as android.view.ViewGroup
-            val ring = dev.drivebridge.app.video.TeslaSpeedHeader::class.java.getDeclaredField("battery").apply { isAccessible = true }.get(h) as android.view.View
-            val status = dev.drivebridge.app.video.TeslaSpeedHeader::class.java.getDeclaredField("status").apply { isAccessible = true }.get(h) as android.view.View
+            val ring = dev.drivebridge.app.video.NaylSpeedHeader::class.java.getDeclaredField("battery").apply { isAccessible = true }.get(h) as android.view.View
+            val status = dev.drivebridge.app.video.NaylSpeedHeader::class.java.getDeclaredField("status").apply { isAccessible = true }.get(h) as android.view.View
             fun rect(v: android.view.View) = android.graphics.Rect(0, 0, v.width, v.height).also { h.offsetDescendantRectToMyCoords(v, it) }
             org.junit.Assert.assertFalse("ring over the road name", android.graphics.Rect.intersects(rect(ring), rect(status)))
             org.junit.Assert.assertTrue(ring.width > 0)
@@ -232,17 +232,17 @@ class CarSnapshotTest {
         }
     }
 
-    // ---- Owner 2026-12-07: every screen in the Tesla-like style (nothing cut, nothing in a random place) ----
-    private fun tesla(prefs: dev.drivebridge.app.dashboard.DashPrefs = dev.drivebridge.app.dashboard.DashPrefs(), block: () -> Unit) {
+    // ---- Owner 2026-12-07: every screen in the Nayl style (nothing cut, nothing in a random place) ----
+    private fun nayl(prefs: dev.drivebridge.app.dashboard.DashPrefs = dev.drivebridge.app.dashboard.DashPrefs(), block: () -> Unit) {
         setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", prefs.copy(dashStyle = 1))
         try { block() } finally { setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs()) }
     }
-    @Test fun teslaApps() = tesla { paparazzi.snapshot(settled(dash().apply { tab("APPS") })) }
-    @Test fun teslaSettings() = tesla { paparazzi.snapshot(settled(dash().apply { tab("SETTINGS") })) }
-    @Test fun teslaNotifications() = tesla { paparazzi.snapshot(settled(dash().apply { tab("NOTIFICATIONS") })) }
-    @Test fun teslaMediaRadio() = tesla(dev.drivebridge.app.dashboard.DashPrefs(mediaSourceRadio = true)) { paparazzi.snapshot(settled(dash().apply { tab("MEDIA") })) }
-    @Test fun teslaMediaPhone() = tesla { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.apply { tab("MEDIA") })) }
-    @Test fun teslaPhone() = tesla {
+    @Test fun naylApps() = nayl { paparazzi.snapshot(settled(dash().apply { tab("APPS") })) }
+    @Test fun naylSettings() = nayl { paparazzi.snapshot(settled(dash().apply { tab("SETTINGS") })) }
+    @Test fun naylNotifications() = nayl { paparazzi.snapshot(settled(dash().apply { tab("NOTIFICATIONS") })) }
+    @Test fun naylMediaRadio() = nayl(dev.drivebridge.app.dashboard.DashPrefs(mediaSourceRadio = true)) { paparazzi.snapshot(settled(dash().apply { tab("MEDIA") })) }
+    @Test fun naylMediaPhone() = nayl { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.apply { tab("MEDIA") })) }
+    @Test fun naylPhone() = nayl {
         val d = dash().apply { tab("PHONE") }
         field<dev.drivebridge.app.video.PhonePanel>(d, "phonePanel").setContacts(listOf(
             dev.drivebridge.app.contacts.CarContact("أحمد محمود", "0100 123 4567", "جوال", true),
@@ -250,10 +250,10 @@ class CarSnapshotTest {
         ))
         paparazzi.snapshot(settled(d))
     }
-    @Test fun teslaIncomingCall() = tesla { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) }
-    @Test fun teslaNewMessage() = tesla { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) }
+    @Test fun naylIncomingCall() = nayl { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) }
+    @Test fun naylNewMessage() = nayl { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) }
     /** Phase 6: while navigating, the car panel shows only the car; the one turn banner on screen is the map's. */
-    @Test fun teslaNavigating() = tesla {
+    @Test fun naylNavigating() = nayl {
         withNav(driving) {
             val d = settled(dash().withWeather())
             fun shown(v: android.view.View): Boolean = v.visibility == android.view.View.VISIBLE && ((v.parent as? android.view.View)?.let(::shown) ?: true)
@@ -267,19 +267,19 @@ class CarSnapshotTest {
             paparazzi.snapshot(d)
         }
     }
-    @Test fun teslaNavigatingMessage() = tesla { withNav(driving) { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) } }
-    @Test fun teslaNavigatingCall() = tesla { withNav(driving) { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) } }
-    @Test fun teslaOverspeed() = tesla {
+    @Test fun naylNavigatingMessage() = nayl { withNav(driving) { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) } }
+    @Test fun naylNavigatingCall() = nayl { withNav(driving) { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) } }
+    @Test fun naylOverspeed() = nayl {
         setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state",
             dev.drivebridge.app.safety.RoadSafetyState(speedKmh = 141, limitKmh = 120, limitSource = dev.drivebridge.app.safety.LimitSource.ESTIMATE, roadName = "محور 26 يوليو", overLimit = true))
         paparazzi.snapshot(settled(dash()))
     }
-    @Test fun teslaRouteChoices() = tesla {
+    @Test fun naylRouteChoices() = nayl {
         fun r(m: Double, s: Double) = dev.drivebridge.app.nav.NavRoute(listOf(30.0 to 31.0, 30.01 to 31.01), emptyList(), m, s)
         val routes = listOf(r(14_800.0, 954.0), r(13_900.0, 1_140.0), r(15_300.0, 1_026.0))
         withNav(driving.copy(phase = dev.drivebridge.app.nav.NavPhase.PREVIEW, step = null, route = routes[0], routes = routes, remainingM = 14_800.0, remainingS = 954.0)) { paparazzi.snapshot(settled(dash())) }
     }
-    @Test fun teslaNearby() = tesla {
+    @Test fun naylNearby() = nayl {
         val d = dash()
         val fuel = dev.drivebridge.app.video.PoiKind.FUEL
         field<dev.drivebridge.app.video.PlacesListView>(d, "placesList").show("أقرب محطة وقود", listOf(
@@ -288,17 +288,17 @@ class CarSnapshotTest {
         ), 30.0626, 31.3360)
         paparazzi.snapshot(settled(d))
     }
-    @Test fun teslaMusicHome() = tesla { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d)) }
-    @Test fun teslaNight() = tesla { val d = dash(); syncAll(d); d.applyNight(true); paparazzi.snapshot(settled(d)) }
-    @Test fun teslaLargestText() = tesla {
+    @Test fun naylMusicHome() = nayl { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d)) }
+    @Test fun naylNight() = nayl { val d = dash(); syncAll(d); d.applyNight(true); paparazzi.snapshot(settled(d)) }
+    @Test fun naylLargestText() = nayl {
         paparazzi.unsafeUpdateConfig(car.copy(fontScale = 1.25f))
         val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.withWeather()))
     }
-    @Test fun teslaWeather() = tesla { weatherScreen() }
-    @Test fun teslaEnglish() = tesla { withNav(driving) { paparazzi.snapshot(settled(dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather())) } }
+    @Test fun naylWeather() = nayl { weatherScreen() }
+    @Test fun naylEnglish() = nayl { withNav(driving) { paparazzi.snapshot(settled(dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather())) } }
 
     /** Owner 2026-12-07: the tail light leaves a long-exposure red trail while the car moves. */
-    @Test fun teslaCarTrail() {
+    @Test fun naylCarTrail() {
         injectRadar() // 92 km/h
         try {
             val v = dev.drivebridge.app.video.CarSceneView(paparazzi.context)

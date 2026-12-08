@@ -106,7 +106,7 @@
   animation: speedLimitSignPop 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Ambient Automotive Backdrop for Liquid Glass Refraction */
+/* Ambient Automotive Backdrop for Refraction */
 .liquid-backdrop {
   background-color: #e9eff7;
   background-image:
@@ -123,7 +123,7 @@
     radial-gradient(at 50% 94%, rgba(6, 182, 212, 0.16) 0px, transparent 52%);
 }
 
-/* Liquid Glass Primary Panels */
+/* Primary Panels */
 .liquid-glass {
   background: linear-gradient(
     145deg,
@@ -152,7 +152,7 @@
     0 18px 40px -14px rgba(0, 0, 0, 0.68);
 }
 
-/* Liquid Glass Dock Rail */
+/* Dock Rail */
 .liquid-glass-dock {
   background: linear-gradient(
     180deg,
@@ -177,7 +177,7 @@
     0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
-/* Liquid Glass Top Status Strip & Bottom CarPlay App Dock */
+/* Top Status Strip & Bottom CarPlay App Dock */
 .liquid-glass-topbar {
   background: rgba(255, 255, 255, 0.82);
   backdrop-filter: blur(24px) saturate(180%);
@@ -208,7 +208,7 @@
   box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.6);
 }
 
-/* Liquid Glass Floating Pill & Interactive Icon Tile */
+/* Floating Pill & Interactive Icon Tile */
 .liquid-glass-pill {
   background: linear-gradient(
     145deg,

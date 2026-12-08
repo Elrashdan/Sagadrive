@@ -20,7 +20,7 @@ import kotlin.math.abs
 import kotlin.math.pow
 
 /**
- * The car on its road for the Tesla-like home screen (owner 2026-12-07, second look: "the car must look real"). A small
+ * The car on its road for the Nayl home screen (owner 2026-12-07, second look: "the car must look real"). A small
  * 3D drawing, no pictures: a sedan seen from behind and above, built from stacked slices of its plan shape (so the back
  * shows as a solid, shaded face), a glass cabin and roof, red light bar, wheels and a soft shadow; lane lines in true
  * perspective that run past at the car's speed. The car is drawn once into a bitmap; only the road moves, and only
@@ -348,11 +348,11 @@ class CarSceneView(context: Context) : View(context) {
 }
 
 /**
- * Top of the Tesla-like car panel: the speed large in the middle, the road's limit beside it, the drive line and the
+ * Top of the Nayl car panel: the speed large in the middle, the road's limit beside it, the drive line and the
  * phone battery above. Filled from the dashboard's own readings.
  */
 @SuppressLint("ViewConstructor")
-class TeslaSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
+class NaylSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
     private val status = kit.text("", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
     private val battery = BatteryRingView(context)
     private val sign = SpeedLimitBadgeView(context)

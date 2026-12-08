@@ -20,7 +20,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * iOS-style "liquid glass" notification centre: grouped by app, translucent layered cards with a
+ * drawn notification centre: grouped by app, translucent layered cards with a
  * specular rim, swipe to dismiss, and "Read aloud" for hands-free listening while driving.
  */
 @SuppressLint("ViewConstructor")

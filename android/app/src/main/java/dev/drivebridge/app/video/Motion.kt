@@ -6,7 +6,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 
 /**
- * The dashboard's motion, closer to iOS (owner 1.25.2): things arrive with a soft spring (a touch past, then
+ * The dashboard's motion (owner 1.25.2): things arrive with a soft spring (a touch past, then
  * settle), sizes change with a long gentle ease-out, nothing bounces hard. Short enough for a driver's glance.
  */
 object Motion {

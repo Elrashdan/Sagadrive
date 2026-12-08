@@ -70,7 +70,7 @@ class CarMediaPanel(
 
         // ---- Now playing
         lateinit var art: FrameLayout
-        // A short screen (the Tesla-like bottom bar takes room, or large text): the cover shrinks, then goes, so the
+        // A short screen (the Nayl bottom bar takes room, or large text): the cover shrinks, then goes, so the
         // buttons at the bottom are never cut off (owner 2026-12-07).
         val np = object : LinearLayout(context) {
             override fun onMeasure(widthSpec: Int, heightSpec: Int) {

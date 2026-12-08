@@ -249,7 +249,7 @@ class GlassSource {
 }
 
 /**
- * "Liquid glass" background for any view: the blurred wallpaper slice behind the view, a dark
+ * background for any view: the blurred wallpaper slice behind the view, a dark
  * tint for legibility, a soft top highlight, and a thin bright rim.
  */
 class GlassDrawable(

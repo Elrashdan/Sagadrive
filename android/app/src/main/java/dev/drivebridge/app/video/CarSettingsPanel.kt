@@ -15,6 +15,7 @@ import dev.drivebridge.app.connection.ConnectionPhase
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.dashboard.AccentPreset
 import dev.drivebridge.app.dashboard.DashboardPrefs
+import dev.drivebridge.app.dashboard.HomeStyleName
 import dev.drivebridge.app.dashboard.indexOr
 import dev.drivebridge.app.dashboard.DockSide
 import dev.drivebridge.app.dashboard.Tokens
@@ -105,11 +106,11 @@ class CarSettingsPanel(
 
     private fun look() {
         if (DashboardPrefs.current.dashStyle == 1) {
-            // Tesla-like: the screen is always plain dark, so the wallpapers would change nothing.
+            // Nayl: the screen is always plain dark, so the wallpapers would change nothing.
             body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
             body.addView(kit.group(kit.settingRow(t("خلفية داكنة ثابتة", "Plain dark background"),
-                t("شكل «مثل تسلا» يستخدم خلفية داكنة. لاختيار خلفية أخرى اختر الشكل الحالي من «الشاشة والتخطيط».",
-                    "The Tesla-like look uses a plain dark screen. To pick a wallpaper, choose the current look under Screen & layout."), null)))
+                t("شكل «${HomeStyleName.AR}» يستخدم خلفية داكنة. لاختيار خلفية أخرى اختر الشكل الحالي من «الشاشة والتخطيط».",
+                    "The ${HomeStyleName.EN} look uses a plain dark screen. To pick a wallpaper, choose the current look under Screen & layout."), null)))
             return
         }
         body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
@@ -207,11 +208,11 @@ class CarSettingsPanel(
         body.addView(kit.group(LinearLayout(context).apply {
             orientation = VERTICAL
             setPadding(kit.dp(14f), kit.dp(14f), kit.dp(14f), kit.dp(14f))
-            addView(kit.segmented(listOf(t("الحالي", "Current"), t("مثل تسلا (تجريبي)", "Tesla-like (beta)")),
+            addView(kit.segmented(listOf(t("الحالي", "Current"), t("${HomeStyleName.AR} (تجريبي)", "${HomeStyleName.EN} (beta)")),
                 { DashboardPrefs.current.dashStyle },
             ) { i -> DashboardPrefs.update { it.copy(dashStyle = i) } }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-            addView(kit.secondary(t("مثل تسلا: خريطة كبيرة، وشريط في الأسفل فيه الساعة والسرعة والتطبيقات.",
-                "Tesla-like: a big map and a bar along the bottom with the clock, speed and apps.")).apply {
+            addView(kit.secondary(t("${HomeStyleName.AR}: خريطة كبيرة، وشريط في الأسفل فيه الساعة والسرعة والتطبيقات.",
+                "${HomeStyleName.EN}: a big map and a bar along the bottom with the clock, speed and apps.")).apply {
                 setPadding(kit.dp(4f), kit.dp(10f), 0, 0)
             })
         }))

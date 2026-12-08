@@ -74,7 +74,7 @@ data class DashPrefs(
      * radio), so nothing of ours is drawn over Android Auto. Off by default until tried in the car.
      */
     val aaSideStrip: Boolean = false,
-    /** Home screen style: 0 = the current one, 1 = like a Tesla (big map, a bar along the bottom). Beta. */
+    /** Home screen style: 0 = the current one, 1 = Nayl (big map, a bar along the bottom). Beta. */
     val dashStyle: Int = 0,
     val homeLat: Double? = null,
     val homeLng: Double? = null,
@@ -197,4 +197,10 @@ object DashboardPrefs {
         capsuleX = p.getFloat("radio_dot_x", CAPSULE_X).coerceIn(0f, 1f),
         capsuleY = p.getFloat("radio_dot_y", 0f).coerceIn(0f, 1f),
     )
+}
+
+/** The name of home style 1, in one place for every screen (owner 2026-12-08: «نايل (Nayl)»). */
+object HomeStyleName {
+    const val AR = "نايل"
+    const val EN = "Nayl"
 }
