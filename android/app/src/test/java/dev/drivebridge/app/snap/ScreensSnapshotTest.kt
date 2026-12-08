@@ -51,7 +51,7 @@ class CarSnapshotTest {
 
     private lateinit var media: MediaSessionController
 
-    private fun dash(lang: dev.drivebridge.app.settings.AppLanguage = dev.drivebridge.app.settings.AppLanguage.AR): InfotainmentDashboardView {
+    private fun dash(lang: dev.drivebridge.app.settings.AppLanguage = dev.drivebridge.app.settings.AppLanguage.AR, carKmh: Int = 0): InfotainmentDashboardView {
         val ctx = paparazzi.context
         ctx.applicationInfo.flags = ctx.applicationInfo.flags or android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL
         val logger = DiagnosticLogger(ctx)
@@ -60,7 +60,7 @@ class CarSnapshotTest {
             telemetryRepository = PhoneTelemetryRepository(ctx, SettingsRepository(ctx), logger),
             mediaController = MediaSessionController(ctx, logger).also { media = it },
             appsRepository = InstalledAppsRepository(ctx, logger),
-            liveCarStateProvider = { LiveCarState() },
+            liveCarStateProvider = { LiveCarState(speedKmh = carKmh) },
             settingsProvider = { AppSettings(language = lang) },
             onSwitchDisplayMode = {},
             onLaunchApp = { _, _ -> throw IllegalStateException() },
@@ -129,6 +129,74 @@ class CarSnapshotTest {
         } finally {
             clearRadar()
             setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    /** Phase 5: a three-digit speed is never cut with "…", in the Tesla header and in the radar card's small column. */
+    @Test fun teslaFastOverLimit() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state", dev.drivebridge.app.safety.RoadSafetyState(speedKmh = 188, limitKmh = 120, overLimit = true))
+            val d = settled(dash(carKmh = 188))
+            assertWholeNumber(d, "188", 1)
+            paparazzi.snapshot(d)
+        } finally {
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    @Test fun radarCardFastSpeed() {
+        setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state", dev.drivebridge.app.safety.RoadSafetyState(
+            speedKmh = 188, limitKmh = 80, overLimit = true,
+            radar = dev.drivebridge.app.safety.RadarAlert(dev.drivebridge.app.safety.RadarPoint("x", 30.0, 31.0, 80, false), 430, 80), radarShown = true,
+        ))
+        val d = settled(dash())
+        assertWholeNumber(d, "188", 1)
+        paparazzi.snapshot(d)
+    }
+
+    /** Phase 5: the battery is a ring with its number, and stays clear of a long road name beside it. */
+    @Test fun teslaHeaderBattery() {
+        val ctx = paparazzi.context
+        val scale = dev.drivebridge.app.video.CarScreenGeometry.computeDashboardUiScale(1024, 592, 160)
+        val col = android.widget.LinearLayout(ctx).apply { orientation = android.widget.LinearLayout.VERTICAL; setBackgroundColor(android.graphics.Color.parseColor("#16181C")) }
+        val kit = dev.drivebridge.app.video.CarKit(ctx, { scale }, null, { col })
+        val road = "شارع مصطفى النحاس الطويل جدًا في مدينة نصر"
+        listOf(82, 23, 9, 100).forEach { pct ->
+            val h = dev.drivebridge.app.video.TeslaSpeedHeader(kit, true)
+            h.bind(if (pct == 100) 120 else 64, "km/h", 80, pct == 100, false, road, pct)
+            col.addView(h, android.widget.LinearLayout.LayoutParams(380, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val px = { n: Int -> android.view.View.MeasureSpec.makeMeasureSpec(n, android.view.View.MeasureSpec.EXACTLY) }
+        col.measure(px(380), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+        col.layout(0, 0, 380, col.measuredHeight)
+        for (i in 0 until col.childCount) {
+            val h = col.getChildAt(i) as android.view.ViewGroup
+            val ring = dev.drivebridge.app.video.TeslaSpeedHeader::class.java.getDeclaredField("battery").apply { isAccessible = true }.get(h) as android.view.View
+            val status = dev.drivebridge.app.video.TeslaSpeedHeader::class.java.getDeclaredField("status").apply { isAccessible = true }.get(h) as android.view.View
+            fun rect(v: android.view.View) = android.graphics.Rect(0, 0, v.width, v.height).also { h.offsetDescendantRectToMyCoords(v, it) }
+            org.junit.Assert.assertFalse("ring over the road name", android.graphics.Rect.intersects(rect(ring), rect(status)))
+            org.junit.Assert.assertTrue(ring.width > 0)
+        }
+        assertWholeNumber(col, "120", 1)
+        paparazzi.snapshot(col)
+    }
+
+    /** At least [min] shown TextViews hold exactly [text], and none of them is cut ("…" or wider than its box). */
+    private fun assertWholeNumber(root: android.view.View, text: String, min: Int) {
+        val hits = ArrayList<android.widget.TextView>()
+        fun walk(v: android.view.View) {
+            if (v.visibility != android.view.View.VISIBLE) return // not attached in tests, so not isShown
+            if (v is android.widget.TextView && v.text.toString() == text) hits += v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+        org.junit.Assert.assertTrue("found ${hits.size} \"$text\"", hits.size >= min)
+        hits.forEach { tv ->
+            org.junit.Assert.assertEquals("ellipsis in $tv", 0, tv.layout?.getEllipsisCount(0) ?: 0)
+            org.junit.Assert.assertEquals("wrapped in $tv", 1, tv.lineCount)
+            val room = tv.width - tv.compoundPaddingLeft - tv.compoundPaddingRight
+            org.junit.Assert.assertTrue("$text needs ${tv.paint.measureText(text)} px, has $room", tv.paint.measureText(text) <= room + 1)
         }
     }
 
