@@ -288,7 +288,19 @@ class CarSnapshotTest {
         ), 30.0626, 31.3360)
         paparazzi.snapshot(settled(d))
     }
-    @Test fun naylMusicHome() = nayl { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d)) }
+    /** Phase 8: the Nayl home has the music player (one row under the map) while something plays, and none without. */
+    @Test fun naylMusicHome() = nayl {
+        fun playShown(v: android.view.View): Boolean {
+            fun shown(x: android.view.View): Boolean = x.visibility == android.view.View.VISIBLE && ((x.parent as? android.view.View)?.let(::shown) ?: true)
+            if (v.contentDescription == "تشغيل أو إيقاف" && shown(v)) return true
+            return (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).any { playShown(g.getChildAt(it)) } } ?: false
+        }
+        org.junit.Assert.assertFalse(playShown(settled(dash())))
+        val d = dash(); setFlow(media, "_state", ytMusic())
+        settled(d)
+        org.junit.Assert.assertTrue(playShown(d))
+        paparazzi.snapshot(d)
+    }
     @Test fun naylNight() = nayl { val d = dash(); syncAll(d); d.applyNight(true); paparazzi.snapshot(settled(d)) }
     @Test fun naylLargestText() = nayl {
         paparazzi.unsafeUpdateConfig(car.copy(fontScale = 1.25f))

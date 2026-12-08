@@ -968,9 +968,12 @@ class InfotainmentDashboardView(
             // message text did not show); the speed moves to the map meanwhile.
             driveCard = panel
             sideCol.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
-            (mapCard.layoutParams as LinearLayout.LayoutParams).apply { weight = 1.5f; leftMargin = uiScale.spacingPx; rightMargin = 0 }
+            // Phase 8 (owner: the music player on this home): one row under the map, while something can play.
+            val mapCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            mapCol.addView(mapCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            mapCol.addView(media, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(88f)).apply { topMargin = uiScale.spacingPx })
             cockpitContainer.addView(sideCol)
-            cockpitContainer.addView(mapCard)
+            cockpitContainer.addView(mapCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.5f).apply { leftMargin = uiScale.spacingPx })
             widgetsColumn = sideCol
             return
         }
@@ -1004,6 +1007,7 @@ class InfotainmentDashboardView(
             },
             onSwipe = { switchSource() },
             launchers = tiles,
+            compact = nayl(),
         )
         // Under the speed, weather and trip widgets (owner 1.27.0 drawing).
         mediaCard.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.95f).apply {
@@ -2301,43 +2305,48 @@ class InfotainmentDashboardView(
 
     private fun bindMediaCard(media: MediaPlaybackState, isAr: Boolean) {
         val r = dev.drivebridge.app.radio.RadioEngine.state.value
-        mediaCard.bind(
-            when {
-                radioMode() -> NowPlayingCard.Content(
-                    title = r.station?.name ?: if (isAr) "راديو الإنترنت" else "Internet radio",
-                    subtitle = when {
-                        r.isBuffering -> if (isAr) "جارٍ التحميل…" else "Buffering…"
-                        r.error != null -> if (isAr) "توقف البث، اضغط تشغيل" else "Stream stopped, tap play"
-                        r.nowPlaying.isNotBlank() -> r.nowPlaying
-                        r.station == null -> if (isAr) "اختر محطة" else "Pick a station"
-                        else -> ""
-                    },
-                    source = if (isAr) "بث مباشر" else "Live",
-                    playing = r.isPlaying, logoUrl = r.station?.logoUrl.orEmpty(), radio = true,
-                )
-                media.needsNotificationAccess -> NowPlayingCard.Content(
-                    title = if (isAr) "فعّل قراءة الإشعارات" else "Turn on notification access",
-                    subtitle = if (isAr) "للتحكم في الوسائط من هنا" else "To control media from here",
-                    source = "", playing = false, idle = true,
-                )
-                !media.hasActiveSession && media.lastTitle.isNotBlank() -> NowPlayingCard.Content(
-                    title = media.lastTitle, subtitle = media.lastArtist,
-                    source = media.lastApp, playing = false,
-                )
-                !media.hasActiveSession -> NowPlayingCard.Content(
-                    title = if (isAr) "لا يوجد تشغيل" else "Not playing",
-                    subtitle = if (isAr) "اختر تطبيقًا للبدء" else "Pick an app to start",
-                    source = "", playing = false, idle = true,
-                )
-                else -> NowPlayingCard.Content(
-                    title = media.title.ifBlank { media.appName },
-                    subtitle = media.artist.ifBlank { media.album },
-                    source = media.appName + if (media.sessions.size > 1) "  ${media.activeIndex + 1}/${media.sessions.size}" else "",
-                    playing = media.isPlaying, art = media.albumArt,
-                    progress = if (media.durationMs > 0L) media.estimatedPositionMs().toFloat() / media.durationMs else null,
-                )
-            },
-        )
+        val content = when {
+            radioMode() -> NowPlayingCard.Content(
+                title = r.station?.name ?: if (isAr) "راديو الإنترنت" else "Internet radio",
+                subtitle = when {
+                    r.isBuffering -> if (isAr) "جارٍ التحميل…" else "Buffering…"
+                    r.error != null -> if (isAr) "توقف البث، اضغط تشغيل" else "Stream stopped, tap play"
+                    r.nowPlaying.isNotBlank() -> r.nowPlaying
+                    r.station == null -> if (isAr) "اختر محطة" else "Pick a station"
+                    else -> ""
+                },
+                source = if (isAr) "بث مباشر" else "Live",
+                playing = r.isPlaying, logoUrl = r.station?.logoUrl.orEmpty(), radio = true,
+            )
+            media.needsNotificationAccess -> NowPlayingCard.Content(
+                title = if (isAr) "فعّل قراءة الإشعارات" else "Turn on notification access",
+                subtitle = if (isAr) "للتحكم في الوسائط من هنا" else "To control media from here",
+                source = "", playing = false, idle = true,
+            )
+            !media.hasActiveSession && media.lastTitle.isNotBlank() -> NowPlayingCard.Content(
+                title = media.lastTitle, subtitle = media.lastArtist,
+                source = media.lastApp, playing = false,
+            )
+            !media.hasActiveSession -> NowPlayingCard.Content(
+                title = if (isAr) "لا يوجد تشغيل" else "Not playing",
+                subtitle = if (isAr) "اختر تطبيقًا للبدء" else "Pick an app to start",
+                source = "", playing = false, idle = true,
+            )
+            else -> NowPlayingCard.Content(
+                title = media.title.ifBlank { media.appName },
+                subtitle = media.artist.ifBlank { media.album },
+                source = media.appName + if (media.sessions.size > 1) "  ${media.activeIndex + 1}/${media.sessions.size}" else "",
+                playing = media.isPlaying, art = media.albumArt,
+                progress = if (media.durationMs > 0L) media.estimatedPositionMs().toFloat() / media.durationMs else null,
+            )
+        }
+        mediaCard.bind(content)
+        // Nayl: the row under the map is there only with something to play (the Media button opens the rest), and
+        // never under the full-screen map.
+        if (nayl()) {
+            val v = if (content.idle || mapFullscreen) View.GONE else View.VISIBLE
+            if (mediaCard.visibility != v) mediaCard.visibility = v
+        }
     }
 
     private fun bindAppsDrawerIfChanged(apps: List<LaunchableApp>, isAr: Boolean) {
