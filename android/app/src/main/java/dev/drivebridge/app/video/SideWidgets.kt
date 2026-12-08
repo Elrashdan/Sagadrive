@@ -70,26 +70,37 @@ class WeatherGlyphView(context: Context) : View(context) {
     }
 }
 
-/** Phone battery as a short bar with the number in it (owner 1.27.0 speed widget). */
-class BatteryBarView(context: Context) : View(context) {
+/**
+ * Phone battery as a ring with the number beside it (phase 5, owner: a circle, not a bar). The ring sits at the start
+ * side and the number after it, both inside the view's own box, so it never runs into the text next to it.
+ */
+class BatteryRingView(context: Context) : View(context) {
     var percent: Int = -1
         set(value) { if (field != value) { field = value; invalidate(); contentDescription = "$value%" } }
 
-    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(46, 255, 255, 255) }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(60, 255, 255, 255); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; isFakeBoldText = true }
     private val box = RectF()
+
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
 
     override fun onDraw(c: Canvas) {
         if (percent < 0 || width == 0) return
-        val r = height / 2f
-        box.set(0f, 0f, width.toFloat(), height.toFloat())
-        c.drawRoundRect(box, r, r, track)
-        fill.color = Color.parseColor(if (percent <= 15) "#FF453A" else if (percent <= 30) "#FFB020" else "#30C26B")
-        box.right = maxOf(height.toFloat(), width * percent.coerceIn(0, 100) / 100f)
-        c.drawRoundRect(box, r, r, fill)
-        label.textSize = height * 0.72f
-        c.drawText("$percent%", width / 2f, height / 2f - (label.descent() + label.ascent()) / 2f, label)
+        val d = height.toFloat()
+        val stroke = d * 0.15f
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        val left = if (rtl) width - d else 0f
+        box.set(left + stroke / 2, stroke / 2, left + d - stroke / 2, d - stroke / 2)
+        track.strokeWidth = stroke
+        arc.strokeWidth = stroke
+        arc.color = Color.parseColor(if (percent <= 15) "#FF453A" else if (percent <= 30) "#FF9F0A" else "#30D158")
+        c.drawOval(box, track)
+        c.drawArc(box, -90f, 360f * percent.coerceIn(0, 100) / 100f, false, arc)
+        label.textSize = d * 0.66f
+        label.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
+        val x = if (rtl) width - d - d * 0.25f else d + d * 0.25f
+        c.drawText("$percent%", x, d / 2f - (label.descent() + label.ascent()) / 2f, label)
     }
 }
 

@@ -213,7 +213,7 @@ class InfotainmentDashboardView(
     private lateinit var weatherCard: LinearLayout
     private lateinit var weatherGlyph: WeatherGlyphView
     private lateinit var tvWxCondition: TextView
-    private lateinit var batteryBar: BatteryBarView
+    private lateinit var batteryBar: BatteryRingView
     private var weatherDay: Boolean? = null
     private lateinit var navBar: NavBarView
     private lateinit var routeChoices: RouteChoicesView
@@ -1041,8 +1041,8 @@ class InfotainmentDashboardView(
         speedLimitBadge = SpeedLimitBadgeView(context)
         row.addView(speedLimitBadge.asLimitButton(), LinearLayout.LayoutParams(dp(62f), dp(62f)).apply { setMargins(dp(4f), 0, dp(10f), 0) })
         val side = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
-        batteryBar = BatteryBarView(context)
-        side.addView(batteryBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(22f)))
+        batteryBar = BatteryRingView(context)
+        side.addView(batteryBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(26f)))
         row.addView(side, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         speed.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         tvDriveStatus = TextView(context).apply {
