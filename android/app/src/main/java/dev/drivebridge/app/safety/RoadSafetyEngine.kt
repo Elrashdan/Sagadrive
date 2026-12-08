@@ -189,6 +189,8 @@ object RoadSafetyEngine {
     private var shownAt = 0L
     private var beeper: RadarBeeper? = null
     private var chiming = false
+    private var firstWarnM = 0 // where the first warning of [announced] was given
+    private var secondFor: String? = null // the camera whose second warning was given
     private var demoStart = 0L
     private var lastOverChimeAt = 0L
     private var wasOver = false
@@ -342,9 +344,10 @@ object RoadSafetyEngine {
         }
         wasOver = over
 
-        val alert = demoAlert(prefs.radarLeadMeters)
-            ?: if (prefs.radarEnabled && lat != null && lng != null) findRadarAhead(lat, lng, t, prefs.radarLeadMeters) else null
-        handleAlertAudio(alert, speed, prefs)
+        val lead = RadarLead.forSpeed(speed) // follows the speed on every reading
+        val alert = demoAlert(lead)
+            ?: if (prefs.radarEnabled && lat != null && lng != null) findRadarAhead(lat, lng, t) else null
+        handleAlertAudio(alert, speed, lead, prefs)
         if (lat != null && lng != null) runCatching {
             val near = cameras.mapNotNull { c ->
                 val d = haversine(lat, lng, c.lat, c.lng)
@@ -366,10 +369,11 @@ object RoadSafetyEngine {
         _state.value = RoadSafetyState(speed, limit, source, road?.name.orEmpty(), over, shown, shown != null, snap, nearby, trip)
     }
 
-    private fun findRadarAhead(lat: Double, lng: Double, t: TelemetryState, leadM: Int): RadarAlert? {
+    private fun findRadarAhead(lat: Double, lng: Double, t: TelemetryState): RadarAlert? {
         if (t.speedKmh < 8) return null // parked: no alerts (heading is unreliable when stopped)
         // Same road and direction only: a camera of the carriageway coming back is skipped (RadarPick).
         val held = announced?.takeIf { System.currentTimeMillis() - announcedSeenAt < 10_000L }
+        val leadM = RadarLead.pickRange(t.speedKmh, held?.let { haversine(lat, lng, it.lat, it.lng) })
         val skip = { cam: RadarPoint ->
             if (otherSideLogged.add(cam.id)) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "camera ${cam.id} skipped: on the carriageway coming the other way")
         }
@@ -421,7 +425,7 @@ object RoadSafetyEngine {
         return RadarPath.follow(m.way, m.lat, m.lng, m.bearing, ways, lengthM)
     }
 
-    private fun handleAlertAudio(alert: RadarAlert?, speedKmh: Int, prefs: dev.drivebridge.app.dashboard.DashPrefs) {
+    private fun handleAlertAudio(alert: RadarAlert?, speedKmh: Int, leadM: Int, prefs: dev.drivebridge.app.dashboard.DashPrefs) {
         // One reading without the camera (heading jitter or slowing near it) must not end the chimes: same 2.5 s grace as the card.
         if (!prefs.radarChime || (alert == null && System.currentTimeMillis() - shownAt >= 2_500L)) {
             if (chiming) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "radar chimes off")
@@ -437,8 +441,13 @@ object RoadSafetyEngine {
         val same = before != null && now - announcedSeenAt < 120_000L &&
             (before.id == alert.point.id || haversine(before.lat, before.lng, alert.point.lat, alert.point.lng) < 30)
         announcedSeenAt = now
-        if (!same) {
-            announced = alert.point
+        val second = RadarLead.second(leadM)
+        val warnAgain = same && secondFor != alert.point.id && alert.distanceM <= second && firstWarnM > second + 50
+        if (!same || warnAgain) {
+            if (!same) { announced = alert.point; firstWarnM = alert.distanceM; secondFor = null }
+            else secondFor = alert.point.id
+            (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety",
+                "camera ${alert.point.id}: ${if (same) "second" else "first"} warning at ${alert.distanceM} m (speed $speedKmh, distance now $leadM m, second at $second m)")
             AlertBell.ring(AlertBell.Kind.CAMERA)
             // The sentence after the siren (1.3 s), not over it.
             if (prefs.radarVoice) radarAnnouncement(alert, speedKmh, arabic()).let { text -> main.postDelayed({ speak(text, arabic(), radar = true) }, if (prefs.alertBell) 1_350L else 0L) }
@@ -447,7 +456,7 @@ object RoadSafetyEngine {
         if (prefs.radarChime) {
             if (!chiming) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "radar chimes from ${alert.distanceM} m")
             chiming = true
-            beeper?.update(alert.distanceM, prefs.radarLeadMeters, speedKmh)
+            beeper?.update(alert.distanceM, leadM, speedKmh)
         }
     }
 
