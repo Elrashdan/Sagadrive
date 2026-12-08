@@ -133,15 +133,28 @@ abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> 
     }
 }
 
-/** Radio, or the phone's music while it plays: cover in the bubble; tap for the buttons below it, drag to move it. */
+/**
+ * Radio, or the phone's music while it plays: cover in the bubble; tap for the buttons below it, drag to move it.
+ * [fixed] (Nayl home, owner 2026-12-08, like Android Auto): always there, showing what played last, and play resumes
+ * it (the radio's last station, or the last phone app through [openApp] when it does not wake by itself).
+ */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
-class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone: MediaSessionController?, onMoved: () -> Unit) : BubbleView(kit, onMoved) {
+class MediaBubbleView(
+    kit: CarKit,
+    private val isAr: Boolean,
+    private val phone: MediaSessionController?,
+    private val fixed: Boolean = false,
+    private val openApp: (String) -> Unit = {},
+    onMoved: () -> Unit,
+) : BubbleView(kit, onMoved) {
     private val eq = EqualizerBarsView(context)
     private val cover = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val play: ImageView
     private var radio = true
     private var phonePkg = ""
     private var hiddenPkg = ""
+    /** What played last: the radio or the phone (starts from the source the media card was left on). */
+    private var lastRadio = DashboardPrefs.current.mediaSourceRadio
     private val collapse = Runnable { open(false) }
 
     init {
@@ -159,14 +172,14 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
             when {
                 radio -> RadioEngine.togglePlay()
                 phone?.state?.value?.isPlaying == true -> phone.pause()
-                else -> phone?.play { }
+                else -> phone?.play(openApp)
             }
         }
         add(R.drawable.ic_pd_next, if (isAr) "التالي" else "Next") { if (radio) RadioEngine.next() else phone?.next() }
         add(R.drawable.ic_pd_prev, if (isAr) "السابق" else "Previous") { if (radio) RadioEngine.previous() else phone?.previous() }
         body.addView(kit.iconButton(R.drawable.ic_pd_close, 52f, Color.parseColor(Tokens.TEXT_2)) {
             open(false)
-            if (radio) RadioEngine.close() else hiddenPkg = phonePkg
+            if (!fixed) { if (radio) RadioEngine.close() else hiddenPkg = phonePkg } // fixed: only closes back into the bubble
         }.apply { contentDescription = if (isAr) "إغلاق" else "Close" }, LinearLayout.LayoutParams(kit.dp(52f), kit.dp(52f)))
 
         var dx = 0f
@@ -216,9 +229,12 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
     fun bind(r: RadioState, m: MediaPlaybackState?) {
         // Whatever is playing now: phone music that starts while the radio is paused takes the bubble.
         radio = r.sessionActive && (r.isPlaying || m?.isPlaying != true)
+        if (r.isPlaying) lastRadio = true else if (m?.isPlaying == true) lastRadio = false
+        // Fixed: with nothing running, the last source stands in (its play button resumes it).
+        if (fixed && !radio && m?.hasActiveSession != true) radio = lastRadio
         if (m != null && m.packageName != hiddenPkg) hiddenPkg = "" // another app: show it
         phonePkg = m?.packageName.orEmpty()
-        val show = radio || (m != null && m.packageName != hiddenPkg && (m.isPlaying || (visibility == View.VISIBLE && m.hasActiveSession)))
+        val show = fixed || radio || (m != null && m.packageName != hiddenPkg && (m.isPlaying || (visibility == View.VISIBLE && m.hasActiveSession)))
         if (show != (visibility == View.VISIBLE)) {
             visibility = if (show) View.VISIBLE else View.GONE
             if (!show) setOpen(false, animate = false)
@@ -230,6 +246,13 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
         if (radio) {
             val url = r.station?.logoUrl.orEmpty()
             if (cover.tag != url) LogoLoader.load(url, cover)
+        } else if (m?.albumArt == null && fixed && m?.lastPackage.orEmpty().isNotBlank()) {
+            // Nothing running: the last app's icon, like Android Auto's media card.
+            val pkg = m!!.lastPackage
+            if (cover.tag != pkg) {
+                cover.tag = pkg
+                cover.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull())
+            }
         } else if (cover.tag !== m?.albumArt || m?.albumArt == null) {
             cover.tag = m?.albumArt
             cover.setImageBitmap(m?.albumArt)

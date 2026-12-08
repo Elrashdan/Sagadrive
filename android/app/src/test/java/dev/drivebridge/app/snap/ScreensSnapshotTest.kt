@@ -288,7 +288,7 @@ class CarSnapshotTest {
         ), 30.0626, 31.3360)
         paparazzi.snapshot(settled(d))
     }
-    /** Phase 8: on the Nayl home the music is the Android Auto media bubble under the battery: none without music, then shown. */
+    /** Phase 8: on the Nayl home the music is the Android Auto media bubble under the battery, always there (owner 2026-12-08). */
     private fun naylBubble(v: android.view.View): dev.drivebridge.app.video.MediaBubbleView? {
         if (v is dev.drivebridge.app.video.MediaBubbleView) return v
         return (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { naylBubble(g.getChildAt(it)) } }
@@ -297,11 +297,24 @@ class CarSnapshotTest {
         val quiet = dash()
         setFlow(media, "_state", dev.drivebridge.app.media.MediaPlaybackState()) // another test may leave music or radio playing
         setFlow(dev.drivebridge.app.radio.RadioEngine, "_state", dev.drivebridge.app.radio.RadioState())
-        org.junit.Assert.assertEquals(android.view.View.GONE, naylBubble(settled(quiet))!!.visibility)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, naylBubble(settled(quiet))!!.visibility) // nothing ever played: still there
         val d = dash().withWeather(); setFlow(media, "_state", ytMusic())
         settled(d)
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, naylBubble(d)!!.visibility)
         paparazzi.snapshot(d)
+    }
+    /** Nothing running, YT Music played last: the bubble stays, open shows play (which resumes that app). */
+    @Test fun naylMusicLast() = nayl {
+        val d = dash().withWeather()
+        setFlow(dev.drivebridge.app.radio.RadioEngine, "_state", dev.drivebridge.app.radio.RadioState())
+        setFlow(media, "_state", dev.drivebridge.app.media.MediaPlaybackState(
+            lastPackage = "com.google.android.apps.youtube.music", lastApp = "YT Music", lastTitle = "أنت عمري", lastArtist = "أم كلثوم",
+        ))
+        settled(d)
+        val b = naylBubble(d)!!
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, b.visibility)
+        b.setOpen(true, animate = false)
+        paparazzi.snapshot(settled(d))
     }
     @Test fun naylMusicOpen() = nayl {
         val d = dash().withWeather(); setFlow(media, "_state", ytMusic())

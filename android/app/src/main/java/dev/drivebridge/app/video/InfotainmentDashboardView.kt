@@ -965,10 +965,11 @@ class InfotainmentDashboardView(
             val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             body.addView(CarSceneView(context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             panel.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-            // Music: the Android Auto media bubble, fixed under the battery ring; it opens downwards over the car.
+            // Music: the Android Auto media bubble, always under the battery ring with what played last (play resumes
+            // it); it opens downwards over the car.
             val frame = FrameLayout(context)
             frame.addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            val bubble = MediaBubbleView(kit, isAr, mediaController) { }.apply { docked = true }
+            val bubble = MediaBubbleView(kit, isAr, mediaController, fixed = true, openApp = ::openPhoneApp) { }.apply { docked = true }
             // Under the battery, top-left in every language (fixed places, owner 2026-12-08).
             frame.addView(bubble, FrameLayout.LayoutParams(bubble.size, bubble.size, Gravity.TOP or Gravity.LEFT).apply {
                 topMargin = dp(44f) // under the battery row (header padding 10 + ring 26 + 8)
