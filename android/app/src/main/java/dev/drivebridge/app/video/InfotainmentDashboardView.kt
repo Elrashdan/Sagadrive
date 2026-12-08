@@ -236,6 +236,8 @@ class InfotainmentDashboardView(
 
     // Heads-up, safety banner & global bilingual pop-up keyboard
     private lateinit var mediaCard: NowPlayingCard
+    /** Nayl home: the media bubble in the car panel (phase 8); null on the other home. */
+    private var naylMedia: MediaBubbleView? = null
     private lateinit var messageCard: MessageHeadsUpView
     private lateinit var callCard: CallCardView
     private lateinit var overspeedFrame: OverspeedFrameView
@@ -963,17 +965,28 @@ class InfotainmentDashboardView(
             val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             body.addView(CarSceneView(context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             panel.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            // Music: the Android Auto media bubble, fixed under the battery ring; it opens downwards over the car.
+            val frame = FrameLayout(context)
+            frame.addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            val bubble = MediaBubbleView(kit, isAr, mediaController) { }.apply { docked = true }
+            // Under the battery, top-left in every language (fixed places, owner 2026-12-08).
+            frame.addView(bubble, FrameLayout.LayoutParams(bubble.size, bubble.size, Gravity.TOP or Gravity.LEFT).apply {
+                topMargin = dp(44f) // under the battery row (header padding 10 + ring 26 + 8)
+                leftMargin = dp(14f) // near the edge, like the limit sign on the right (owner 2026-12-08)
+            })
+            naylMedia = bubble
+            // The road's limit in the bottom-right corner of the panel, over the road (owner 2026-12-08: not beside the speed).
+            frame.addView(header.limitSign, FrameLayout.LayoutParams(dp(64f), dp(64f), Gravity.BOTTOM or Gravity.RIGHT).apply {
+                rightMargin = dp(14f); bottomMargin = dp(14f)
+            })
             speedWidget = header // a camera covers the speed, as on the other home screen
             // Calls and messages cover the whole panel while they show (owner 2026-12-08: squeezed under the speed, the
             // message text did not show); the speed moves to the map meanwhile.
-            driveCard = panel
-            sideCol.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
-            // Phase 8 (owner: the music player on this home): one row under the map, while something can play.
-            val mapCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            mapCol.addView(mapCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-            mapCol.addView(media, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(88f)).apply { topMargin = uiScale.spacingPx })
+            driveCard = frame // an alert covers the bubble too
+            sideCol.addView(frame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+            (mapCard.layoutParams as LinearLayout.LayoutParams).apply { weight = 1.5f; leftMargin = uiScale.spacingPx; rightMargin = 0 }
             cockpitContainer.addView(sideCol)
-            cockpitContainer.addView(mapCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.5f).apply { leftMargin = uiScale.spacingPx })
+            cockpitContainer.addView(mapCard)
             widgetsColumn = sideCol
             return
         }
@@ -1007,7 +1020,6 @@ class InfotainmentDashboardView(
             },
             onSwipe = { switchSource() },
             launchers = tiles,
-            compact = nayl(),
         )
         // Under the speed, weather and trip widgets (owner 1.27.0 drawing).
         mediaCard.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.95f).apply {
@@ -2341,12 +2353,8 @@ class InfotainmentDashboardView(
             )
         }
         mediaCard.bind(content)
-        // Nayl: the row under the map is there only with something to play (the Media button opens the rest), and
-        // never under the full-screen map.
-        if (nayl()) {
-            val v = if (content.idle || mapFullscreen) View.GONE else View.VISIBLE
-            if (mediaCard.visibility != v) mediaCard.visibility = v
-        }
+        // Nayl: the same bubble as over Android Auto, under the battery (owner 2026-12-08: a fixed player made the map small).
+        naylMedia?.bind(dev.drivebridge.app.radio.RadioEngine.state.value, media)
     }
 
     private fun bindAppsDrawerIfChanged(apps: List<LaunchableApp>, isAr: Boolean) {

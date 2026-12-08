@@ -32,8 +32,6 @@ class NowPlayingCard(
     onNextSource: () -> Unit,
     private val onSwipe: () -> Unit,
     launchers: List<Launcher>,
-    /** One row (picture, title, previous / play / next) for the Nayl home, under the map (phase 8). */
-    private val compact: Boolean = false,
 ) : LinearLayout(kit.context) {
 
     class Launcher(val icon: Drawable?, val label: String, val onClick: () -> Unit)
@@ -78,10 +76,10 @@ class NowPlayingCard(
     }
 
     init {
-        orientation = if (compact) HORIZONTAL else VERTICAL
+        orientation = VERTICAL
         gravity = Gravity.CENTER_VERTICAL
         background = kit.glassBg(this, 28f, soft = true)
-        if (compact) setPadding(kit.dp(14f), kit.dp(8f), kit.dp(8f), kit.dp(8f)) else setPadding(kit.dp(5f), kit.dp(10f), kit.dp(5f), kit.dp(6f))
+        setPadding(kit.dp(5f), kit.dp(10f), kit.dp(5f), kit.dp(6f))
 
         val top = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(FrameLayout(context).apply {
@@ -101,10 +99,9 @@ class NowPlayingCard(
             }
         }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         detail.setOnClickListener { onNextSource() }
-        if (compact) addView(top, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        else addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(kit.dp(9f), 0, kit.dp(9f), 0) })
+        addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(kit.dp(9f), 0, kit.dp(9f), 0) })
 
-        if (!compact) addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(5f)).apply { setMargins(kit.dp(9f), kit.dp(6f), kit.dp(9f), 0) })
+        addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(5f)).apply { setMargins(kit.dp(9f), kit.dp(6f), kit.dp(9f), 0) })
 
         // The whole cell is the target, not only the picture in it.
         fun cell(parent: LinearLayout, v: View, w: Float, label: String, onClick: () -> Unit) =
@@ -113,35 +110,30 @@ class NowPlayingCard(
                 addView(v, FrameLayout.LayoutParams(kit.dp(w), kit.dp(w), Gravity.CENTER))
                 contentDescription = label
                 setOnClickListener { onClick() }
-            }, if (compact) LayoutParams(kit.dp(64f), LayoutParams.MATCH_PARENT) else LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         fun picture(res: Int, w: Float, tint: Int = Color.WHITE, fill: Int = Color.TRANSPARENT) = kit.iconButton(res, w, tint, fill) { }.apply { setOnClickListener(null); isClickable = false }
         fun volumeKey(res: Int, label: String, raise: Boolean) = transport.addView(FrameLayout(context).apply {
             addView(ImageView(context).apply { setImageResource(res); setColorFilter(Color.parseColor("#C4CBD6")) }, FrameLayout.LayoutParams(kit.dp(28f), kit.dp(28f), Gravity.CENTER))
             contentDescription = label
             repeatWhileHeld { volume(raise) }
         }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-        if (!compact) volumeKey(R.drawable.ic_pd_vol_down, if (isAr) "خفض الصوت" else "Volume down", false) // the Nayl bar has its own
+        volumeKey(R.drawable.ic_pd_vol_down, if (isAr) "خفض الصوت" else "Volume down", false)
         cell(transport, picture(R.drawable.ic_pd_prev, 48f).bigIcon(), 48f, if (isAr) "السابق" else "Previous", onPrevious)
         play = picture(R.drawable.ic_pd_play, 50f, Color.BLACK, Color.parseColor("#E8ECF2"))
         cell(transport, play, 50f, if (isAr) "تشغيل أو إيقاف" else "Play or pause", onPlayPause)
         cell(transport, picture(R.drawable.ic_pd_next, 48f).bigIcon(), 48f, if (isAr) "التالي" else "Next", onNext)
-        if (!compact) volumeKey(R.drawable.ic_pd_vol_up, if (isAr) "رفع الصوت" else "Volume up", true)
-        if (compact) {
-            addView(transport, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply { marginStart = kit.dp(8f) })
-            repeat(2) { dots.addView(View(context)) } // bind() colours them; not shown in one row
-        } else {
-            addView(transport, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(62f)).apply { topMargin = kit.dp(4f) })
+        volumeKey(R.drawable.ic_pd_vol_up, if (isAr) "رفع الصوت" else "Volume up", true)
+        addView(transport, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(62f)).apply { topMargin = kit.dp(4f) })
 
-            launchers.forEach { l ->
-                cell(shortcuts, ImageView(context).apply {
-                    setImageDrawable(l.icon)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                }, 50f, l.label) { l.onClick() }
-            }
-            addView(shortcuts, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(62f)).apply { topMargin = kit.dp(4f) })
-            repeat(2) { dots.addView(View(context), LayoutParams(kit.dp(8f), kit.dp(8f)).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) }) }
-            addView(dots, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(14f)))
+        launchers.forEach { l ->
+            cell(shortcuts, ImageView(context).apply {
+                setImageDrawable(l.icon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, 50f, l.label) { l.onClick() }
         }
+        addView(shortcuts, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(62f)).apply { topMargin = kit.dp(4f) })
+        repeat(2) { dots.addView(View(context), LayoutParams(kit.dp(8f), kit.dp(8f)).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) }) }
+        addView(dots, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(14f)))
     }
 
     /** A sideways swipe anywhere on the card changes the source; the button under the finger is let go. */

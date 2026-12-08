@@ -288,18 +288,32 @@ class CarSnapshotTest {
         ), 30.0626, 31.3360)
         paparazzi.snapshot(settled(d))
     }
-    /** Phase 8: the Nayl home has the music player (one row under the map) while something plays, and none without. */
+    /** Phase 8: on the Nayl home the music is the Android Auto media bubble under the battery: none without music, then shown. */
+    private fun naylBubble(v: android.view.View): dev.drivebridge.app.video.MediaBubbleView? {
+        if (v is dev.drivebridge.app.video.MediaBubbleView) return v
+        return (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { naylBubble(g.getChildAt(it)) } }
+    }
     @Test fun naylMusicHome() = nayl {
-        fun playShown(v: android.view.View): Boolean {
-            fun shown(x: android.view.View): Boolean = x.visibility == android.view.View.VISIBLE && ((x.parent as? android.view.View)?.let(::shown) ?: true)
-            if (v.contentDescription == "تشغيل أو إيقاف" && shown(v)) return true
-            return (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).any { playShown(g.getChildAt(it)) } } ?: false
-        }
-        org.junit.Assert.assertFalse(playShown(settled(dash())))
-        val d = dash(); setFlow(media, "_state", ytMusic())
+        val quiet = dash()
+        setFlow(media, "_state", dev.drivebridge.app.media.MediaPlaybackState()) // another test may leave music or radio playing
+        setFlow(dev.drivebridge.app.radio.RadioEngine, "_state", dev.drivebridge.app.radio.RadioState())
+        org.junit.Assert.assertEquals(android.view.View.GONE, naylBubble(settled(quiet))!!.visibility)
+        val d = dash().withWeather(); setFlow(media, "_state", ytMusic())
         settled(d)
-        org.junit.Assert.assertTrue(playShown(d))
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, naylBubble(d)!!.visibility)
         paparazzi.snapshot(d)
+    }
+    @Test fun naylMusicOpen() = nayl {
+        val d = dash().withWeather(); setFlow(media, "_state", ytMusic())
+        settled(d)
+        naylBubble(d)!!.setOpen(true, animate = false)
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun naylMusicOpenEnglish() = nayl {
+        val d = dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather(); setFlow(media, "_state", ytMusic())
+        settled(d)
+        naylBubble(d)!!.setOpen(true, animate = false)
+        paparazzi.snapshot(settled(d))
     }
     @Test fun naylNight() = nayl { val d = dash(); syncAll(d); d.applyNight(true); paparazzi.snapshot(settled(d)) }
     @Test fun naylLargestText() = nayl {

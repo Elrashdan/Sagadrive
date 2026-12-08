@@ -355,7 +355,8 @@ class CarSceneView(context: Context) : View(context) {
 class NaylSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
     private val status = kit.text("", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
     private val battery = BatteryRingView(context)
-    private val sign = SpeedLimitBadgeView(context)
+    /** The road's limit: not in this header, the dashboard puts it in the panel's bottom-right corner (owner 2026-12-08). */
+    val limitSign = SpeedLimitBadgeView(context)
     private val speed = kit.fitNumber(kit.text("0", 60f, Color.WHITE, bold = true)).apply {
         gravity = Gravity.CENTER
         includeFontPadding = false
@@ -367,20 +368,19 @@ class NaylSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : Line
     init {
         orientation = VERTICAL
         setPadding(kit.dp(16f), kit.dp(10f), kit.dp(16f), kit.dp(4f))
-        val top = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(status, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(battery, LayoutParams(kit.dp(84f), kit.dp(26f)).apply { marginStart = kit.dp(10f) })
+        // Battery top-left in every language (owner 2026-12-08: battery, music bubble and limit sign keep fixed places);
+        // the drive line beside it is right-aligned.
+        val top = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        top.addView(battery, LayoutParams(kit.dp(84f), kit.dp(26f)))
+        top.addView(status.apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = kit.dp(10f) })
         addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val mid = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
-        mid.addView(sign, LayoutParams(kit.dp(52f), kit.dp(52f)).apply { marginEnd = kit.dp(16f) })
         mid.addView(LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER
             addView(speed)
             addView(unit)
         })
-        // Balance the sign so the speed sits in the middle of the panel.
-        mid.addView(View(context), LayoutParams(kit.dp(68f), 1))
         addView(mid, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         speed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 60f)
     }
@@ -392,10 +392,10 @@ class NaylSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : Line
         // In Arabic the unit is Arabic too, as on every other speed card (it showed "km/h").
         val u = if (!isAr) unitLabel else if (unitLabel == "mph") "ميل/س" else "كم/س"
         if (unit.text.toString() != u) unit.text = u
-        sign.visibility = if (limit == null) View.INVISIBLE else View.VISIBLE
-        sign.limitKmh = limit
-        sign.overLimit = over
-        sign.estimated = estimated
+        limitSign.visibility = if (limit == null) View.INVISIBLE else View.VISIBLE
+        limitSign.limitKmh = limit
+        limitSign.overLimit = over
+        limitSign.estimated = estimated
         if (status.text.toString() != line.toString()) status.text = line
         battery.percent = batteryPct
         battery.visibility = if (batteryPct >= 0) View.VISIBLE else View.INVISIBLE
