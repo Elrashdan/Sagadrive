@@ -156,6 +156,7 @@ class MessageHeadsUpView(
     private var renderedKey: String? = null
     private var hideAt = 0L
     private var pausedAt = 0L
+    private var leaving = false
 
     init {
         orientation = VERTICAL
@@ -164,7 +165,7 @@ class MessageHeadsUpView(
         sender.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         body.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         arrange()
-        swipeToDismiss(onTap = { if (renderedKey?.startsWith(REPLY) != true) { NotificationBridge.clearHeadsUp(); onOpen() } }) { close() }
+        swipeToDismiss(onTap = { if (renderedKey?.startsWith(REPLY) != true) { NotificationBridge.clearHeadsUp(); onOpen() } }) { visibility = View.GONE; close() } // thrown away: no slide back
     }
 
     fun setWide(on: Boolean) {
@@ -179,8 +180,11 @@ class MessageHeadsUpView(
         removeAllViews()
         if (!wide) {
             setPadding(kit.dp(14f), kit.dp(12f), kit.dp(14f), kit.dp(12f))
+            // Phase 7: the card has the whole car panel now; the text is big enough to read at a glance.
+            sender.textSize = 22f
+            body.textSize = 22f
             sender.maxLines = 2
-            body.maxLines = 4
+            body.maxLines = 7
             addView(LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -193,6 +197,8 @@ class MessageHeadsUpView(
             addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(64f)))
         } else {
             setPadding(kit.dp(14f), kit.dp(8f), kit.dp(10f), kit.dp(6f))
+            sender.textSize = 20f
+            body.textSize = 18f
             sender.maxLines = 1
             body.maxLines = 2
             addView(LinearLayout(context).apply {
@@ -238,8 +244,7 @@ class MessageHeadsUpView(
         }
         if (n != null && now >= hideAt) NotificationBridge.clearHeadsUp()
         if (n == null || now >= hideAt) {
-            visibility = View.GONE
-            renderedKey = null
+            leave()
             return
         }
         if (renderedKey != key) renderMessage(n, key)
@@ -252,20 +257,35 @@ class MessageHeadsUpView(
         val now = System.currentTimeMillis()
         if (keepTime && visibility == View.VISIBLE) pausedAt = now
         if (!keepTime) pausedAt = 0L
+        if (leaving) { animate().cancel(); leaving = false; translationX = 0f; alpha = 1f }
         visibility = View.GONE
         renderedKey = null
     }
 
     private fun show() {
+        if (leaving) { animate().cancel(); leaving = false; translationX = 0f; alpha = 1f }
         if (visibility == View.VISIBLE) return
         visibility = View.VISIBLE
         translationX = 0f
         if (wide || !Motion.enabled) return // the bar slides in with the screen (InfotainmentDashboardView.showBar)
+        // Phase 7: slides in from the left, over the car panel (which is on the driver's side, the left).
+        translationX = -slide()
         alpha = 0f
-        scaleX = 0.94f
-        scaleY = 0.94f
-        animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(Motion.spring).start()
+        animate().translationX(0f).alpha(1f).setDuration(Motion.ARRIVE_MS).setInterpolator(Motion.easeOut).start()
     }
+
+    /** Time is up or the message was cleared: slides back out to the left, then is gone. */
+    private fun leave() {
+        renderedKey = null
+        if (visibility != View.VISIBLE || leaving) return
+        if (wide || !Motion.enabled) { visibility = View.GONE; return }
+        leaving = true
+        animate().translationX(-slide()).alpha(0f).setDuration(Motion.LEAVE_MS).setInterpolator(Motion.easeIn).withEndAction {
+            if (leaving) { leaving = false; visibility = View.GONE; translationX = 0f; alpha = 1f }
+        }.start()
+    }
+
+    private fun slide() = maxOf(width, layoutParams?.width ?: 0, kit.dp(300f)).toFloat()
 
     private fun renderReply(r: ReplyState, key: String) {
         renderedKey = key
