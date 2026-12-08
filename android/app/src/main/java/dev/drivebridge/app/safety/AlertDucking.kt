@@ -48,7 +48,31 @@ object AlertDucking {
     fun init(ctx: Context) {
         audio = ctx.getSystemService(AudioManager::class.java)
         app = ctx.applicationContext as? dev.drivebridge.app.DriveBridgeApp
+        btOut = bluetoothOutputPresent()
+        runCatching {
+            audio?.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) { btOut = bluetoothOutputPresent(); if (btOut) btSeen = true }
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) { btOut = bluetoothOutputPresent() }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
     }
+
+    @Volatile private var btOut = true
+    @Volatile private var btSeen = false
+
+    /**
+     * True while the car's Bluetooth is gone after it was there during this link: then our sounds and Android Auto's
+     * wait instead of playing from the phone. Owner 2026-12-08: the head unit drops its Bluetooth ~7 s when the hand
+     * brake goes up or the reverse camera shows (log 23:27:17–25, three times), and the sound jumped to the phone.
+     * A car with no Bluetooth audio at all never holds (btSeen stays false).
+     */
+    fun holdForCar(): Boolean {
+        if (btOut) btSeen = true
+        return btSeen && !btOut
+    }
+
+    /** The car link ended: the next link starts without the "seen" mark. */
+    fun linkEnded() { btSeen = false }
 
     /**
      * True while an Android Auto session runs: then the phone's music reaches the car through our own Android Auto

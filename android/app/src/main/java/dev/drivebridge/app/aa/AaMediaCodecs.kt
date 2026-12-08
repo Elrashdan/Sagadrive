@@ -150,6 +150,12 @@ class AaAudioPlayer(
     fun writePcm(channelId: Int, pcmData: ByteArray) {
         if (pcmData.isEmpty()) return
         val track = tracks.getOrPut(channelId) { createTrackForChannel(channelId) ?: return }
+        // The car's Bluetooth dropped (hand brake, reverse camera): drop Android Auto's sound rather than play it from
+        // the phone (owner 2026-12-08); it plays to the car again as soon as Bluetooth is back.
+        if (currentRoute == AudioRoute.BLUETOOTH_OR_SPEAKER && dev.drivebridge.app.safety.AlertDucking.holdForCar()) {
+            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) runCatching { track.pause(); track.flush() }
+            return
+        }
         runCatching {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 track.play()

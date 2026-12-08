@@ -19,7 +19,14 @@ object CarAudioKeepAlive {
     const val RATE = 24_000
     private const val CHUNK = RATE / 50 // 20 ms
 
-    private class Sound(val pcm: ShortArray, val volume: Float, val done: (() -> Unit)?) { var at = 0 }
+    private class Sound(val pcm: ShortArray, val volume: Float, val done: (() -> Unit)?) {
+        var at = 0
+        val queuedAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    /** A sentence waiting for the car's Bluetooth is still worth saying for this long; older ones are dropped. */
+    private const val HOLD_KEEP_MS = 10_000L
+    @Volatile private var held = false
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val sounds = ArrayList<Sound>()
@@ -66,6 +73,8 @@ object CarAudioKeepAlive {
             while (track === t) {
                 if (n++ % 25 == 0) followCall(t, log) // every 0.5 s
                 if (inCall) { n = 0; Thread.sleep(500); continue }
+                followCar(t, log)
+                if (held) { Thread.sleep(100); continue }
                 mix(out)
                 if (t.write(out, 0, out.size) < 0) break // released
             }
@@ -92,6 +101,22 @@ object CarAudioKeepAlive {
         main.post { log(if (call) "call: car player paused" else "call over: car player back") }
     }
 
+    /** Car Bluetooth gone mid-link: pause (nothing from the phone speaker); back: pin to it again and say what is still fresh. */
+    private fun followCar(t: AudioTrack, log: (String) -> Unit) {
+        val hold = AlertDucking.holdForCar()
+        if (hold == held) return
+        held = hold
+        if (hold) runCatching { t.pause(); t.flush() }
+        else {
+            val now = android.os.SystemClock.uptimeMillis()
+            val stale = synchronized(sounds) { sounds.filter { it.at == 0 && now - it.queuedAt > HOLD_KEEP_MS }.also { sounds.removeAll(it.toSet()) } }
+            stale.forEach { s -> s.done?.let { main.post(it) } }
+            AlertDucking.pin(t)
+            runCatching { t.play() }
+        }
+        main.post { log(if (hold) "car Bluetooth gone: our sounds wait for it" else "car Bluetooth back: our sounds play again") }
+    }
+
     private fun finishAll() {
         val left = synchronized(sounds) { sounds.toList().also { sounds.clear() } }
         left.forEach { s -> s.done?.let { main.post(it) } }
@@ -101,6 +126,8 @@ object CarAudioKeepAlive {
         val t = track ?: return
         track = null
         inCall = false
+        held = false
+        AlertDucking.linkEnded()
         lastRoute = null
         if (relaying) { relaying = false; main.post { dev.drivebridge.app.calls.CallToCar.stop() } }
         runCatching { t.pause(); t.flush() }
@@ -112,6 +139,8 @@ object CarAudioKeepAlive {
     fun play(pcm: ShortArray, rate: Int, volume: Float = 1f, done: (() -> Unit)? = null): Any? {
         if (track == null) return null
         if (inCall) { done?.let { main.post(it) }; return Unit }
+        // Car Bluetooth gone: chimes and the bell (no done) are dropped, a sentence waits (up to HOLD_KEEP_MS).
+        if (held && done == null) return Unit
         val s = Sound(resample(pcm, rate, RATE), volume, done)
         synchronized(sounds) { sounds += s }
         return s
