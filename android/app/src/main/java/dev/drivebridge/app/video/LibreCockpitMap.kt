@@ -106,7 +106,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
             .rotateGesturesEnabled(false)
             .tiltGesturesEnabled(false)
         mapView = MapView(context, options)
-        mapView.setMaximumFps(24) // the car screen shows 30; smoother only heats the phone
+        mapView.setMaximumFps(30) // = the encoder rate; 24 into a 30 fps stream stuttered (a repeated frame every 4)
         addView(mapView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(offlineNote, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
         mapView.onCreate(null)
