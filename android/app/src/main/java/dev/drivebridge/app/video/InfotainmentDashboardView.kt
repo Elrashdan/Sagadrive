@@ -192,7 +192,6 @@ class InfotainmentDashboardView(
     /** The speed widget at the top of [driveCard]: a camera alert covers only this (owner 2026-12-07). */
     private lateinit var speedWidget: View
     private var teslaHeader: TeslaSpeedHeader? = null
-    private var teslaInfo: View? = null
     private val drivePlace = android.graphics.Rect() // the drive card's last place on the home screen
     private var reply: ReplyState? = null
     private var controlsShownUntil = 0L
@@ -960,14 +959,11 @@ class InfotainmentDashboardView(
             val header = TeslaSpeedHeader(kit, isAr)
             teslaHeader = header
             panel.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            // The car and the next turn under the speed: calls and messages cover this part only, so the speed and the
-            // road's limit stay where they always are (owner 2026-12-07: everything in its fixed place).
+            // Only the car under the speed: calls and messages cover this part only, so the speed and the road's limit
+            // stay where they always are (owner 2026-12-07). Phase 6: no route or turn on the car; the turn is on the map.
             val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             body.addView(CarSceneView(context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-            status.setPadding(dp(8f), 0, dp(8f), dp(8f))
-            body.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96f)))
             panel.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-            teslaInfo = status // only the next turn shows here (weather is in the bottom bar)
             speedWidget = header // a camera covers the speed, as on the other home screen
             driveCard = body
             sideCol.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
@@ -1497,7 +1493,7 @@ class InfotainmentDashboardView(
         val turning = sideTurn.visibility == View.VISIBLE
         infoStats.visibility = if (turning) View.INVISIBLE else View.VISIBLE
         turnCard.visibility = if (turning) View.VISIBLE else View.INVISIBLE
-        if (!mapFullscreen) navBanner.visibility = View.GONE // the side widget shows the turn
+        if (!mapFullscreen && !tesla()) navBanner.visibility = View.GONE // the side widget shows the turn (Tesla: none, so the map does)
         navBar.bind(nav)
         routeChoices.bind(nav)
         val choosing = routeChoices.visibility == View.VISIBLE
@@ -2086,10 +2082,6 @@ class InfotainmentDashboardView(
         liveMapView.updateLocation(dev.drivebridge.app.safety.RoadSafetyEngine.onRoad(telemetry), isAr)
         bindMapCameras(telemetry.latitude, telemetry.longitude)
         bindNavigation()
-        teslaInfo?.let { info ->
-            val v = if (turnCard.visibility == View.VISIBLE) View.VISIBLE else View.GONE
-            if (info.visibility != v) info.visibility = v
-        }
         waitingFor?.let { home ->
             if (telemetry.latitude != null) {
                 waitingFor = null

@@ -252,7 +252,21 @@ class CarSnapshotTest {
     }
     @Test fun teslaIncomingCall() = tesla { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) }
     @Test fun teslaNewMessage() = tesla { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) }
-    @Test fun teslaNavigating() = tesla { withNav(driving) { paparazzi.snapshot(settled(dash().withWeather())) } }
+    /** Phase 6: while navigating, the car panel shows only the car; the one turn banner on screen is the map's. */
+    @Test fun teslaNavigating() = tesla {
+        withNav(driving) {
+            val d = settled(dash().withWeather())
+            fun shown(v: android.view.View): Boolean = v.visibility == android.view.View.VISIBLE && ((v.parent as? android.view.View)?.let(::shown) ?: true)
+            val banners = mutableListOf<android.view.View>()
+            fun walk(v: android.view.View) {
+                if (v is dev.drivebridge.app.video.NavBannerView && shown(v)) banners += v
+                (v as? android.view.ViewGroup)?.let { g -> for (i in 0 until g.childCount) walk(g.getChildAt(i)) }
+            }
+            walk(d)
+            org.junit.Assert.assertEquals(1, banners.size)
+            paparazzi.snapshot(d)
+        }
+    }
     @Test fun teslaNavigatingMessage() = tesla { withNav(driving) { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) } }
     @Test fun teslaNavigatingCall() = tesla { withNav(driving) { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) } }
     @Test fun teslaOverspeed() = tesla {
