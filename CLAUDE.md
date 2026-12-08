@@ -37,7 +37,7 @@ STOREPW=... KEYPW=... java -jar "$BT/lib/apksigner.jar" sign --ks ../signing/pro
 ```
 Read the values from `signing/keystore.properties` into env vars; don't echo them.
 - Use the **debug** variant only if `ui-tooling` is downloaded; release is what we ship and test.
-- Bump `versionCode` / `versionName` in `android/app/build.gradle.kts` every release (now 77 / 1.29.3-beta).
+- Bump `versionCode` / `versionName` in `android/app/build.gradle.kts` every release (now 78 / 1.29.4-beta).
 - Windows gotchas: keep the clone at a **short path** (e.g. `C:\dev\Sagadrive`) — long paths broke
   git/python before (`git config core.longpaths true` helps). Python needs `< /dev/null` in Git Bash.
 - JDK 17–21, Android SDK 36 (compile/target) + SDK 35 (unit tests: Paparazzi 1.3.5 cannot render 36, see the end of `app/build.gradle.kts`), build-tools 35.0.0. Gradle 8.9 via the wrapper.
