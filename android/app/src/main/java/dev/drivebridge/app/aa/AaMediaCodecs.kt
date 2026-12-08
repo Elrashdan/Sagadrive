@@ -72,9 +72,9 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
         }, "aa-video-drain").apply { start() }
     }
 
-    @Synchronized
     private var dropped = 0
 
+    @Synchronized
     fun decodeFrame(data: ByteArray, presentationTimeUs: Long, isCodecConfig: Boolean = false) {
         val decoder = codec ?: return
         if (!configured || data.isEmpty()) return
