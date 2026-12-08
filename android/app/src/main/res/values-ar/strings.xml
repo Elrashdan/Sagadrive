@@ -158,6 +158,4 @@
     <string name="label_height">الارتفاع</string>
     <string name="label_aa_host">عنوان Android Auto</string>
     <string name="label_tls_role">دور TLS</string>
-    <string name="speaker_press_label">Dashvia: سبيكر المكالمة</string>
-    <string name="speaker_press_desc">تضغط زر «مكبر الصوت» في شاشة المكالمة على هاتفك عندما تضغط زر السبيكر على شاشة السيارة. إذا كان الهاتف مقفلًا تفتح إشعار المكالمة لتجد الزر ثم تغلقه. لا تقرأ أي شيء آخر ولا ترسل شيئًا خارج الهاتف. الخدمة اختيارية، والتطبيق يعمل بدونها.</string>
 </resources>

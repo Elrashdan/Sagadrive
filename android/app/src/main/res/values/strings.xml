@@ -158,6 +158,4 @@
     <string name="label_height">Height</string>
     <string name="label_aa_host">Android Auto host</string>
     <string name="label_tls_role">TLS role</string>
-    <string name="speaker_press_label">Dashvia: call speaker</string>
-    <string name="speaker_press_desc">Presses the Speaker button on your phone\'s call screen when you tap the speaker button on the car screen. When the phone is locked it opens the call notification to find that button, then closes it. It reads nothing else and sends nothing off the phone. Optional: the app works without it.</string>
 </resources>

@@ -152,9 +152,13 @@ object CallControl {
         runCatching { a.isSpeakerphoneOn = on }
         if (speakerOn(context) == on) return true
         if (send(context, call.speaker)) return true // a toggle of its own: only when the others did nothing
-        // Android 12+ refuses both above for a SIM call (only the phone app may): press its button instead.
+        // Android 12+ refuses both above for a SIM call (only the phone app may). The Accessibility service that pressed
+        // its button made banking apps (InstaPay) refuse to run (owner 2026-12-08), so it is gone: open the phone's own
+        // call screen, where the driver's passenger (or the driver, parked) presses Speaker. Returns false: not switched.
         val log = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger
-        return dev.drivebridge.app.calls.SpeakerPressService.press(call.open) { log?.i("Call", it) }
+        val opened = send(context, call.open)
+        log?.i("Call", "speaker: phone refused the switch; opened its call screen = $opened")
+        return false
     }
 
     /** The car's speakers for the call: the Shizuku test of 1.23 (car calls off, the app plays the caller). */

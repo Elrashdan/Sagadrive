@@ -413,7 +413,7 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
                 val want = !CallControl.speakerShown(context)
                 val ok = CallControl.setSpeaker(context, call, want)
                 (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Call", "speaker ${if (want) "on" else "off"}: ok=$ok, now ${CallControl.speakerOn(context)}")
-                if (!ok) onBanner(t("فعّل «Dashvia: سبيكر المكالمة» في إمكانية الوصول بالهاتف", "Turn on \u201cDashvia: call speaker\u201d in the phone's Accessibility"))
+                if (!ok) onBanner(t("فُتحت شاشة المكالمة على الهاتف: اضغط مكبر الصوت هناك", "The call screen is open on the phone: press Speaker there"))
                 shown = null // rebuilt on the next bind: lit at once with the choice...
                 postDelayed({ shown = null }, 4_200) // ...then with the phone's real state
             }
