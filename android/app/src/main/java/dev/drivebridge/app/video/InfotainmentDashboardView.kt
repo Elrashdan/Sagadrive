@@ -959,13 +959,14 @@ class InfotainmentDashboardView(
             val header = TeslaSpeedHeader(kit, isAr)
             teslaHeader = header
             panel.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            // Only the car under the speed: calls and messages cover this part only, so the speed and the road's limit
-            // stay where they always are (owner 2026-12-07). Phase 6: no route or turn on the car; the turn is on the map.
+            // Only the car under the speed (phase 6: no route or turn on the car; the turn is on the map).
             val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             body.addView(CarSceneView(context), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             panel.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             speedWidget = header // a camera covers the speed, as on the other home screen
-            driveCard = body
+            // Calls and messages cover the whole panel while they show (owner 2026-12-08: squeezed under the speed, the
+            // message text did not show); the speed moves to the map meanwhile.
+            driveCard = panel
             sideCol.addView(panel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
             (mapCard.layoutParams as LinearLayout.LayoutParams).apply { weight = 1.5f; leftMargin = uiScale.spacingPx; rightMargin = 0 }
             cockpitContainer.addView(sideCol)
@@ -2182,8 +2183,8 @@ class InfotainmentDashboardView(
         driveCard.visibility = if (card != null && here && !small) INVISIBLE else VISIBLE
         speedWidget.visibility = if (card != null && here && small) INVISIBLE else VISIBLE
         // The speed is shown once: in the drive card, or on the map while that card is covered or hidden.
-        // Tesla-like: the speed never leaves the car panel (an alert covers only the car), so no second one on the map.
-        speedPill.visibility = if ((card != null && !tesla()) || mapFullscreen) VISIBLE else GONE
+        // Tesla-like: a camera card shows the speed itself, so the map pill is only for calls and messages.
+        speedPill.visibility = if ((card != null && !(tesla() && small)) || mapFullscreen) VISIBLE else GONE
         if (card != null && here) placeAlertCard(card)
         if (card != null && !here) showBar(card) else hideBar()
     }
