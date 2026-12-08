@@ -64,12 +64,48 @@ class CarSceneView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         if (width == 0) return
-        val kmh = RoadSafetyEngine.state.value.speedKmh
+        val st = RoadSafetyEngine.state.value
+        val kmh = st.speedKmh
         val first = lastMs == 0L
+        val dt = if (first) 1_000f else (android.os.SystemClock.uptimeMillis() - lastMs).toFloat()
+        // Phase 5: the car grows with speed (up to +25 % at 140 km/h) and the road glows red over the limit; both ease.
+        carScale += (scaleFor(kmh) - carScale) * minOf(1f, dt / 500f)
+        glow += ((if (st.overLimit) 1f else 0f) - glow) * minOf(1f, dt / 450f)
         drawRoad(c)
-        car?.let { c.drawBitmap(it, 0f, 0f, null) }
+        drawGlow(c)
+        c.save()
+        c.scale(carScale, carScale, cx, height * 0.92f) // around where the car's back meets the road
+        car?.let { c.drawBitmap(it, 0f, 0f, smooth) }
         drawTrail(c, kmh, first)
-        if ((kmh > 0 || trailM > 0.05f) && isShown) postInvalidateDelayed(33L) else lastMs = 0L
+        c.restore()
+        val settling = abs(carScale - scaleFor(kmh)) > 0.002f || (glow > 0.01f && glow < 0.99f)
+        if ((kmh > 0 || trailM > 0.05f || settling || st.overLimit) && isShown) postInvalidateDelayed(33L) else lastMs = 0L
+    }
+
+    private var carScale = 1f
+    private val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG) // the car is scaled up: no jagged edges
+    private var glow = 0f
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Red light on the road under and around the car, [glow] 0..1. */
+    private fun drawGlow(c: Canvas) {
+        if (glow < 0.01f) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val a = (glow * 150).toInt()
+        glowPaint.shader = LinearGradient(0f, h, 0f, horizon + h * 0.15f, Color.argb(a, 255, 59, 48), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawRect(0f, horizon, w, h, glowPaint)
+        glowPaint.shader = RadialGradient(cx, h * 0.85f, w * 0.45f, Color.argb((a * 0.8f).toInt(), 255, 69, 58), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawRect(0f, horizon, w, h, glowPaint)
+        glowPaint.shader = null
+    }
+
+    companion object {
+        /** 1.0 parked, 1.25 at 140 km/h and above, smooth in between. */
+        fun scaleFor(kmh: Int): Float {
+            val k = (kmh / 140f).coerceIn(0f, 1f)
+            return 1f + 0.25f * k * k * (3f - 2f * k)
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -317,9 +353,9 @@ class CarSceneView(context: Context) : View(context) {
 @SuppressLint("ViewConstructor")
 class TeslaSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
     private val status = kit.text("", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-    private val battery = BatteryBarView(context)
+    private val battery = BatteryRingView(context)
     private val sign = SpeedLimitBadgeView(context)
-    private val speed = kit.text("0", 60f, Color.WHITE, bold = true).apply {
+    private val speed = kit.fitNumber(kit.text("0", 60f, Color.WHITE, bold = true)).apply {
         gravity = Gravity.CENTER
         includeFontPadding = false
         textDirection = View.TEXT_DIRECTION_LTR
@@ -332,7 +368,7 @@ class TeslaSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : Lin
         setPadding(kit.dp(16f), kit.dp(10f), kit.dp(16f), kit.dp(4f))
         val top = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(status, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(battery, LayoutParams(kit.dp(64f), kit.dp(20f)))
+        top.addView(battery, LayoutParams(kit.dp(84f), kit.dp(26f)).apply { marginStart = kit.dp(10f) })
         addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val mid = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
         mid.addView(sign, LayoutParams(kit.dp(52f), kit.dp(52f)).apply { marginEnd = kit.dp(16f) })
