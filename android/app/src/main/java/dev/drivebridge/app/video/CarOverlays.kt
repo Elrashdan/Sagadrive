@@ -63,7 +63,7 @@ class RadarCardView(private val kit: CarKit, private val isAr: Boolean) : Linear
         textDirection = if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
     }
     private val sign = SpeedLimitBadgeView(context)
-    private val speed = kit.text("", 34f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
+    private val speed = kit.fitNumber(kit.text("", 34f, Color.WHITE, bold = true)).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
     private val glow = EdgeGlow(kit.dpF(3f))
     private val head = LinearLayout(context).apply {
         gravity = Gravity.CENTER
@@ -185,7 +185,7 @@ class AaOverlayLayer(context: Context, isAr: Boolean, scale: CarScreenGeometry.D
     private val call: CallBubbleView = CallBubbleView(kit, isAr) { updateRects() }
 
     // Fixed column under the dashboard button: speed, the road's limit, then the camera bubble.
-    private val speed = kit.text("0", 24f, Color.WHITE, bold = true).apply {
+    private val speed = kit.fitNumber(kit.text("0", 24f, Color.WHITE, bold = true)).apply {
         gravity = Gravity.CENTER
         textDirection = View.TEXT_DIRECTION_LTR
         background = kit.rounded(Color.BLACK, BubbleView.SIZE_DP / 2, Color.argb(70, 255, 255, 255))

@@ -50,7 +50,7 @@ class AaSideStripView(context: Context, private val isAr: Boolean, scale: CarScr
     private val call: CallBubbleView = CallBubbleView(kit, isAr) { }.apply { docked = true }
     private val bubble = kit.dp(BubbleView.SIZE_DP)
 
-    private val speed = kit.text("0", 24f, Color.WHITE, bold = true).apply {
+    private val speed = kit.fitNumber(kit.text("0", 24f, Color.WHITE, bold = true)).apply {
         gravity = Gravity.CENTER
         textDirection = View.TEXT_DIRECTION_LTR
         background = kit.rounded(Color.BLACK, BubbleView.SIZE_DP / 2, Color.argb(70, 255, 255, 255))

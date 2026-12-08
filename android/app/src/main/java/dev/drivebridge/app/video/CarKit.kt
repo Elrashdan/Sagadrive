@@ -143,6 +143,12 @@ class CarKit(
             ellipsize = TextUtils.TruncateAt.END
         }
 
+    /** A number that must never end in "…" (owner, phase 5: the speed showed "1…" at 100+): it shrinks to its box instead. */
+    fun fitNumber(tv: TextView): TextView = tv.apply {
+        ellipsize = null
+        (this as? CarText)?.fitFrom = textSize
+    }
+
     fun secondary(value: CharSequence, sp: Float = 16f, lines: Int = 2) = text(value, sp, Color.parseColor(Tokens.TEXT_2), lines = lines)
 
     /** Pill button. [filled] = accent fill (primary action), otherwise glass-grey. */
@@ -338,10 +344,20 @@ object LogoLoader {
  * otherwise placed) text keeps its gravity.
  */
 class CarText(context: Context) : TextView(context) {
+    /** Set by [CarKit.fitNumber]: the largest text size (px); the text shrinks below it to fit the width it is given. */
+    var fitFrom = 0f
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val h = gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK
         val want = if (h == Gravity.START) View.TEXT_ALIGNMENT_VIEW_START else View.TEXT_ALIGNMENT_GRAVITY
         if (textAlignment != want) textAlignment = want
+        if (fitFrom > 0f) {
+            val room = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
+            val probe = android.graphics.Paint(paint).apply { textSize = fitFrom }
+            val need = probe.measureText(text.toString())
+            val size = if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && room > 0 && need > room) fitFrom * room / need * 0.97f else fitFrom
+            if (kotlin.math.abs(textSize - size) > 0.5f) setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+        }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }
