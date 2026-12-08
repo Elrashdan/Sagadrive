@@ -131,7 +131,8 @@ class CarSceneView(context: Context) : View(context) {
     private fun drawRoad(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        fill.shader = LinearGradient(0f, 0f, 0f, h, Color.parseColor("#0D0E10"), Color.parseColor("#26282D"), Shader.TileMode.CLAMP)
+        // Phase 7: transparent at the top, so the panel behind (and the speed above) read as one surface with no edge.
+        fill.shader = LinearGradient(0f, 0f, 0f, h, Color.TRANSPARENT, Color.parseColor("#26282D"), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, fill)
         fill.shader = null
 
@@ -153,7 +154,7 @@ class CarSceneView(context: Context) : View(context) {
             }
         }
         // Darken towards the horizon, like a road fading into the night.
-        fill.shader = LinearGradient(0f, horizon, 0f, horizon + h * 0.32f, Color.parseColor("#0D0E10"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(0f, horizon, 0f, horizon + h * 0.32f, Color.parseColor("#121316"), Color.TRANSPARENT, Shader.TileMode.CLAMP) // the panel colour
         c.drawRect(0f, 0f, w, horizon + h * 0.32f, fill)
         fill.shader = null
     }
