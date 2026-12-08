@@ -51,7 +51,6 @@ data class DashPrefs(
     val textScale: Float = 1.0f,
     val youtubeUnlock: Boolean = false,
     val radarEnabled: Boolean = true,
-    val radarLeadMeters: Int = 500,
     val radarVoice: Boolean = true,
     val radarChime: Boolean = true,
     /** Calls: sound in the car, the driver heard through the phone's microphone (Shizuku, calls/PhoneMic). */
@@ -132,7 +131,6 @@ object DashboardPrefs {
             putFloat("text_scale", n.textScale)
             putBoolean("yt_unlock", n.youtubeUnlock)
             putBoolean("radar", n.radarEnabled)
-            putInt("radar_lead", n.radarLeadMeters)
             putBoolean("radar_voice", n.radarVoice)
             putBoolean("radar_chime", n.radarChime)
             putBoolean("phone_mic_calls", n.phoneMicForCalls)
@@ -174,7 +172,6 @@ object DashboardPrefs {
         textScale = p.getFloat("text_scale", 1f).coerceIn(0.9f, 1.25f),
         youtubeUnlock = p.getBoolean("yt_unlock", false),
         radarEnabled = p.getBoolean("radar", true),
-        radarLeadMeters = p.getInt("radar_lead", 500),
         radarVoice = p.getBoolean("radar_voice", true),
         radarChime = p.getBoolean("radar_chime", true),
         phoneMicForCalls = p.getBoolean("phone_mic_calls", false),

@@ -244,11 +244,9 @@ private fun SafetySection(isArabic: Boolean) {
             DashboardPrefs.update { it.copy(radarEnabled = v) }
         }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(t("التنبيه قبل الرادار بـ", "Warn me at"), color = Glass.Text, fontSize = 15.sp)
-            Spacer(Modifier.height(8.dp))
-            Segmented(listOf(300, 500, 800).map { "$it ${t("م", "m")}" }, listOf(300, 500, 800).indexOr(prefs.radarLeadMeters, 1)) { i ->
-                DashboardPrefs.update { it.copy(radarLeadMeters = listOf(300, 500, 800)[i]) }
-            }
+            Text(t("مسافة التنبيه", "Warning distance"), color = Glass.Text, fontSize = 15.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، وتنبيه ثانٍ عند ثلثها", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), and a second warning at a third of it"), color = Glass.Muted, fontSize = 13.sp)
         }
         ToggleRow(t("تحذير منطوق", "Spoken warning"), null, prefs.radarVoice) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } }
         ToggleRow(t("نغمة الاقتراب", "Approach beeps"), t("نغمة خفيفة قرب الرادار فقط، تعلو كلما اقتربت", "Soft beeps near the camera only, louder as you get closer"), prefs.radarChime) { v -> DashboardPrefs.update { it.copy(radarChime = v) } }

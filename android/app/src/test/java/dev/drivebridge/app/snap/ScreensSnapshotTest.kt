@@ -523,32 +523,23 @@ class CarSnapshotTest {
         }
     }
 
-    /** Each warning distance can be picked, is saved, and is the one shown as picked (300 used to show 500). */
-    @Test fun radarDistanceCanBeChanged() {
+    /** The warning distance follows the speed (phase 4): the radar settings explain it instead of offering a choice. */
+    @Test fun radarDistanceIsExplained() {
         val d = dash()
-        val prefs = dev.drivebridge.app.dashboard.DashboardPrefs
-        prefs.init(paparazzi.context)
         val panel = InfotainmentDashboardView::class.java.getDeclaredField("settingsPanel").apply { isAccessible = true }.get(d) as dev.drivebridge.app.video.CarSettingsPanel
         val cat = panel.javaClass.getDeclaredField("current").apply { isAccessible = true }
         cat.set(panel, cat.type.enumConstants!!.first { (it as Enum<*>).name == "RADAR" })
         panel.refresh()
-        fun option(text: String): android.widget.TextView {
-            var hit: android.widget.TextView? = null
-            fun find(v: android.view.View) {
-                if (v is android.widget.TextView && v.text.toString() == text) hit = v
-                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))
-            }
-            find(panel)
-            return hit!!
+        val texts = ArrayList<String>()
+        fun walk(v: android.view.View) {
+            if (v is android.widget.TextView) texts += v.text.toString()
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
         }
-        for (m in listOf(300, 800, 500, 300)) {
-            option("$m م").performClick()
-            org.junit.Assert.assertEquals(m, prefs.current.radarLeadMeters)
-            listOf(300, 500, 800).forEach { org.junit.Assert.assertEquals("$it while $m is picked", it == m, option("$it م").background != null) }
-        }
+        walk(panel)
+        org.junit.Assert.assertTrue(texts.toString(), texts.any { "6 أمتار لكل كم/س" in it })
+        org.junit.Assert.assertFalse("no fixed distance choice left", texts.any { it == "500 م" })
         InfotainmentDashboardView::class.java.getDeclaredMethod("selectTab", dev.drivebridge.app.video.InfotainmentTab::class.java).apply { isAccessible = true }.invoke(d, dev.drivebridge.app.video.InfotainmentTab.SETTINGS)
         paparazzi.snapshot(syncAll(d))
-        prefs.update { it.copy(radarLeadMeters = 500) }
     }
 
     /** Every control on the home screen is named for a screen reader; the ones used while driving are finger-sized. */
