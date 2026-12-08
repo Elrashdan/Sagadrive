@@ -484,11 +484,14 @@ class AndroidAutoServer(
                 )
             }
             AaMessageType.MEDIA_SETUP_REQUEST -> {
+                // 1 frame in flight made the phone wait a full ACK round trip per frame (owner logs: AA 13-17 fps).
+                // The ACK still follows the decode, so a full decoder still holds the phone back.
+                logger.i("AndroidAutoServer", "Video setup: $VIDEO_IN_FLIGHT frames in flight")
                 sendEncrypted(
                     AaChannels.VIDEO,
                     false,
                     AaMessageType.MEDIA_SETUP_RESPONSE,
-                    AaProtobuf.buildMediaSetupResponse(status = 2, maxUnacked = 1, configIndex = 0),
+                    AaProtobuf.buildMediaSetupResponse(status = 2, maxUnacked = VIDEO_IN_FLIGHT, configIndex = 0),
                 )
                 sendEncrypted(
                     AaChannels.VIDEO,
@@ -871,6 +874,7 @@ class AndroidAutoServer(
     }
 
     private companion object {
+        const val VIDEO_IN_FLIGHT = 3
         const val CONNECT_TIMEOUT_MS = 4_000
         // Same as Saga Link: give the phone 15 s to answer, try 8 times, never abort a live session early.
         const val HANDSHAKE_READ_TIMEOUT_MS = 15_000

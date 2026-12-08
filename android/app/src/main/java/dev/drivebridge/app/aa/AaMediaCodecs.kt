@@ -73,6 +73,8 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
     }
 
     @Synchronized
+    private var dropped = 0
+
     fun decodeFrame(data: ByteArray, presentationTimeUs: Long, isCodecConfig: Boolean = false) {
         val decoder = codec ?: return
         if (!configured || data.isEmpty()) return
@@ -88,6 +90,8 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
                     val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
                     decoder.queueInputBuffer(inputIndex, 0, count, presentationTimeUs, flags)
                 }
+            } else if (++dropped % 50 == 1) {
+                logger.w("AaVideoDecoder", "Decoder full: frame skipped ($dropped so far; the picture may smear until the next keyframe)")
             }
         }.onFailure { err ->
             logger.w("AaVideoDecoder", "Decode frame error: ${err.message}")
