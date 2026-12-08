@@ -631,9 +631,9 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val GLIDE_MS = 1_000
         private const val BROWSE_ZOOM = 16.2
         private const val DRIVE_ZOOM = 17.8
-        // Image is 108 px since 1.28 (disc): 1.0 / 1.35 make the arrow ~25 % larger than before (owner: still small).
-        private const val BROWSE_ARROW = 1.0f
-        private const val DRIVE_ARROW = 1.35f
+        // Image is 108 px since 1.28 (disc). Phase 5 (owner: bigger arrow): 1.35 / 1.8, about a third larger than 1.0 / 1.35.
+        private const val BROWSE_ARROW = 1.35f
+        private const val DRIVE_ARROW = 1.8f
         private const val TRAFFIC = "pdd-traffic"
         private const val TRAFFIC_MS = 4 * 60_000L
         private const val FOLLOW_AGAIN_MS = 15_000L
