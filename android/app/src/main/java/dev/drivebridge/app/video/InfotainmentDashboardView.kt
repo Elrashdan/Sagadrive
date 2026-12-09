@@ -1464,11 +1464,11 @@ class InfotainmentDashboardView(
             val hits = found.getOrNull().orEmpty().ifEmpty {
                 runCatching {
                     @Suppress("DEPRECATION")
-                    android.location.Geocoder(context, if (isAr) Locale("ar") else Locale.getDefault()).getFromLocationName(query, 3)
+                    android.location.Geocoder(context, if (dev.drivebridge.app.nav.Places.queryArabic(query)) Locale("ar") else Locale.ENGLISH).getFromLocationName(query, 3)
                         ?.map { Poi(it.featureName ?: query, it.latitude, it.longitude, null, it.getAddressLine(0).orEmpty()) }
                 }.getOrNull().orEmpty()
             }
-            navLog("search \"$query\": ${hits.size} results" + (hits.firstOrNull()?.let { " , first ${"%.5f, %.5f".format(Locale.US, it.lat, it.lng)} type ${it.type.ifEmpty { "unknown" }}" } ?: ""))
+            navLog("search \"$query\" (${dev.drivebridge.app.nav.Places.lastSearch}): ${hits.size} results" + (hits.firstOrNull()?.let { " , first ${"%.5f, %.5f".format(Locale.US, it.lat, it.lng)} type ${it.type.ifEmpty { "unknown" }}" } ?: ""))
             mainHandler.post {
                 if (seq != searchSeq || !isAttachedToWindow) return@post // a newer search, or the dashboard was rebuilt
                 showTransientBanner("", durationMs = 0L)
@@ -2563,7 +2563,10 @@ class InfotainmentDashboardView(
                 val targetKey = voiceTargetKey
                 voiceTargetKey = null
                 voicePartialText = ""
-                if (targetKey != null) confirmReply(targetKey, notif.sender, text, isAr)
+                // Item 42: nothing goes by itself. The words land in the reply field (editable, mic to add more), sent with Send.
+                reply = null
+                syncUi()
+                if (targetKey != null) openGlobalKeyboardReply(notif, isAr, initial = text)
             },
             onError = { err ->
                 voiceTargetKey = null
@@ -2598,10 +2601,10 @@ class InfotainmentDashboardView(
         mainHandler.postDelayed(send, waitMs)
     }
 
-    private fun openGlobalKeyboardReply(notif: CarNotification, isAr: Boolean) {
+    private fun openGlobalKeyboardReply(notif: CarNotification, isAr: Boolean, initial: String = "") {
         val hint = if (isAr) "رد على ${notif.sender}…" else "Reply to ${notif.sender}…"
         keyboardController.openCallbackSession(
-            initialText = "",
+            initialText = initial,
             hint = hint,
             inputMode = KeyboardInputMode.TEXT,
             actionKind = KeyboardActionKind.SEND,
