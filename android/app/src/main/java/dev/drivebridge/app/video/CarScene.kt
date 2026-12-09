@@ -385,19 +385,20 @@ class NaylSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : Line
         speed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 60f)
     }
 
-    fun bind(kmh: Int, unitLabel: String, limit: Int?, over: Boolean, estimated: Boolean, line: CharSequence, batteryPct: Int) {
+    fun bind(kmh: Int, unitLabel: String, limit: Int?, over: Boolean, estimated: Boolean, line: CharSequence, batteryPct: Int, charging: Boolean = false) {
         val s = "$kmh"
         if (speed.text.toString() != s) speed.text = s
         speed.setTextColor(if (over) Color.parseColor(Tokens.DANGER) else Color.WHITE)
         // In Arabic the unit is Arabic too, as on every other speed card (it showed "km/h").
         val u = if (!isAr) unitLabel else if (unitLabel == "mph") "ميل/س" else "كم/س"
         if (unit.text.toString() != u) unit.text = u
-        limitSign.visibility = if (limit == null) View.INVISIBLE else View.VISIBLE
+        limitSign.visibility = View.VISIBLE // no data reads as a dash (owner 2026-12-09)
         limitSign.limitKmh = limit
         limitSign.overLimit = over
         limitSign.estimated = estimated
         if (status.text.toString() != line.toString()) status.text = line
         battery.percent = batteryPct
+        battery.charging = charging
         battery.visibility = if (batteryPct >= 0) View.VISIBLE else View.INVISIBLE
         contentDescription = if (isAr) "السرعة $kmh $u" else "Speed $kmh $unitLabel"
     }

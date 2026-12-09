@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 import kotlin.math.cos
@@ -74,9 +75,55 @@ class WeatherGlyphView(context: Context) : View(context) {
  * Phone battery as a ring with the number beside it (phase 5, owner: a circle, not a bar). The ring sits at the start
  * side and the number after it, both inside the view's own box, so it never runs into the text next to it.
  */
+/**
+ * One ring style for the charge circle and the music bubble's volume ring (owner 2026-12-09, items 14 and 33):
+ * same width, no gap to what it surrounds.
+ */
+object RingStyle {
+    const val STROKE_DP = 4f
+    /** The empty part: white at 20 %. */
+    val EMPTY: Int = Color.argb(51, 255, 255, 255)
+    /** The volume arc (owner: red), one constant. */
+    val VOLUME: Int = Color.parseColor("#FF453A")
+
+    private val measure = android.graphics.PathMeasure()
+    private val oval = RectF()
+
+    /**
+     * A ring that hugs a [w]x[h] capsule (a circle when square) from the outside edge inwards by [stroke]: the full
+     * outline in [empty], then [fraction] of it in [fill], from the top centre clockwise.
+     */
+    fun drawCapsule(c: Canvas, w: Float, h: Float, stroke: Float, fraction: Float, empty: Paint, fill: Paint, path: Path, part: Path) {
+        val inset = stroke / 2f
+        val r = w / 2f - inset
+        val cx = w / 2f
+        val top = w / 2f
+        val bottom = (h - w / 2f).coerceAtLeast(top)
+        path.reset()
+        path.moveTo(cx, inset)
+        oval.set(cx - r, top - r, cx + r, top + r); path.arcTo(oval, 270f, 90f)
+        path.lineTo(cx + r, bottom)
+        oval.set(cx - r, bottom - r, cx + r, bottom + r); path.arcTo(oval, 0f, 180f)
+        path.lineTo(cx - r, top)
+        oval.set(cx - r, top - r, cx + r, top + r); path.arcTo(oval, 180f, 90f)
+        empty.strokeWidth = stroke
+        fill.strokeWidth = stroke
+        c.drawPath(path, empty)
+        if (fraction <= 0f) return
+        measure.setPath(path, false)
+        part.reset()
+        measure.getSegment(0f, measure.length * fraction.coerceAtMost(1f), part, true)
+        c.drawPath(part, fill)
+    }
+}
+
 class BatteryRingView(context: Context) : View(context) {
     var percent: Int = -1
         set(value) { if (field != value) { field = value; invalidate(); contentDescription = "$value%" } }
+    /** From the battery broadcast (owner 2026-12-09, item 33): a bolt inside the ring while charging. */
+    var charging: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    private val bolt = Path()
 
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(60, 255, 255, 255); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -88,7 +135,7 @@ class BatteryRingView(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         if (percent < 0 || width == 0) return
         val d = height.toFloat()
-        val stroke = d * 0.15f
+        val stroke = RingStyle.STROKE_DP * resources.displayMetrics.density // same as the music bubble's ring
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
         val left = if (rtl) width - d else 0f
         box.set(left + stroke / 2, stroke / 2, left + d - stroke / 2, d - stroke / 2)
@@ -97,6 +144,21 @@ class BatteryRingView(context: Context) : View(context) {
         arc.color = Color.parseColor(if (percent <= 15) "#FF453A" else if (percent <= 30) "#FF9F0A" else "#30D158")
         c.drawOval(box, track)
         c.drawArc(box, -90f, 360f * percent.coerceIn(0, 100) / 100f, false, arc)
+        if (charging) {
+            // Centred, 45 % of the inner diameter, the number's colour, still.
+            val s = (d - 2 * stroke) * 0.45f
+            val x0 = box.centerX() - s / 2f
+            val y0 = d / 2f - s / 2f
+            bolt.reset()
+            bolt.moveTo(x0 + s * 0.62f, y0)
+            bolt.lineTo(x0 + s * 0.12f, y0 + s * 0.58f)
+            bolt.lineTo(x0 + s * 0.48f, y0 + s * 0.58f)
+            bolt.lineTo(x0 + s * 0.36f, y0 + s)
+            bolt.lineTo(x0 + s * 0.88f, y0 + s * 0.40f)
+            bolt.lineTo(x0 + s * 0.52f, y0 + s * 0.40f)
+            bolt.close()
+            c.drawPath(bolt, label)
+        }
         label.textSize = d * 0.66f
         label.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
         val x = if (rtl) width - d - d * 0.25f else d + d * 0.25f

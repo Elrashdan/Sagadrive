@@ -1206,14 +1206,32 @@ class InfotainmentDashboardView(
         contentDescription = if (settingsProvider().language == AppLanguage.AR) "حد السرعة" else "Speed limit"
     }
 
+    /**
+     * Owner 2026-12-09 (item 18): the buttons sometimes did nothing. Every press moves STREAM_MUSIC (the stream the
+     * bubble's ring shows), read from a fresh AudioManager each time, and is logged with the volume before and after
+     * and where media plays now; a press that changed nothing below the top is retried once with the volume UI flag.
+     */
     private fun changeVolume(raise: Boolean) {
-        runCatching {
-            audioManager.adjustStreamVolume(
-                android.media.AudioManager.STREAM_MUSIC,
-                if (raise) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER,
-                0,
-            )
-        }
+        val am = context.applicationContext.getSystemService(android.media.AudioManager::class.java) ?: return
+        val stream = android.media.AudioManager.STREAM_MUSIC
+        val dir = if (raise) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER
+        val before = am.getStreamVolume(stream)
+        val max = am.getStreamMaxVolume(stream)
+        val result = runCatching {
+            am.adjustStreamVolume(stream, dir, 0)
+            if (am.getStreamVolume(stream) == before && (if (raise) before < max else before > 0)) {
+                am.adjustStreamVolume(stream, dir, android.media.AudioManager.FLAG_SHOW_UI)
+                "retried"
+            } else "ok"
+        }.getOrElse { "failed: ${it.javaClass.simpleName}" }
+        val after = am.getStreamVolume(stream)
+        val route = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 33) am.getAudioDevicesForAttributes(
+                android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build(),
+            ).joinToString { "${it.productName} (type ${it.type})" } else "unknown"
+        }.getOrDefault("unknown")
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Media",
+            "volume ${if (raise) "+" else "-"}: $before -> $after of $max ($result), fixed=${am.isVolumeFixed}, media on $route")
         syncUi()
     }
 
@@ -2077,6 +2095,7 @@ class InfotainmentDashboardView(
             else String.format(Locale.US, "%.1f %s", tripMeters / 1000.0, if (isAr) "كم" else "km"),
         )
         batteryBar.percent = telemetry.batteryPercent
+        batteryBar.charging = telemetry.isCharging
         batteryBar.visibility = if (telemetry.batteryPercent >= 0) View.VISIBLE else View.GONE
 
         // 3. Speed gauge & map
@@ -2089,7 +2108,7 @@ class InfotainmentDashboardView(
             headlampsOn = liveCar.headlampsOn,
             isArabic = isAr,
         )
-        naylHeader?.bind(displaySpeed, unitLabel, speedLimitBadge.limitKmh, speedLimitBadge.overLimit, speedLimitBadge.estimated, tvDriveStatus.text, telemetry.batteryPercent)
+        naylHeader?.bind(displaySpeed, unitLabel, speedLimitBadge.limitKmh, speedLimitBadge.overLimit, speedLimitBadge.estimated, tvDriveStatus.text, telemetry.batteryPercent, telemetry.isCharging)
         liveMapView.updateLocation(dev.drivebridge.app.safety.RoadSafetyEngine.onRoad(telemetry), isAr)
         bindMapCameras(telemetry.latitude, telemetry.longitude)
         bindNavigation()
