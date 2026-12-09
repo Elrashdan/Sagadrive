@@ -87,7 +87,7 @@ object Places {
             val name = p.optString("name").ifBlank { p.optString("street") }.ifBlank { kind?.labelAr ?: return@mapNotNull null }
             val area = listOf(p.optString("street"), p.optString("district"), p.optString("city"), p.optString("country"))
                 .filter { it.isNotBlank() && it != name }.distinct().take(2).joinToString("، ")
-            Poi(name, c.getDouble(1), c.getDouble(0), kind, area)
+            Poi(name, c.getDouble(1), c.getDouble(0), kind, area, p.optString("type"))
         }.distinctBy { it.name + (it.lat * 2000).toInt() + (it.lng * 2000).toInt() }
     }
 

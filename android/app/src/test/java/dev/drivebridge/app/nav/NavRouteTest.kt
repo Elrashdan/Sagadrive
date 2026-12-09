@@ -65,11 +65,35 @@ class NavRouteTest {
     }
 
     @Test
-    fun arrives() {
+    fun arrivesOnlyWhenStoppedAtThePlaceOrPastIt() {
         val t = NavTracker(route)
-        t.update(30.01, 31.005, 30, 0)
-        val u = t.update(30.01, 31.0099, 20, 1_000)
-        assertTrue(u.arrived)
+        t.update(30.01, 31.005, 30, 0, 90f)
+        assertFalse("10 m short and still driving", t.update(30.01, 31.0099, 20, 1_000, 90f).arrived)
+        assertFalse("crawling, not yet 10 s", t.update(30.01, 31.0099, 3, 2_000).arrived)
+        assertFalse(t.update(30.01, 31.0099, 3, 11_000).arrived)
+        assertTrue("stopped 10 s within 30 m", t.update(30.01, 31.0099, 2, 12_100).arrived)
+        val past = NavTracker(route)
+        past.update(30.01, 31.0099, 20, 0, 90f)
+        assertTrue("drove past it", past.update(30.01, 31.0101, 20, 1_000, 90f).arrived)
+        assertTrue(past.arrivedHow.startsWith("9 m from the place, 20 km/h, place behind"))
+    }
+
+    @Test
+    fun aPlaceSetBackFromTheRoadWidensTheRadius() {
+        val yard = NavTracker(route, 30.0104 to 31.01) // ~44 m north of where the road ends
+        assertEquals(74.0, yard.arriveRadiusM, 2.0)
+        yard.update(30.01, 31.01, 2, 1)
+        assertTrue(yard.update(30.01, 31.01, 1, 10_001).arrived)
+        val far = NavTracker(route, 30.012 to 31.01) // 220 m off the road: the road's end is the goal
+        assertEquals(30.0, far.arriveRadiusM, 0.1)
+    }
+
+    @Test
+    fun aStreetOrAreaResultIsRoughOnly() {
+        assertTrue(dev.drivebridge.app.video.Poi("شارع التحرير", 30.0, 31.0, null, type = "street").roughly)
+        assertTrue(dev.drivebridge.app.video.Poi("الشروق", 30.0, 31.0, null, type = "city").roughly)
+        assertFalse(dev.drivebridge.app.video.Poi("محطة", 30.0, 31.0, null, type = "house").roughly)
+        assertFalse(dev.drivebridge.app.video.Poi("ميدان", 30.0, 31.0, null).roughly)
     }
 
     @Test

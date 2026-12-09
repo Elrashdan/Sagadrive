@@ -932,7 +932,7 @@ class InfotainmentDashboardView(
         mapCard.addView(routeChoices, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(10f), 0, dp(10f), dp(82f)) }) // above the two-line preview bar
         placesList = PlacesListView(
             kit, isAr,
-            onPick = { routeTo(it.lat, it.lng, it.name, settingsProvider().language == AppLanguage.AR) }, // a tap shows the routes first, like Google Maps (owner, 1.19.2)
+            onPick = { routeTo(it, settingsProvider().language == AppLanguage.AR) }, // a tap shows the routes first, like Google Maps (owner, 1.19.2)
             onClose = { placesList.hide() },
         )
         mapCard.addView(placesList, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { setMargins(dp(10f), dp(78f), dp(10f), dp(10f)) })
@@ -1316,18 +1316,28 @@ class InfotainmentDashboardView(
     }
 
     /** Shows the place and loads a route to it; the driver starts it from the bar at the bottom. */
-    private fun routeTo(lat: Double, lng: Double, name: String, isAr: Boolean) {
+    private fun routeTo(p: Poi, isAr: Boolean) {
+        val lat = p.lat
+        val lng = p.lng
+        val name = p.name
+        // A street or an area has no single point: the pin says so instead of looking exact (owner 2026-12-09).
+        val label = if (p.roughly) name + (if (isAr) " · بالقرب من هنا" else " · near here") else name
+        navLog("pin \"$name\" at ${"%.5f, %.5f".format(Locale.US, lat, lng)} (type ${p.type.ifEmpty { "unknown" }}, ${if (p.roughly) "area: near here" else "point"}), drawn at the same place")
         waitingFor = null
         waitingPlace = null
         if (telemetryRepository.state.value.latitude == null) {
-            waitingPlace = Poi(name, lat, lng, null) // the route starts by itself with the first fix
-            liveMapView.showPin(lat, lng, name)
+            waitingPlace = p // the route starts by itself with the first fix
+            liveMapView.showPin(lat, lng, label)
             showTransientBanner(gpsProblem(isAr) ?: if (isAr) "في انتظار إشارة GPS لحساب المسار" else "Waiting for GPS to find a route")
             return
         }
-        liveMapView.showPin(lat, lng, name)
+        liveMapView.showPin(lat, lng, label)
         dev.drivebridge.app.nav.Navigator.preview(lat, lng, name)
         syncUi()
+    }
+
+    private fun navLog(line: String) {
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Nav", line)
     }
 
     private fun saveHere(home: Boolean) {
@@ -1410,11 +1420,12 @@ class InfotainmentDashboardView(
                         ?.map { Poi(it.featureName ?: query, it.latitude, it.longitude, null, it.getAddressLine(0).orEmpty()) }
                 }.getOrNull().orEmpty()
             }
+            navLog("search \"$query\": ${hits.size} results" + (hits.firstOrNull()?.let { " , first ${"%.5f, %.5f".format(Locale.US, it.lat, it.lng)} type ${it.type.ifEmpty { "unknown" }}" } ?: ""))
             mainHandler.post {
                 if (seq != searchSeq || !isAttachedToWindow) return@post // a newer search, or the dashboard was rebuilt
                 showTransientBanner("", durationMs = 0L)
                 when {
-                    hits.size == 1 -> routeTo(hits[0].lat, hits[0].lng, hits[0].name, isAr)
+                    hits.size == 1 -> routeTo(hits[0], isAr)
                     hits.isNotEmpty() -> showPlaces(query, hits)
                     found.isFailure -> showTransientBanner(if (isAr) "تعذر البحث، تحقق من الإنترنت" else "Search failed, check the internet")
                     else -> showTransientBanner(if (isAr) "لم يُعثر على «$query». جرّب اسمًا أوضح." else "Couldn't find \"$query\". Try a clearer name.")
@@ -2109,7 +2120,7 @@ class InfotainmentDashboardView(
         waitingPlace?.let { p ->
             if (telemetry.latitude != null) {
                 waitingPlace = null
-                routeTo(p.lat, p.lng, p.name, isAr)
+                routeTo(p, isAr)
             }
         }
 
