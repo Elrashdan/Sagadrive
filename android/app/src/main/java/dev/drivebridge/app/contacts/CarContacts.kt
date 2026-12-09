@@ -80,10 +80,26 @@ object CarContacts {
 
     /** The SIMs that can call, with the phone's own names (needs READ_PHONE_STATE; empty without it). Owner 2026-12-09. */
     @SuppressLint("MissingPermission")
-    fun sims(context: Context): List<Pair<android.telecom.PhoneAccountHandle, String>> = runCatching {
+    fun sims(context: Context): List<Pair<android.telecom.PhoneAccountHandle, String>> {
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-        tm.callCapablePhoneAccounts.map { h -> h to (tm.getPhoneAccount(h)?.label?.toString()?.takeIf { it.isNotBlank() } ?: h.id) }
-    }.getOrDefault(emptyList())
+        val telecom = runCatching { tm.callCapablePhoneAccounts.map { h -> h to (tm.getPhoneAccount(h)?.label?.toString()?.takeIf { it.isNotBlank() } ?: h.id) } }
+        // Owner 2026-12-09 (log 17:30:16): Telecom gave 0 SIMs with the permission granted. Second source: the active SIM cards.
+        val subs = if (telecom.getOrNull().orEmpty().size >= 2 || android.os.Build.VERSION.SDK_INT < 30) Result.success(emptyList()) else runCatching {
+            val sm = context.getSystemService(android.telephony.SubscriptionManager::class.java)
+            val phone = context.getSystemService(android.telephony.TelephonyManager::class.java)
+            sm.activeSubscriptionInfoList.orEmpty().mapNotNull { info ->
+                val h = phone.createForSubscriptionId(info.subscriptionId).phoneAccountHandle ?: return@mapNotNull null
+                h to (info.displayName?.toString()?.takeIf { it.isNotBlank() } ?: "SIM ${info.simSlotIndex + 1}")
+            }
+        }
+        simNote = "telecom ${telecom.fold({ "${it.size}" }, { it.toString() })}, sim cards ${subs.fold({ "${it.size}" }, { it.toString() })}"
+        // The two sources may name the same SIM differently: take the longer list, never both.
+        return listOf(telecom.getOrNull().orEmpty(), subs.getOrNull().orEmpty()).maxBy { it.size }
+    }
+
+    /** Where the last [sims] answer came from, for the log. */
+    @Volatile var simNote = ""
+        private set
 
     /** The SIM last used for this number (by its last 9 digits), if any. */
     fun lastSim(context: Context, number: String): String? = prefs(context).getString(simKey(number), null)

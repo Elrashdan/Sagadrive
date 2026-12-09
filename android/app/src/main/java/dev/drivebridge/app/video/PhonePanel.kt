@@ -245,7 +245,7 @@ class PhonePanel(
         }
         val sims = CarContacts.sims(context)
         val canRead = CarContacts.canReadSims(context)
-        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Call", "dial: ${sims.size} SIMs ${sims.map { it.second }}, phone state allowed=$canRead")
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Call", "dial: ${sims.size} SIMs ${sims.map { it.second }}, phone state allowed=$canRead (${CarContacts.simNote})")
         // Owner 2026-12-09: no SIM choice appeared. Without the phone-state permission the SIM list is empty: ask once.
         if (!canRead && !askedSims) {
             askedSims = true
