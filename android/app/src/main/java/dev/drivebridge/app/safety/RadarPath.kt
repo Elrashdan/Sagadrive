@@ -45,11 +45,8 @@ internal class RadarPath(
     companion object {
         private const val M_LAT = RoadMatcher.M_LAT
 
-        /** A camera this close to the line is on it (camera points sit at the roadside, wide roads ~3 lanes each way). */
-        const val ON_LINE_M = 28.0
-
-        /** Another road this much closer to the camera than the line takes it. */
-        const val OTHER_ROAD_MARGIN_M = 6.0
+        /** A camera this close to the line is on it (camera points sit at the roadside, wide roads ~3 lanes each way; owner 2026-12-09: 30 m). */
+        const val ON_LINE_M = 30.0
 
         /** The route ahead of [fromAlongM], up to [lengthM] metres. [routeAlong] = metres from the start to each point. */
         fun fromRoute(points: List<Pair<Double, Double>>, routeAlong: DoubleArray, carLat: Double, carLng: Double, fromAlongM: Double, lengthM: Double): RadarPath {
@@ -147,27 +144,6 @@ internal class RadarPath(
                         val score = turn - if (sameName) 30.0 else 0.0
                         if (score < bestScore) { bestScore = score; best = Triple(w, j, up) }
                     }
-                }
-            }
-            return best
-        }
-
-        /** Distance from the camera to the nearest road among [ways] other than [onPath] ones, in metres. */
-        fun otherRoadM(ways: List<RoadWay>, onPath: Set<Long>, lat: Double, lng: Double): Double? {
-            val mLng = M_LAT * cos(Math.toRadians(lat))
-            var best: Double? = null
-            for (w in ways) {
-                if (w.id in onPath) continue
-                if (w.highway == "service" || w.highway == "footway" || w.highway == "path") continue
-                for (i in 0 until w.pts.size - 3 step 2) {
-                    val ax = (w.pts[i + 1] - lng) * mLng
-                    val ay = (w.pts[i] - lat) * M_LAT
-                    val dx = (w.pts[i + 3] - lng) * mLng - ax
-                    val dy = (w.pts[i + 2] - lat) * M_LAT - ay
-                    val len2 = dx * dx + dy * dy
-                    val t = if (len2 == 0.0) 0.0 else (-(ax * dx + ay * dy) / len2).coerceIn(0.0, 1.0)
-                    val d = hypot(ax + t * dx, ay + t * dy)
-                    if (best == null || d < best) best = d
                 }
             }
             return best

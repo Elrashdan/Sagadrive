@@ -7,9 +7,6 @@ object RadarLead {
 
     fun forSpeed(speedKmh: Int): Int = (speedKmh * 6).coerceIn(MIN_M, MAX_M)
 
-    /** Second warning: at a third of the first distance. */
-    fun second(leadM: Int): Int = leadM / 3
-
     /**
      * The distance used to pick cameras. A camera already announced stays picked when the car slows and the
      * distance shrinks below where it is (no card that vanishes and comes back).

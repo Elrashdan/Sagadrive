@@ -24,6 +24,11 @@ class SafetyLog(private val out: (String) -> Unit) {
     private var alertLimit: Int? = null
     private val warned = LinkedHashMap<String, Long>() // camera id → when its alert ended
     private val missed = HashSet<String>()
+    /** Why a camera was not warned about (other direction / off the road ahead), for the MISSED line. */
+    private val notWarnedWhy = HashMap<String, String>()
+    private var skippedOther = 0
+    private var skippedOffRoad = 0
+    private val missedWhy = LinkedHashMap<String, Int>()
 
     private val sourceS = LongArray(LimitSource.values().size)
     private var drivenM = 0.0
@@ -31,6 +36,12 @@ class SafetyLog(private val out: (String) -> Unit) {
     private var misses = 0
     private var overs = 0
     private var summaryS = 0L
+
+    /** A camera ahead that the picker left out: [otherDirection] = the other carriageway, else off the road ahead. */
+    fun notWarned(id: String, otherDirection: Boolean, why: String) {
+        if (notWarnedWhy.put(id, why) != null) return
+        if (otherDirection) skippedOther++ else skippedOffRoad++
+    }
 
     fun step(now: Long, speedKmh: Int, road: RoadWay?, limit: Int?, source: LimitSource, over: Boolean, alert: RadarAlert?, near: List<Near>) {
         val dtS = if (lastAt == 0L) 0L else ((now - lastAt) / 1000).coerceIn(0, 5)
@@ -82,14 +93,18 @@ class SafetyLog(private val out: (String) -> Unit) {
             val pid = n.point.id
             if (n.distanceM > MISS_M || pid == alertId || pid in warned || !missed.add(pid)) continue
             misses++
-            out("Radar: MISSED ${n.point.kind.name.lowercase()} $pid passed ${n.distanceM.roundToInt()} m away at $speedKmh km/h, ${n.offDeg.roundToInt()}° off the heading (no alert; may be for the other direction)")
+            val why = notWarnedWhy[pid] ?: "never picked (no road line, or beyond the cone)"
+            missedWhy[why.substringBefore(" (")] = (missedWhy[why.substringBefore(" (")] ?: 0) + 1
+            out("Radar: MISSED ${n.point.kind.name.lowercase()} $pid passed ${n.distanceM.roundToInt()} m away at $speedKmh km/h, ${n.offDeg.roundToInt()}° off the heading; why: $why")
         }
 
         if (summaryS >= SUMMARY_S) {
             summaryS = 0
             val total = sourceS.sum().coerceAtLeast(1)
             fun pct(s: LimitSource) = sourceS[s.ordinal] * 100 / total
-            out("Safety summary: ${(drivenM / 1000 * 10).roundToInt() / 10.0} km, limit posted ${pct(LimitSource.ROAD)}% / estimated ${pct(LimitSource.ESTIMATE)}% / none ${pct(LimitSource.UNKNOWN)}% of driving time, camera alerts $alerts, missed $misses, over-speed $overs")
+            out("Safety summary: ${(drivenM / 1000 * 10).roundToInt() / 10.0} km, limit posted ${pct(LimitSource.ROAD)}% / estimated ${pct(LimitSource.ESTIMATE)}% / none ${pct(LimitSource.UNKNOWN)}% of driving time, camera alerts $alerts, missed $misses" +
+                (if (missedWhy.isEmpty()) "" else " (" + missedWhy.entries.joinToString(", ") { "${it.value} ${it.key}" } + ")") +
+                ", skipped $skippedOther other direction + $skippedOffRoad off the road ahead, over-speed $overs")
         }
     }
 

@@ -46,12 +46,18 @@ internal object RadarPick {
         return Sides(with, against)
     }
 
-    /** True when the camera belongs to the carriageway coming the other way. */
+    /**
+     * True when the camera belongs to the carriageway coming the other way: a one-way road against the car is
+     * nearer to it, and it is more than 10 m from the car's own carriageway (owner 2026-12-09: a missed camera
+     * costs far more than a false warning on the right road).
+     */
     fun onOtherSide(s: Sides): Boolean {
         val against = s.againstM ?: return false
         val with = s.withM ?: return true // only a road against the car near it
-        return against + 3.0 < with
+        return with > OWN_SIDE_M && against < with
     }
+
+    private const val OWN_SIDE_M = 10.0
 
     /**
      * The camera to warn about: the nearest one ahead, not on the other carriageway. [held] (the camera already
@@ -89,27 +95,23 @@ internal object RadarPick {
                     if (at.offM <= 80.0 && at.alongM in 5.0..leadM.toDouble()) offPath(c, "${at.offM.toInt()} m from the road ahead")
                     continue
                 }
-                if (ways != null) {
-                    val other = RadarPath.otherRoadM(ways, line.wayIds, c.lat, c.lng)
-                    if (line.wayIds.isNotEmpty() && other != null && other + RadarPath.OTHER_ROAD_MARGIN_M < at.offM) {
-                        offPath(c, "closer to another road (${other.toInt()} m) than to the road ahead (${at.offM.toInt()} m)")
-                        continue
-                    }
-                }
+                // Within 30 m of the road ahead it is this road's camera, even when another road passes closer to the
+                // node (owner 2026-12-09: 10 of 20 missed on 8 Dec, "closer to another road (0 m) than ... (14 m)").
                 along = at.alongM
             } else {
                 // No road line: only cameras almost straight ahead (the old wide cone took the street beside).
                 val ahead = narrowAhead(d, off) || (isHeld && off <= 60.0 && d > 15.0)
                 if (!ahead) continue
             }
-            if (ways != null && onOtherSide(sides(ways, c.lat, c.lng, headingDeg))) { skipped(c); continue }
+            // Once announced, a later match that disagrees does not drop it: only passing it does.
+            if (!isHeld && ways != null && onOtherSide(sides(ways, c.lat, c.lng, headingDeg))) { skipped(c); continue }
             if (best == null || along < best.second) best = c to along
         }
         return best
     }
 
-    /** Without the road: at most 25 m (+4 % of the distance) to the side of the car's line. */
-    fun narrowAhead(distanceM: Double, off: Double) = off <= 35.0 && distanceM * sin(Math.toRadians(off)) <= 25 + 0.04 * distanceM
+    /** Without the road: up to 50° off the heading and at most 25 m (+4 % of the distance) to the side of the car's line. */
+    fun narrowAhead(distanceM: Double, off: Double) = off <= 50.0 && distanceM * sin(Math.toRadians(off)) <= 25 + 0.04 * distanceM
 
     // Same formulas as RoadSafetyEngine's; that object needs Android to start, these run in plain tests.
     private fun dist(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {

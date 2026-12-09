@@ -306,7 +306,7 @@ class CarSettingsPanel(
                 orientation = VERTICAL
                 setPadding(kit.dp(16f), kit.dp(10f), kit.dp(16f), kit.dp(14f))
                 addView(kit.text(t("مسافة التنبيه", "Warning distance"), 19f, bold = true).apply { setPadding(0, 0, 0, kit.dp(6f)) })
-                addView(kit.text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، وتنبيه ثانٍ عند ثلثها", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), and a second warning at a third of it"), 16f, lines = 3))
+                addView(kit.text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، تنبيه واحد لكل كاميرا", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), one warning per camera"), 16f, lines = 3))
             },
             kit.toggleRow(t("تحذير منطوق", "Spoken warning"), t("«انتبه، رادار سرعة ثابت بعد 400 متر»", "\"Speed camera in 400 meters\""),
                 { DashboardPrefs.current.radarVoice }) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } },

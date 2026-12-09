@@ -246,7 +246,7 @@ private fun SafetySection(isArabic: Boolean) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(t("مسافة التنبيه", "Warning distance"), color = Glass.Text, fontSize = 15.sp)
             Spacer(Modifier.height(4.dp))
-            Text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، وتنبيه ثانٍ عند ثلثها", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), and a second warning at a third of it"), color = Glass.Muted, fontSize = 13.sp)
+            Text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، تنبيه واحد لكل كاميرا", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), one warning per camera"), color = Glass.Muted, fontSize = 13.sp)
         }
         ToggleRow(t("تحذير منطوق", "Spoken warning"), null, prefs.radarVoice) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } }
         ToggleRow(t("نغمة الاقتراب", "Approach beeps"), t("نغمة خفيفة قرب الرادار فقط، تعلو كلما اقتربت", "Soft beeps near the camera only, louder as you get closer"), prefs.radarChime) { v -> DashboardPrefs.update { it.copy(radarChime = v) } }

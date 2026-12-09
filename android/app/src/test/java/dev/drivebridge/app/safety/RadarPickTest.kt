@@ -83,4 +83,13 @@ class RadarPickTest {
         val passed = cam("first", -10.0, 31.0)
         assertEquals("second", pick(listOf(passed, second), divided, held = passed))
     }
+
+    @Test fun aCameraNearTheOwnCarriagewayIsNeverTheOtherDirection() {
+        // Owner 2026-12-09: skip as "the other direction" only when it is more than 10 m from the car's carriageway.
+        org.junit.Assert.assertFalse(RadarPick.onOtherSide(RadarPick.Sides(8.0, 2.0)))
+        org.junit.Assert.assertTrue(RadarPick.onOtherSide(RadarPick.Sides(14.0, 2.0)))
+        org.junit.Assert.assertFalse(RadarPick.onOtherSide(RadarPick.Sides(14.0, null)))
+        org.junit.Assert.assertTrue(RadarPick.narrowAhead(30.0, 45.0)) // 50° allowed (was 35°)
+        org.junit.Assert.assertFalse(RadarPick.narrowAhead(30.0, 55.0))
+    }
 }

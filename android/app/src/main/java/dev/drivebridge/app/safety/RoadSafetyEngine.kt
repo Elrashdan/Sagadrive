@@ -128,7 +128,7 @@ object RoadSafetyEngine {
     private var lastMatchMs = 0L
     private var lastFixMs = 0L
     private var lastStepMs = 0L
-    private val postedLimit: Int? get() = road?.let { corrected(it) ?: it.maxSpeed }
+    private val postedLimit: Int? get() = road?.maxSpeed // owner 2026-12-09: no editing the limit in the car, old corrections no longer apply
 
     /**
      * Owner 2026-12-07: the Ring Road and the Suez road showed 60/80 where 90–120 is posted. The map tags the limit
@@ -151,36 +151,6 @@ object RoadSafetyEngine {
         for (dr in -1..1) for (dc in -1..1) roadCells["${row + dr}_${col + dc}"]?.let { out += it }
         return out
     }
-    private val corrections by lazy { appContext?.getSharedPreferences("limit_corrections", Context.MODE_PRIVATE) }
-
-    /** A named road is corrected along its whole length (the map splits it into many short pieces). */
-    private fun correctionKey(w: RoadWay) = if (w.name.isBlank()) "id:${w.id}" else "${w.highway}:${w.name}"
-    private fun corrected(w: RoadWay): Int? = corrections?.getInt(correctionKey(w), 0)?.takeIf { it > 0 }
-
-    /** The driver taps the sign when the map is wrong: next usual limit, and after 120 back to the map's own. */
-    fun correctLimit(): String {
-        val w = road ?: return if (arabic()) "لا يوجد طريق معروف هنا بعد" else "No known road here yet"
-        val steps = listOf(40, 50, 60, 70, 80, 90, 100, 110, 120)
-        val next = if (corrected(w) == 120) null else steps.firstOrNull { it > (roadLimit ?: 0) } ?: steps.first()
-        corrections?.edit()?.apply { if (next == null) remove(correctionKey(w)) else putInt(correctionKey(w), next) }?.apply()
-        return when {
-            next == null -> if (arabic()) "تم الرجوع إلى حد الخريطة" else "Back to the map's limit"
-            arabic() -> "حد السرعة لهذا الطريق: $next كم/س"
-            else -> "Limit for this road: $next km/h"
-        }
-    }
-
-    private var limitBefore: Pair<String, Int>? = null // road and its correction (0 = none) before the driver started changing it
-
-    fun beginLimitEdit() {
-        limitBefore = road?.let { correctionKey(it) to (corrected(it) ?: 0) }
-    }
-
-    fun undoLimitEdit() {
-        val (key, value) = limitBefore ?: return
-        corrections?.edit()?.apply { if (value == 0) remove(key) else putInt(key, value) }?.apply()
-    }
-
     // Alert bookkeeping
     private var announced: RadarPoint? = null
     private var announcedSeenAt = 0L
@@ -189,8 +159,6 @@ object RoadSafetyEngine {
     private var shownAt = 0L
     private var beeper: RadarBeeper? = null
     private var chiming = false
-    private var firstWarnM = 0 // where the first warning of [announced] was given
-    private var secondFor: String? = null // the camera whose second warning was given
     private var demoStart = 0L
     private var lastOverChimeAt = 0L
     private var wasOver = false
@@ -332,7 +300,7 @@ object RoadSafetyEngine {
             else -> LimitSource.ESTIMATE
         }
         // Never on a guess: the limit is posted, GPS is good, and no other road the car may be on allows this speed.
-        val allowed = match?.plausible?.mapNotNull { corrected(it) ?: it.maxSpeed ?: RoadMatcher.estimate(it.highway) }?.maxOrNull()
+        val allowed = match?.plausible?.mapNotNull { it.maxSpeed ?: RoadMatcher.estimate(it.highway) }?.maxOrNull()
         val overNow = source == LimitSource.ROAD && allowed != null && speed > allowed + 3 && t.accuracyMeters <= 30f && !t.isDeadReckoning
         if (!overNow) overSince = 0L else if (overSince == 0L) overSince = now
         val over = overNow && now - overSince >= 3_000L // one bad speed reading is not speeding
@@ -357,15 +325,21 @@ object RoadSafetyEngine {
         }
 
         val nearby = if (lat != null && lng != null) cameras.count { haversine(lat, lng, it.lat, it.lng) < 5_000 } else 0
-        // Card and bubble stay until the camera is passed; a reading or two without it (heading jitter close to it) does not hide them.
-        if (alert != null) { shownAlert = alert; shownAt = now }
-        // Owner 2026-12-07: chimes went on after the camera was passed. The 2.5 s grace is for heading jitter
-        // before the camera; once it is beside or behind the car the alert ends at once.
-        if (alert == null && lat != null && lng != null) shownAlert?.point?.let { p ->
-            val d = haversine(lat, lng, p.lat, p.lng)
-            if (d < 15 || RoadMatcher.angleDiff(bearing(lat, lng, p.lat, p.lng), t.bearingDeg.toDouble()) > 80) shownAt = 0L
-        }
-        val shown = alert ?: shownAlert?.takeIf { now - shownAt < 2_500L }
+        // Owner 2026-12-09: once shown, the warning stays until the camera is behind the car, and its distance only
+        // counts down. A later reading that does not pick it (path or heading check changing its mind) does not
+        // withdraw it; a different, nearer camera replaces it.
+        val was = shownAlert
+        if (alert != null) {
+            shownAlert = if (was != null && was.point.id == alert.point.id) alert.copy(distanceM = minOf(alert.distanceM, was.distanceM)) else alert
+            shownAt = now
+        } else if (was != null && lat != null && lng != null) {
+            val d = haversine(lat, lng, was.point.lat, was.point.lng)
+            val passed = d < 15 || RoadMatcher.angleDiff(bearing(lat, lng, was.point.lat, was.point.lng), t.bearingDeg.toDouble()) > 80 ||
+                d > was.distanceM + 60 // driving away from it (turned off before it)
+            shownAlert = if (passed) null else was.copy(distanceM = minOf(was.distanceM, d.roundToInt()))
+        } else if (was != null && now - shownAt > 2_500L) shownAlert = null // no position at all
+        if (!prefs.radarEnabled) shownAlert = null
+        val shown = shownAlert
         _state.value = RoadSafetyState(speed, limit, source, road?.name.orEmpty(), over, shown, shown != null, snap, nearby, trip)
     }
 
@@ -375,9 +349,11 @@ object RoadSafetyEngine {
         val held = announced?.takeIf { System.currentTimeMillis() - announcedSeenAt < 10_000L }
         val leadM = RadarLead.pickRange(t.speedKmh, held?.let { haversine(lat, lng, it.lat, it.lng) })
         val skip = { cam: RadarPoint ->
+            safetyLog.notWarned(cam.id, true, "on the carriageway coming the other way")
             if (otherSideLogged.add(cam.id)) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "camera ${cam.id} skipped: on the carriageway coming the other way")
         }
         val offPath = { cam: RadarPoint, why: String ->
+            safetyLog.notWarned(cam.id, false, why)
             if (offPathLogged.add(cam.id)) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety", "camera ${cam.id} not on the road ahead: $why")
         }
         val path = runCatching { pathAhead(lat, lng, t, leadM + 100.0) }.getOrNull()
@@ -386,10 +362,17 @@ object RoadSafetyEngine {
         val (c, d) = RadarPick.pick(usable, lat, lng, t.bearingDeg.toDouble(), leadM, held, skip, path, offPath) { cam ->
             roadCells["${floor(cam.lat / CELL_DEG).toInt()}_${floor(cam.lng / CELL_DEG).toInt()}"]
         } ?: return null
-        return RadarAlert(c, d.roundToInt(), c.maxSpeed ?: postedLimit)
+        // One number per moment (owner 2026-12-09): the card and the sentence quote the limit the engine uses for
+        // the road, posted only; the camera's own tag (OSM maxspeed on the camera node, the "80" beside a 120
+        // road on 9 Dec) is only logged. No posted limit = the camera is announced without a speed.
+        val posted = postedLimit
+        if (c.maxSpeed != null && c.maxSpeed != posted && camLimitLogged.add(c.id)) (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety",
+            "camera ${c.id}: its own tag says ${c.maxSpeed}, the road's posted limit is ${posted ?: "unknown"}; showing ${posted ?: "no number"}")
+        return RadarAlert(c, d.roundToInt(), posted)
     }
 
     private val offPathLogged = HashSet<String>()
+    private val camLimitLogged = HashSet<String>()
 
     /**
      * The line the car will drive: the route while navigating (and on it), else the matched road followed forward.
@@ -441,13 +424,11 @@ object RoadSafetyEngine {
         val same = before != null && now - announcedSeenAt < 120_000L &&
             (before.id == alert.point.id || haversine(before.lat, before.lng, alert.point.lat, alert.point.lng) < 30)
         announcedSeenAt = now
-        val second = RadarLead.second(leadM)
-        val warnAgain = same && secondFor != alert.point.id && alert.distanceM <= second && firstWarnM > second + 50
-        if (!same || warnAgain) {
-            if (!same) { announced = alert.point; firstWarnM = alert.distanceM; secondFor = null }
-            else secondFor = alert.point.id
+        // One alert per camera per approach (owner 2026-12-09: the second, closer warning is gone).
+        if (!same) {
+            announced = alert.point
             (appContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Safety",
-                "camera ${alert.point.id}: ${if (same) "second" else "first"} warning at ${alert.distanceM} m (speed $speedKmh, distance now $leadM m, second at $second m)")
+                "camera ${alert.point.id}: warning at ${alert.distanceM} m (speed $speedKmh, warning distance $leadM m)")
             AlertBell.ring(AlertBell.Kind.CAMERA)
             // The sentence after the siren (1.3 s), not over it.
             if (prefs.radarVoice) radarAnnouncement(alert, speedKmh, arabic()).let { text -> main.postDelayed({ speak(text, arabic(), radar = true) }, if (prefs.alertBell) 1_350L else 0L) }
