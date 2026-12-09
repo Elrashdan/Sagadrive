@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Ringing vs answered for SIM calls: Samsung's call notification does not say it (answer button from the car). -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- SIM chooser on the car (owner approved 2026-12-09): Samsung lists the calling SIMs only with this. -->
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />

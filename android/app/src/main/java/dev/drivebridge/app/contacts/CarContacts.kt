@@ -15,7 +15,7 @@ data class CarContact(val name: String, val number: String, val label: String, v
 object CarContacts {
     fun canRead(context: Context) = granted(context, Manifest.permission.READ_CONTACTS)
     fun canCall(context: Context) = granted(context, Manifest.permission.CALL_PHONE)
-    fun canReadSims(context: Context) = granted(context, Manifest.permission.READ_PHONE_STATE)
+    fun canReadSims(context: Context) = granted(context, Manifest.permission.READ_PHONE_STATE) && granted(context, Manifest.permission.READ_PHONE_NUMBERS)
 
     private fun granted(context: Context, p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
@@ -78,23 +78,14 @@ object CarContacts {
             .also { if (it && sim != null) prefs(context).edit().putString(simKey(number), sim.id).apply() }
     }
 
-    /** The SIMs that can call, with the phone's own names (needs READ_PHONE_STATE; empty without it). Owner 2026-12-09. */
+    /** The SIMs that can call, with the phone's own names (needs READ_PHONE_STATE + READ_PHONE_NUMBERS; empty without them). Owner 2026-12-09. */
     @SuppressLint("MissingPermission")
     fun sims(context: Context): List<Pair<android.telecom.PhoneAccountHandle, String>> {
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+        // Owner log 2026-12-09 17:47: Samsung (Android 16) refuses this without READ_PHONE_NUMBERS; the SIM-card route is system-only.
         val telecom = runCatching { tm.callCapablePhoneAccounts.map { h -> h to (tm.getPhoneAccount(h)?.label?.toString()?.takeIf { it.isNotBlank() } ?: h.id) } }
-        // Owner 2026-12-09 (log 17:30:16): Telecom gave 0 SIMs with the permission granted. Second source: the active SIM cards.
-        val subs = if (telecom.getOrNull().orEmpty().size >= 2 || android.os.Build.VERSION.SDK_INT < 30) Result.success(emptyList()) else runCatching {
-            val sm = context.getSystemService(android.telephony.SubscriptionManager::class.java)
-            val phone = context.getSystemService(android.telephony.TelephonyManager::class.java)
-            sm.activeSubscriptionInfoList.orEmpty().mapNotNull { info ->
-                val h = phone.createForSubscriptionId(info.subscriptionId).phoneAccountHandle ?: return@mapNotNull null
-                h to (info.displayName?.toString()?.takeIf { it.isNotBlank() } ?: "SIM ${info.simSlotIndex + 1}")
-            }
-        }
-        simNote = "telecom ${telecom.fold({ "${it.size}" }, { it.toString() })}, sim cards ${subs.fold({ "${it.size}" }, { it.toString() })}"
-        // The two sources may name the same SIM differently: take the longer list, never both.
-        return listOf(telecom.getOrNull().orEmpty(), subs.getOrNull().orEmpty()).maxBy { it.size }
+        simNote = telecom.fold({ "${it.size} found" }, { it.toString() })
+        return telecom.getOrDefault(emptyList())
     }
 
     /** Where the last [sims] answer came from, for the log. */
