@@ -68,6 +68,32 @@ class AndroidAutoServer(
     private var activeSurface: Surface? = null
     @Volatile
     private var lastRxMs: Long = 0L
+    /** The session answered (owner 2026-12-09, item 28): a frame from the phone since it started. */
+    @Volatile private var aliveFlag = false
+    /** One restart after a live session dropped (item 31); a second failure stops and the car screen shows the button. */
+    private var retryingAfterDrop = false
+
+    /** After a session ended: false = stop the loop. [side] = which side ended it, for the log and the car screen. */
+    private fun afterEnd(side: String): Boolean {
+        val was = aliveFlag
+        aliveFlag = false
+        if (was) {
+            retryingAfterDrop = true
+            logger.w("AndroidAutoServer", "Android Auto dropped, side: $side; restarting the session once (not the link)")
+            connectionState.update { it.copy(aaAlive = false, aaDropped = side) }
+            return true
+        }
+        connectionState.update { it.copy(aaAlive = false) }
+        if (!retryingAfterDrop) return true
+        retryingAfterDrop = false
+        logger.w("AndroidAutoServer", "restart after the drop failed ($side): stopped; the car screen offers Android Auto")
+        connectionState.setPhase(
+            phase = ConnectionPhase.NEEDS_TAP,
+            detailAr = "انقطع Android Auto ولم تنجح إعادة التشغيل. افتح Android Auto على الهاتف.",
+            detailEn = "Android Auto dropped and the restart failed. Open Android Auto on the phone.",
+        )
+        return false
+    }
     @Volatile
     private var lastKeepAlivePingMs: Long = 0L
     @Volatile
@@ -190,6 +216,7 @@ class AndroidAutoServer(
                     )
                     linkLostSinceMs = null
                     attempt = 0
+                    if (!afterEnd("Android Auto app")) break // the phone ended it
                     delay(RETRY_DELAY_MS) // session ended cleanly: short pause, then reconnect
                 } catch (err: Throwable) {
                     resetSessionState(drainWriter = true)
@@ -203,6 +230,12 @@ class AndroidAutoServer(
                     val isRefused = err.message?.contains("ECONNREFUSED", ignoreCase = true) == true
 
                     logger.w("AndroidAutoServer", "Session ended (${err.javaClass.simpleName}): ${err.message}")
+                    val side = when {
+                        !connectionState.snapshot.value.carScreenLinked -> "link"
+                        isRefused -> "Android Auto app"
+                        else -> "session"
+                    }
+                    if (!afterEnd(side)) break
 
                     if (isRefused) {
                         connectionState.setPhase(
@@ -385,6 +418,12 @@ class AndroidAutoServer(
                 }
 
                 lastRxMs = System.currentTimeMillis()
+                if (!aliveFlag) {
+                    aliveFlag = true
+                    if (retryingAfterDrop) logger.i("AndroidAutoServer", "restart after the drop worked")
+                    retryingAfterDrop = false
+                    connectionState.update { it.copy(aaAlive = true, aaDropped = null) }
+                }
                 val plainChunk = if (rawFrame.isEncrypted) tls.decrypt(rawFrame.payload) else rawFrame.payload
                 val fullPayload = reassembler.accept(rawFrame, plainChunk) ?: continue
                 val msg = AaFraming.unpackTypedPayload(rawFrame.channelId, rawFrame.flags, fullPayload)
@@ -862,7 +901,9 @@ class AndroidAutoServer(
         micCapture.stop()
         videoDecoder.stop()
         audioPlayer.stopAll()
-        connectionState.update { it.copy(aaServerReachable = false) }
+        aliveFlag = false
+        retryingAfterDrop = false
+        connectionState.update { it.copy(aaServerReachable = false, aaAlive = false, aaDropped = null) }
     }
 
     private fun readBigEndianLong(bytes: ByteArray, offset: Int): Long {
@@ -880,7 +921,7 @@ class AndroidAutoServer(
         const val HANDSHAKE_READ_TIMEOUT_MS = 15_000
         const val ACTIVE_READ_POLL_MS = 5_000
         const val KEEPALIVE_PING_INTERVAL_MS = 10_000L
-        const val HARD_IDLE_TIMEOUT_MS = 60_000L
+        const val HARD_IDLE_TIMEOUT_MS = 25_000L // two pings (10 s apart) unanswered = dropped (was 60 s)
         const val WRITER_DRAIN_TIMEOUT_MS = 1_000L
         const val MAX_CONNECT_ATTEMPTS = 8
         const val EARLY_HINT_ATTEMPTS = 3

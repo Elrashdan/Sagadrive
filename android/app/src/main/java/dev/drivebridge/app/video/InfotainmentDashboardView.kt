@@ -39,6 +39,8 @@ import dev.drivebridge.app.apps.AppLaunchResult
 import dev.drivebridge.app.apps.InstalledAppsRepository
 import dev.drivebridge.app.apps.LaunchableApp
 import dev.drivebridge.app.care.LiveCarState
+import dev.drivebridge.app.connection.carState
+import dev.drivebridge.app.connection.words
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.media.MediaPlaybackState
 import dev.drivebridge.app.media.MediaSessionController
@@ -423,6 +425,36 @@ class InfotainmentDashboardView(
     )
 
     private class BannerAction(val label: String, val run: () -> Unit)
+
+    private var shownCarState: dev.drivebridge.app.connection.CarState? = null
+
+    /**
+     * Items 29-30: Android Auto not running or dropped → say so on the car screen with one button that opens Android
+     * Auto on the phone and restarts our session (the phone's head unit server can only be started inside Android Auto).
+     */
+    private fun showCarState(isAr: Boolean) {
+        val app = context.applicationContext as? dev.drivebridge.app.DriveBridgeApp ?: return
+        val snap = app.connectionState.snapshot.value
+        val st = snap.carState()
+        if (st == shownCarState) return
+        shownCarState = st
+        if (st != dev.drivebridge.app.connection.CarState.NOT_RUNNING && st != dev.drivebridge.app.connection.CarState.DROPPED) return
+        val why = when (snap.aaDropped) {
+            "link" -> if (isAr) " (انقطع اتصال الشاشة)" else " (the screen link dropped)"
+            "session" -> if (isAr) " (توقفت الجلسة عن الرد)" else " (the session stopped answering)"
+            "Android Auto app" -> if (isAr) " (أنهاه تطبيق Android Auto)" else " (the Android Auto app ended it)"
+            else -> ""
+        }
+        showBanner(st.words(isAr) + why, 60_000L, BannerAction(if (isAr) "افتح Android Auto" else "Open Android Auto") {
+            val opened = dev.drivebridge.app.aa.AndroidAutoLauncher.open(context.applicationContext)
+            app.logger.i("Link", "car screen: open Android Auto on the phone = $opened, restarting the session")
+            runCatching {
+                context.startService(android.content.Intent(context, dev.drivebridge.app.service.UsbLinkForegroundService::class.java)
+                    .setAction(dev.drivebridge.app.service.UsbLinkForegroundService.ACTION_RETRY_AA))
+            }
+            if (!opened) showTransientBanner(if (isAr) "افتح Android Auto على الهاتف ← ⋮ ← Start head unit server" else "On the phone: Android Auto → ⋮ → Start head unit server")
+        })
+    }
 
     private fun showBanner(message: String, durationMs: Long, action: BannerAction?) {
         activeBannerText = message
@@ -2000,6 +2032,7 @@ class InfotainmentDashboardView(
         val settings = settingsProvider()
         val liveCar = liveCarStateProvider()
         val isAr = settings.language == AppLanguage.AR
+        showCarState(isAr)
 
         checkNight()
         if (videoLocked() && browser?.exitVideo() == true) showVideoLocked()

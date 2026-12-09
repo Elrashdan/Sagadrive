@@ -1,5 +1,7 @@
 package dev.drivebridge.app.video
 
+import dev.drivebridge.app.connection.carState
+import dev.drivebridge.app.connection.words
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -362,7 +364,7 @@ class CarSettingsPanel(
         body.addView(kit.group(
             statusRow(t("شاشة السيارة (USB)", "Car screen (USB)"), if (linked) t("متصلة", "Linked") else t("غير متصلة", "Not linked"), linked,
                 snap.connectedCarName.ifBlank { "${snap.carWidth}×${snap.carHeight}" }),
-            statusRow("Android Auto", if (snap.aaServerReachable) t("يعمل", "Running") else t("لا يعمل", "Not running"), snap.aaServerReachable,
+            statusRow("Android Auto", snap.carState().words(isAr), snap.carState() == dev.drivebridge.app.connection.CarState.CONNECTED,
                 if (snap.displayMode == DisplayMode.ANDROID_AUTO) t("معروض الآن", "On screen now") else null),
             statusRow(t("الصورة", "Video"), "${perf.carEncodeFps} fps · ${perf.txKbps} kbps", perf.carEncodeFps > 0, null),
         ))

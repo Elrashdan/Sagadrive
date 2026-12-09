@@ -40,7 +40,10 @@ import dev.drivebridge.app.DriveBridgeApp
 import dev.drivebridge.app.MainActivity
 import dev.drivebridge.app.R
 import dev.drivebridge.app.aa.AndroidAutoServer
+import dev.drivebridge.app.connection.CarState
 import dev.drivebridge.app.connection.ConnectionPhase
+import dev.drivebridge.app.connection.carState
+import dev.drivebridge.app.connection.words
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.connection.TransportKind
 import dev.drivebridge.app.link.CarSession
@@ -127,6 +130,20 @@ class UsbLinkForegroundService : Service() {
         carDisplay = CarDisplay(this, app.logger)
         createNotificationChannel()
 
+        // Item 28: the notification says the one car state, updated when it changes (it said "connecting" for good).
+        serviceScope.launch {
+            var last: CarState? = null
+            app.connectionState.snapshot.collect { snap ->
+                val st = snap.carState()
+                if (st == last) return@collect
+                last = st
+                app.logger.i("Link", "state: ${st.words(false)}${snap.aaDropped?.let { " (side: $it)" }.orEmpty()}")
+                if (activeTransport != null) runCatching {
+                    getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+                }
+            }
+        }
+
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { s ->
                 cachedSettings = s
@@ -172,6 +189,13 @@ class UsbLinkForegroundService : Service() {
                     stopBridgeSession()
                     stopSelf()
                 }
+                return START_NOT_STICKY
+            }
+
+            ACTION_RETRY_AA -> {
+                // The car screen's button after a drop (item 30): restart only the Android Auto session.
+                app.logger.i("AndroidAutoServer", "car screen asked to restart Android Auto")
+                if (activeTransport != null) startAndroidAuto()
                 return START_NOT_STICKY
             }
 
@@ -846,7 +870,7 @@ class UsbLinkForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_drivebridge)
             .setContentTitle(getString(R.string.notif_title))
-            .setContentText(getString(if (micReady) R.string.notif_text_connecting else R.string.notif_text_mic))
+            .setContentText(if (micReady) app.connectionState.snapshot.value.carState().words(resources.configuration.locales[0].language == "ar") else getString(R.string.notif_text_mic))
             .setOngoing(true)
             .setContentIntent(openHomePi)
             .addAction(0, getString(R.string.action_open_aa), openAaPi)
@@ -883,6 +907,7 @@ class UsbLinkForegroundService : Service() {
         const val CHANNEL_ID = "drivebridge_link_channel"
         const val NOTIFICATION_ID = 2025
         const val ACTION_REFRESH_TYPES = "dev.drivebridge.app.ACTION_REFRESH_TYPES"
+        const val ACTION_RETRY_AA = "dev.drivebridge.app.ACTION_RETRY_AA"
 
         /** False = started in the background, where Android gives the service a silent microphone. */
         @Volatile var micReady = true
