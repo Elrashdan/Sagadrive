@@ -530,7 +530,14 @@ class CarSnapshotTest {
         val d = settled(dash())
         d.tab("PHONE")
         settled(d)
-        assertBar(d, "messageCard")
+        // Item 32: a small island at the top centre, over the page; the page keeps its full size.
+        val card = field<android.view.View>(d, "messageCard")
+        val pane = field<android.view.ViewGroup>(d, "contentPaneRoot")
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, card.visibility)
+        org.junit.Assert.assertTrue("narrower than the screen area", card.width < pane.width)
+        org.junit.Assert.assertEquals("centred", (pane.width - card.width) / 2, card.left)
+        org.junit.Assert.assertTrue("near the top", card.top in 1 until card.height)
+        org.junit.Assert.assertEquals("nothing moved", 0, pane.paddingBottom)
         paparazzi.snapshot(opaque(settled(d)))
     }
 

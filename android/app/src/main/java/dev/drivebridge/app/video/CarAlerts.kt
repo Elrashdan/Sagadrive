@@ -174,10 +174,42 @@ class MessageHeadsUpView(
         arrange()
     }
 
+    /**
+     * Owner 2026-12-09 (items 32, 35): on other screens a message is a small island at the top, over the page (nothing
+     * moves): picture, name (18 sp, the car font's semibold) over one line of text (16 sp), close; tap opens it. A reply
+     * in progress keeps the bottom bar (its countdown and Cancel).
+     */
+    var island = false
+        set(value) { if (field != value) { field = value; arrange() } }
+
+    /** 44 dp with one line, 72 dp with the text under the name. */
+    val islandHeightDp: Float get() = if (body.text.isNullOrBlank()) 44f else 72f
+
     /** Card: name row, text, time left, buttons. Bar: one row (picture, name over two lines of text, buttons, close), time left under it. */
     private fun arrange() {
         listOf(icon, sender, body, left, actions, closeButton).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         removeAllViews()
+        if (island) {
+            setPadding(kit.dp(12f), kit.dp(6f), kit.dp(6f), kit.dp(6f))
+            background = kit.rounded(Color.argb(235, 28, 28, 30), 22f) // 92 % surface
+            sender.textSize = 18f
+            body.textSize = 16f
+            sender.maxLines = 1
+            body.maxLines = 1
+            addView(LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(icon, LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(10f) })
+                addView(LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    addView(sender, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                    addView(body.apply { setPadding(0, 0, 0, 0) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(closeButton, LayoutParams(kit.dp(48f), kit.dp(48f)))
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            return
+        }
+        background = kit.floatingGlass(this, 24f)
         if (!wide) {
             setPadding(kit.dp(14f), kit.dp(12f), kit.dp(14f), kit.dp(12f))
             // Phase 7: the card has the whole car panel now; the text is big enough to read at a glance.

@@ -624,7 +624,8 @@ class InfotainmentDashboardView(
         tvClock = TextView(context).apply {
                 typeface = CarType.regular(context)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f) // the dock is narrow (CarPlay-like, 1.27.0): fixed size, never cut
+            // Nayl bottom bar: 34 sp bold (owner 2026-12-09, item 35). The side dock is 84 dp wide: "12:37" at 34 sp would be cut, so 20.
+            if (nayl()) setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f) else setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f)
             typeface = CarType.bold(context)
             fontFeatureSettings = "tnum"
             includeFontPadding = false
@@ -688,25 +689,27 @@ class InfotainmentDashboardView(
         bubble.addView(btGlyph, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginStart = dp(3f) })
         signalGlyph = LinkGlyphView(context, bluetooth = false, inkColor = ink)
         bubble.addView(signalGlyph, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginStart = dp(3f) })
-        header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26f)).apply { topMargin = dp(6f) })
-        if (isNayl) bar.addView(header, LinearLayout.LayoutParams(dp(110f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        // Nayl: the 34 sp clock leaves no room under it in the 72 dp bar, so the chip sits beside it.
+        if (isNayl) { header.orientation = LinearLayout.HORIZONTAL; header.gravity = Gravity.CENTER_VERTICAL; header.layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26f)).apply { if (isNayl) marginStart = dp(10f) else topMargin = dp(6f) })
+        if (isNayl) bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         else bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // 2-5. Weighted slots
         val slots = LinearLayout(context).apply { orientation = if (isNayl) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
         fun slotLp() = if (isNayl) LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(4f), 0, dp(4f), 0) }
             else LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(2f), 0, dp(2f)) }
-        slots.addView(dockSlot(glyphTile("#0A84FF", R.drawable.ic_pd_home), if (isAr) "الرئيسية" else "Home") {
+        slots.addView(dockSlot(dockGlyph("#0A84FF", R.drawable.ic_pd_home), if (isAr) "الرئيسية" else "Home") {
             selectTab(InfotainmentTab.COCKPIT)
             centerMap()
         }.also { dockTabItems[InfotainmentTab.COCKPIT] = it }, slotLp())
-        slots.addView(dockSlot(glyphTile("#FF6B35", R.drawable.ic_pd_radio), if (isAr) "الوسائط" else "Media") {
+        slots.addView(dockSlot(dockGlyph("#FF6B35", R.drawable.ic_pd_radio), if (isAr) "الوسائط" else "Media") {
             selectTab(if (activeTab == InfotainmentTab.MEDIA) InfotainmentTab.COCKPIT else InfotainmentTab.MEDIA)
         }.also { dockTabItems[InfotainmentTab.MEDIA] = it }, slotLp())
-        slots.addView(dockSlot(glyphTile("#16803C", R.drawable.ic_pd_phone), if (isAr) "الهاتف" else "Phone") {
+        slots.addView(dockSlot(dockGlyph("#16803C", R.drawable.ic_pd_phone), if (isAr) "الهاتف" else "Phone") {
             selectTab(if (activeTab == InfotainmentTab.PHONE) InfotainmentTab.COCKPIT else InfotainmentTab.PHONE)
         }.also { dockTabItems[InfotainmentTab.PHONE] = it }, slotLp())
-        slots.addView(dockSlot(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile("#7C5CFF", R.drawable.ic_pd_navigation), if (isAr) "أوتو" else "Auto") {
+        slots.addView(dockSlot(if (nayl()) dockGlyph("#7C5CFF", R.drawable.ic_pd_navigation) else appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile("#7C5CFF", R.drawable.ic_pd_navigation), if (isAr) "أوتو" else "Auto") {
             keyboardController.hide()
             onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
         }, slotLp())
@@ -714,7 +717,7 @@ class InfotainmentDashboardView(
         else bar.addView(slots, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6f) })
 
         // More: every app and screen, Settings included.
-        slots.addView(dockSlot(glyphTile("#5B6270", R.drawable.ic_pd_apps), if (isAr) "المزيد" else "More") {
+        slots.addView(dockSlot(dockGlyph("#5B6270", R.drawable.ic_pd_apps), if (isAr) "المزيد" else "More") {
             selectTab(if (activeTab == InfotainmentTab.APPS) InfotainmentTab.COCKPIT else InfotainmentTab.APPS)
         }.also { dockTabItems[InfotainmentTab.APPS] = it }, slotLp())
         if (isNayl) {
@@ -751,13 +754,26 @@ class InfotainmentDashboardView(
                 addView(ImageView(context).apply {
                     setImageDrawable(icon)
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                }, LinearLayout.LayoutParams(dp(50f), dp(50f)))
+                }, if (nayl()) LinearLayout.LayoutParams(dp(32f), dp(32f)) else LinearLayout.LayoutParams(dp(50f), dp(50f)))
             }
             addView(col, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            // Nayl (item 34): nothing drawn around the glyph; a press is a round ripple (no mask = circle), target >= 48 dp.
+            if (nayl()) {
+                minimumWidth = dp(48f); minimumHeight = dp(48f)
+                foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(70, 255, 255, 255)), null, null)
+            }
             setOnClickListener { onClick() }
         }
 
+    /** Nayl: the bare white glyph on black (owner 2026-12-09, item 34); otherwise the coloured tile. */
+    private fun dockGlyph(color: String, glyph: Int): android.graphics.drawable.Drawable? =
+        if (nayl()) androidx.core.content.ContextCompat.getDrawable(context, glyph)?.mutate()?.apply { setTint(Color.WHITE) } else glyphTile(color, glyph)
+
     private fun styleDockActive(item: android.view.ViewGroup, active: Boolean) {
+        if (nayl()) { // no box: the picked one is the accent colour
+            ((item.getChildAt(0) as? android.view.ViewGroup)?.getChildAt(0) as? ImageView)?.setColorFilter(if (active) kit.accent else Color.WHITE)
+            return
+        }
         item.background = if (active) roundedBg("#33FFFFFF", dpF(16f)) else null
     }
 
@@ -2230,6 +2246,7 @@ class InfotainmentDashboardView(
         callCard.setWide(!here)
         radarCard.setWide(!here)
         messageCard.setWide(!here)
+        messageCard.island = !here && reply == null
         // The call card stays for the whole call, ringing or talking (owner 2026-12-03: mic, volume and end always at hand).
         val showCall = call != null
         callCard.bind(if (showCall) call else null)
@@ -2248,7 +2265,43 @@ class InfotainmentDashboardView(
         // Nayl: a camera card shows the speed itself, so the map pill is only for calls and messages.
         speedPill.visibility = if ((card != null && !(nayl() && small)) || mapFullscreen) VISIBLE else GONE
         if (card != null && here) placeAlertCard(card)
-        if (card != null && !here) showBar(card) else hideBar()
+        if (card != null && !here && card === messageCard && messageCard.island) { hideBar(); showIsland() }
+        else { hideIsland(); if (card != null && !here) showBar(card) else hideBar() }
+    }
+
+    private var islandUp = false
+
+    /** Item 32: top centre, 8 dp down, at most 420 dp wide; slides down 24 dp with a fade (180 ms). Nothing else moves. */
+    private fun showIsland() {
+        val root = contentPaneRoot
+        if (root.width == 0) return
+        val w = minOf(root.width - dp(32f), dp(420f))
+        setCardPlace(messageCard, w, dp(messageCard.islandHeightDp), (root.width - w) / 2, dp(8f))
+        if (islandUp) return
+        islandUp = true
+        messageCard.animate().cancel()
+        if (Motion.enabled) {
+            messageCard.alpha = 0f
+            messageCard.translationY = -dp(24f).toFloat()
+            messageCard.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        } else { messageCard.alpha = 1f; messageCard.translationY = 0f }
+    }
+
+    /** Leaves upwards over 160 ms (a picture of it, as the card itself is already hidden). */
+    private fun hideIsland() {
+        if (!islandUp) return
+        islandUp = false
+        val old = messageCard
+        old.translationY = 0f
+        if (!Motion.enabled || old.width == 0 || old.height == 0) return
+        runCatching {
+            val shot = android.graphics.Bitmap.createBitmap(old.width, old.height, android.graphics.Bitmap.Config.ARGB_8888)
+            old.draw(android.graphics.Canvas(shot))
+            val ghost = android.widget.ImageView(context).apply { setImageBitmap(shot) }
+            val lp = old.layoutParams as LayoutParams
+            contentPaneRoot.addView(ghost, LayoutParams(lp.width, lp.height, Gravity.TOP or Gravity.LEFT).apply { leftMargin = lp.leftMargin; topMargin = lp.topMargin })
+            ghost.animate().translationY(-dp(24f).toFloat()).alpha(0f).setDuration(160).withEndAction { contentPaneRoot.removeView(ghost); shot.recycle() }.start()
+        }
     }
 
     /** Exactly over the drive card on the home screen. */
