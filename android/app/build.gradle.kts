@@ -15,8 +15,8 @@ android {
         applicationId = "dev.drivebridge.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 87
-        versionName = "1.31.2-beta"
+        versionCode = 88
+        versionName = "1.32.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Optional backup routing: a free OpenRouteService key (email sign-up) as ORS_API_KEY=... in
