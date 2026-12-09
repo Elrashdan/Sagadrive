@@ -199,7 +199,7 @@ object Navigator {
         val tomTomKey = dev.drivebridge.app.dashboard.DashboardPrefs.current.trafficKey.trim()
         if (tomTomKey.isNotEmpty()) {
             val url = "https://api.tomtom.com/routing/1/calculateRoute/$fromLat,$fromLng:$toLat,$toLng/json" +
-                "?key=$tomTomKey&traffic=true&routeType=fastest&travelMode=car&instructionsType=coded&routeRepresentation=polyline" +
+                "?key=$tomTomKey&traffic=true&routeType=fastest&travelMode=car&instructionsType=coded&routeRepresentation=polyline&sectionType=traffic" +
                 (if (alternatives) "&maxAlternatives=2" else "") +
                 (heading?.let { "&vehicleHeading=${(it % 360 + 360) % 360}" } ?: "")
             runCatching { NavRoute.parseTomTom(JSONObject(http(url))).filter { it.points.size > 1 } }
