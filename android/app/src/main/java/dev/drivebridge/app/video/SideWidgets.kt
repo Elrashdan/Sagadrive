@@ -117,7 +117,11 @@ object RingStyle {
     }
 }
 
-class BatteryRingView(context: Context) : View(context) {
+/**
+ * Phone battery. [capsule] (Nayl home, owner round 4: it did not match the music bubble under it): drawn like that
+ * bubble, a black capsule with the same rim, its edge the charge ring (same width and empty colour), % in the middle.
+ */
+class BatteryRingView(context: Context, private val capsule: Boolean = false) : View(context) {
     var percent: Int = -1
         set(value) { if (field != value) { field = value; invalidate(); contentDescription = "$value%" } }
     /** From the battery broadcast (owner 2026-12-09, item 33): a bolt inside the ring while charging. */
@@ -132,8 +136,15 @@ class BatteryRingView(context: Context) : View(context) {
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
 
+    private val fillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 255, 255, 255); style = Paint.Style.STROKE }
+    private val empty = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = RingStyle.EMPTY }
+    private val ring = Path()
+    private val ringPart = Path()
+
     override fun onDraw(c: Canvas) {
         if (percent < 0 || width == 0) return
+        if (capsule) return drawCapsule(c)
         val d = height.toFloat()
         val stroke = RingStyle.STROKE_DP * resources.displayMetrics.density // same as the music bubble's ring
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
@@ -163,6 +174,44 @@ class BatteryRingView(context: Context) : View(context) {
         label.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
         val x = if (rtl) width - d - d * 0.25f else d + d * 0.25f
         c.drawText("$percent%", x, d / 2f - (label.descent() + label.ascent()) / 2f, label)
+    }
+
+    private fun drawCapsule(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val density = resources.displayMetrics.density
+        val stroke = RingStyle.STROKE_DP * density
+        c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, fillBg)
+        rim.strokeWidth = density
+        c.drawRoundRect(density / 2, density / 2, w - density / 2, h - density / 2, h / 2, h / 2, rim)
+        arc.color = Color.parseColor(if (percent <= 15) "#FF453A" else if (percent <= 30) "#FF9F0A" else "#30D158")
+        // RingStyle draws upright capsules: turned a quarter, the charge starts at the left end and runs over the top.
+        c.save()
+        c.translate(0f, h)
+        c.rotate(-90f)
+        RingStyle.drawCapsule(c, h, w, stroke, percent.coerceIn(0, 100) / 100f, empty, arc, ring, ringPart)
+        c.restore()
+        label.textSize = h * 0.48f
+        label.textAlign = Paint.Align.LEFT
+        val text = "$percent%"
+        val s = if (charging) label.textSize * 0.8f else 0f
+        val gap = if (charging) s * 0.25f else 0f
+        var x = (w - (label.measureText(text) + s + gap)) / 2f
+        val base = h / 2f - (label.descent() + label.ascent()) / 2f
+        if (charging) {
+            val y0 = h / 2f - s / 2f
+            bolt.reset()
+            bolt.moveTo(x + s * 0.62f, y0)
+            bolt.lineTo(x + s * 0.12f, y0 + s * 0.58f)
+            bolt.lineTo(x + s * 0.48f, y0 + s * 0.58f)
+            bolt.lineTo(x + s * 0.36f, y0 + s)
+            bolt.lineTo(x + s * 0.88f, y0 + s * 0.40f)
+            bolt.lineTo(x + s * 0.52f, y0 + s * 0.40f)
+            bolt.close()
+            c.drawPath(bolt, label)
+            x += s + gap
+        }
+        c.drawText(text, x, base, label)
     }
 }
 

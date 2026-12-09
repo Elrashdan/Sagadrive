@@ -413,8 +413,9 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
             .zoom(zoom)
             .tilt(45.0)
             .bearing(state.bearingDeg.toDouble())
-            // Owner 2026-12-09: the arrow holds the middle of the free map area (between the search pill and the bars).
-            .padding(insets[0].toDouble(), insets[1].toDouble(), insets[2].toDouble(), insets[3].toDouble())
+            // Browsing: the arrow holds the middle of the free map area. Navigating (owner 2026-12-09, round 4): low on
+            // it like Google Maps, so the road ahead fills the screen; half the free height added on top = 3/4 down.
+            .padding(insets[0].toDouble(), insets[1] + (if (driving) (height - insets[1] - insets[3]).coerceAtLeast(0) * 0.5 else 0.0), insets[2].toDouble(), insets[3].toDouble())
             .build()
         m.easeCamera(CameraUpdateFactory.newCameraPosition(camera), GLIDE_MS, false)
     }

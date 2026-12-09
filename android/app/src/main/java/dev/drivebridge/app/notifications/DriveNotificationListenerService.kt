@@ -229,7 +229,10 @@ class DriveNotificationListenerService : NotificationListenerService() {
      */
     private fun autoSpeaker(call: CarCall?) {
         // Owner 2026-12-09 (items 20, 22): every call, answered here, on the phone, or dialled from the phone, once per call.
-        if (call == null || call.ringing) return
+        // Samsung posts every call under the same notification key: forget it when the call ends, or only the first
+        // call of the run got the speaker (owner round 4 log: 22:04 and 22:05, no "answered while linked" line).
+        if (call == null) { ringingKey = null; return }
+        if (call.ringing) return
         if (ringingKey == call.key) return
         ringingKey = call.key
         if (!dev.drivebridge.app.safety.CarAudioKeepAlive.running || CallControl.carSpeakerOn()) return

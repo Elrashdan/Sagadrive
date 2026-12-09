@@ -354,7 +354,7 @@ class CarSceneView(context: Context) : View(context) {
 @SuppressLint("ViewConstructor")
 class NaylSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : LinearLayout(kit.context) {
     private val status = kit.text("", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-    private val battery = BatteryRingView(context)
+    private val battery = BatteryRingView(context, capsule = true)
     /** The road's limit: not in this header, the dashboard puts it in the panel's bottom-right corner (owner 2026-12-08). */
     val limitSign = SpeedLimitBadgeView(context)
     private val speed = kit.fitNumber(kit.text("0", 60f, Color.WHITE, bold = true)).apply {
@@ -367,11 +367,12 @@ class NaylSpeedHeader(private val kit: CarKit, private val isAr: Boolean) : Line
 
     init {
         orientation = VERTICAL
-        setPadding(kit.dp(16f), kit.dp(10f), kit.dp(16f), kit.dp(4f))
+        setPadding(kit.dp(14f), kit.dp(10f), kit.dp(16f), kit.dp(4f)) // 14 = the music bubble's edge below
         // Battery top-left in every language (owner 2026-12-08: battery, music bubble and limit sign keep fixed places);
         // the drive line beside it is right-aligned.
         val top = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        top.addView(battery, LayoutParams(kit.dp(84f), kit.dp(26f)))
+        // Same width and left edge as the music bubble under it, so the two read as one column (owner round 4).
+        top.addView(battery, LayoutParams(kit.dp(BubbleView.SIZE_DP), kit.dp(30f)))
         top.addView(status.apply { gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = kit.dp(10f) })
         addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val mid = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }

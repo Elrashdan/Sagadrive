@@ -671,27 +671,29 @@ class InfotainmentDashboardView(
             gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             // Nayl: a dark chip with light signs instead of the white iPhone-style bubble.
-            background = if (isNayl) roundedBg("#1D1F23", dpF(13f)) else roundedBg("#F2F4F7", dpF(13f))
-            setPadding(dp(6f), 0, dp(6f), 0)
+            // Nayl (owner round 4: the chip was too small beside the 32 dp dock glyphs): 40 dp tall, 22-24 dp signs.
+            background = if (isNayl) roundedBg("#1D1F23", dpF(20f)) else roundedBg("#F2F4F7", dpF(13f))
+            if (isNayl) setPadding(dp(12f), 0, dp(12f), 0) else setPadding(dp(6f), 0, dp(6f), 0)
             contentDescription = if (isAr) "الرسائل والاتصال" else "Messages and connection"
             setOnClickListener { selectTab(if (activeTab == InfotainmentTab.NOTIFICATIONS) InfotainmentTab.COCKPIT else InfotainmentTab.NOTIFICATIONS) }
         }
         val bell = FrameLayout(context)
-        bell.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_bell); setColorFilter(Color.parseColor(if (isNayl) "#E8EAED" else "#1C1C1E")) }, FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER))
+        bell.addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_bell); setColorFilter(Color.parseColor(if (isNayl) "#E8EAED" else "#1C1C1E")) }, FrameLayout.LayoutParams(dp(if (isNayl) 22f else 16f), dp(if (isNayl) 22f else 16f), Gravity.CENTER))
         messagesPill = View(context).apply {
             background = roundedBg("#FF3B30", dpF(4f))
             visibility = View.GONE
         }
-        bell.addView(messagesPill, FrameLayout.LayoutParams(dp(8f), dp(8f), Gravity.TOP or Gravity.END))
-        bubble.addView(bell, LinearLayout.LayoutParams(dp(19f), dp(19f)))
+        bell.addView(messagesPill, FrameLayout.LayoutParams(dp(if (isNayl) 10f else 8f), dp(if (isNayl) 10f else 8f), Gravity.TOP or Gravity.END))
+        val sign = if (isNayl) 22f else 15f
+        bubble.addView(bell, LinearLayout.LayoutParams(dp(if (isNayl) 26f else 19f), dp(if (isNayl) 26f else 19f)))
         val ink = Color.parseColor(if (isNayl) "#E8EAED" else "#1C1C1E")
         btGlyph = LinkGlyphView(context, bluetooth = true, inkColor = ink)
-        bubble.addView(btGlyph, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginStart = dp(3f) })
+        bubble.addView(btGlyph, LinearLayout.LayoutParams(dp(sign), dp(sign)).apply { marginStart = dp(if (isNayl) 10f else 3f) })
         signalGlyph = LinkGlyphView(context, bluetooth = false, inkColor = ink)
-        bubble.addView(signalGlyph, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply { marginStart = dp(3f) })
+        bubble.addView(signalGlyph, LinearLayout.LayoutParams(dp(sign), dp(sign)).apply { marginStart = dp(if (isNayl) 10f else 3f) })
         // Nayl: the 34 sp clock leaves no room under it in the 72 dp bar, so the chip sits beside it.
         if (isNayl) { header.orientation = LinearLayout.HORIZONTAL; header.gravity = Gravity.CENTER_VERTICAL; header.layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26f)).apply { if (isNayl) marginStart = dp(10f) else topMargin = dp(6f) })
+        header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(if (isNayl) 40f else 26f)).apply { if (isNayl) marginStart = dp(12f) else topMargin = dp(6f) })
         if (isNayl) bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         else bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -1019,7 +1021,7 @@ class InfotainmentDashboardView(
             val bubble = MediaBubbleView(kit, isAr, mediaController, fixed = true, openApp = ::openPhoneApp) { }.apply { docked = true }
             // Under the battery, top-left in every language (fixed places, owner 2026-12-08).
             frame.addView(bubble, FrameLayout.LayoutParams(bubble.size, bubble.size, Gravity.TOP or Gravity.LEFT).apply {
-                topMargin = dp(44f) // under the battery row (header padding 10 + ring 26 + 8)
+                topMargin = dp(48f) // under the battery capsule (header padding 10 + 30 + 8)
                 leftMargin = dp(14f) // near the edge, like the limit sign on the right (owner 2026-12-08)
             })
             naylMedia = bubble
@@ -2265,33 +2267,42 @@ class InfotainmentDashboardView(
         // Nayl: a camera card shows the speed itself, so the map pill is only for calls and messages.
         speedPill.visibility = if ((card != null && !(nayl() && small)) || mapFullscreen) VISIBLE else GONE
         if (card != null && here) placeAlertCard(card)
-        if (card != null && !here && card === messageCard && messageCard.island) { hideBar(); showIsland() }
+        // Nayl (owner round 4): a call on another screen is an island at the top too, with all its buttons.
+        val island = !here && ((card === messageCard && messageCard.island) || (card === callCard && nayl()))
+        if (card != null && island) { hideBar(); if (islandCard !== card) hideIsland(); showIsland(card) }
         else { hideIsland(); if (card != null && !here) showBar(card) else hideBar() }
     }
 
     private var islandUp = false
+    private var islandCard: View? = null
 
-    /** Item 32: top centre, 8 dp down, at most 420 dp wide; slides down 24 dp with a fade (180 ms). Nothing else moves. */
-    private fun showIsland() {
+    /**
+     * Item 32: top centre, 8 dp down; slides down 24 dp with a fade (180 ms). Nothing else moves. A message is at most
+     * 420 dp wide; a call keeps the wide bar's layout and height (every button) and is at most 680 dp wide.
+     */
+    private fun showIsland(card: View) {
         val root = contentPaneRoot
         if (root.width == 0) return
-        val w = minOf(root.width - dp(32f), dp(420f))
-        setCardPlace(messageCard, w, dp(messageCard.islandHeightDp), (root.width - w) / 2, dp(8f))
+        val call = card === callCard
+        val w = minOf(root.width - dp(32f), dp(if (call) 680f else 420f))
+        setCardPlace(card, w, if (call) barHeight else dp(messageCard.islandHeightDp), (root.width - w) / 2, dp(8f))
         if (islandUp) return
         islandUp = true
-        messageCard.animate().cancel()
+        islandCard = card
+        card.animate().cancel()
         if (Motion.enabled) {
-            messageCard.alpha = 0f
-            messageCard.translationY = -dp(24f).toFloat()
-            messageCard.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-        } else { messageCard.alpha = 1f; messageCard.translationY = 0f }
+            card.alpha = 0f
+            card.translationY = -dp(24f).toFloat()
+            card.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        } else { card.alpha = 1f; card.translationY = 0f }
     }
 
     /** Leaves upwards over 160 ms (a picture of it, as the card itself is already hidden). */
     private fun hideIsland() {
         if (!islandUp) return
         islandUp = false
-        val old = messageCard
+        val old = islandCard ?: messageCard
+        islandCard = null
         old.translationY = 0f
         if (!Motion.enabled || old.width == 0 || old.height == 0) return
         runCatching {
