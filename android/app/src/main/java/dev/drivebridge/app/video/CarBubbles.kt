@@ -365,6 +365,15 @@ class CallBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit
     private var ringing = false
     private var call: dev.drivebridge.app.notifications.CarCall? = null
     private val collapse = Runnable { setOpen(false); place() }
+    private var lit = false
+    /** Item 21: once a second while answered, the speaker button is redrawn if the phone's speaker state moved. */
+    private val watchSpeaker = object : Runnable {
+        override fun run() {
+            if (key == null || ringing) return
+            if (!CallControl.speakerBusy() && CallControl.speakerShown(context) != lit) build()
+            postDelayed(this, 1_000L)
+        }
+    }
 
     private fun t(ar: String, en: String) = if (isAr) ar else en
 
@@ -407,6 +416,8 @@ class CallBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit
         setOpen(false, animate = false) // re-measured with the new buttons
         open(true)
         invalidate()
+        removeCallbacks(watchSpeaker)
+        if (!ringing) postDelayed(watchSpeaker, 1_000L)
     }
 
     private fun build() {
@@ -422,6 +433,7 @@ class CallBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit
             button(R.drawable.ic_pd_vol_up, t("رفع صوت المكالمة", "Call volume up")) { CallControl.volume(context, true); true }
             button(R.drawable.ic_pd_vol_down, t("خفض صوت المكالمة", "Call volume down")) { CallControl.volume(context, false); true }
             val loud = CallControl.speakerShown(context)
+            lit = loud
             button(R.drawable.ic_pd_loudspeaker, if (loud) t("سبيكر الهاتف", "Phone speaker") else t("سماعة الهاتف", "Earpiece"), if (loud) kit.accent else null) {
                 if (CallControl.speakerBusy()) return@button true // the last tap is still being carried out
                 // Lit at once with the choice, then redrawn with the phone's real state once the press is done.

@@ -67,11 +67,26 @@ object CarContacts {
         }
     }
 
-    /** Calls through the phone's own dialer. False when not allowed. */
+    /** Calls through the phone's own dialer, on [sim] when given. False when not allowed. */
     @SuppressLint("MissingPermission")
-    fun call(context: Context, number: String): Boolean {
+    fun call(context: Context, number: String, sim: android.telecom.PhoneAccountHandle? = null): Boolean {
         if (!canCall(context) || number.isBlank()) return false
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
-        return runCatching { tm.placeCall(Uri.fromParts("tel", number, null), null) }.isSuccess
+        val extras = sim?.let { android.os.Bundle().apply { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) } }
+        return runCatching { tm.placeCall(Uri.fromParts("tel", number, null), extras) }.isSuccess
+            .also { if (it && sim != null) prefs(context).edit().putString(simKey(number), sim.id).apply() }
     }
+
+    /** The SIMs that can call, with the phone's own names (needs READ_PHONE_STATE; empty without it). Owner 2026-12-09. */
+    @SuppressLint("MissingPermission")
+    fun sims(context: Context): List<Pair<android.telecom.PhoneAccountHandle, String>> = runCatching {
+        val tm = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+        tm.callCapablePhoneAccounts.map { h -> h to (tm.getPhoneAccount(h)?.label?.toString()?.takeIf { it.isNotBlank() } ?: h.id) }
+    }.getOrDefault(emptyList())
+
+    /** The SIM last used for this number (by its last 9 digits), if any. */
+    fun lastSim(context: Context, number: String): String? = prefs(context).getString(simKey(number), null)
+
+    private fun simKey(number: String) = "sim_" + digits(number).takeLast(9)
+    private fun prefs(context: Context) = context.getSharedPreferences("car_calls", Context.MODE_PRIVATE)
 }

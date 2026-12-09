@@ -53,6 +53,9 @@ class PhonePanel(
     }
 
     private fun t(ar: String, en: String) = if (isAr) ar else en
+    private lateinit var numberRow: LinearLayout
+    private val simRow = LinearLayout(kit.context).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+    private val closeSims = Runnable { showSims(false) }
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = shown.size
@@ -146,7 +149,9 @@ class PhonePanel(
             background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(12f), kit.dp(10f), kit.dp(12f), kit.dp(12f))
         }
+        pad.addView(simRow, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(56f)))
         pad.addView(LinearLayout(context).apply {
+            numberRow = this
             gravity = Gravity.CENTER_VERTICAL
             addView(numberView, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             addView(kit.iconButton(R.drawable.ic_pd_backspace, 48f, Color.WHITE, Color.TRANSPARENT) { setNumber(number.dropLast(1)) }.apply {
@@ -237,7 +242,28 @@ class PhonePanel(
             askOnPhone()
             return
         }
-        onBanner(if (CarContacts.call(context, to)) t("جارٍ الاتصال بـ $name", "Calling $name") else t("تعذر الاتصال", "Couldn't place the call"))
+        val sims = CarContacts.sims(context)
+        if (sims.size < 2) return place(to, name, null)
+        // Two SIMs (owner 2026-12-09): pick one; the one last used for this number is the filled button.
+        val last = CarContacts.lastSim(context, to)
+        simRow.removeAllViews()
+        sims.forEach { (h, label) ->
+            simRow.addView(kit.pill(label, filled = h.id == last) { showSims(false); place(to, name, h) }.apply {
+                contentDescription = t("اتصال بـ $name من $label", "Call $name with $label")
+            }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = kit.dp(8f) })
+        }
+        showSims(true)
+    }
+
+    private fun showSims(show: Boolean) {
+        removeCallbacks(closeSims)
+        simRow.visibility = if (show) View.VISIBLE else View.GONE
+        numberRow.visibility = if (show) View.GONE else View.VISIBLE
+        if (show) postDelayed(closeSims, 10_000L)
+    }
+
+    private fun place(to: String, name: String, sim: android.telecom.PhoneAccountHandle?) {
+        onBanner(if (CarContacts.call(context, to, sim)) t("جارٍ الاتصال بـ $name", "Calling $name") else t("تعذر الاتصال", "Couldn't place the call"))
     }
 
     private fun askOnPhone() {

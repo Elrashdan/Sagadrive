@@ -228,10 +228,10 @@ class DriveNotificationListenerService : NotificationListenerService() {
      * answered while the car is linked and the car offers no call device, the speaker goes on by itself.
      */
     private fun autoSpeaker(call: CarCall?) {
-        if (call == null) { ringingKey = null; return }
-        if (call.ringing) { ringingKey = call.key; return }
-        if (ringingKey != call.key) return
-        ringingKey = null
+        // Owner 2026-12-09 (items 20, 22): every call, answered here, on the phone, or dialled from the phone, once per call.
+        if (call == null || call.ringing) return
+        if (ringingKey == call.key) return
+        ringingKey = call.key
         if (!dev.drivebridge.app.safety.CarAudioKeepAlive.running || CallControl.carSpeakerOn()) return
         val carCalls = Build.VERSION.SDK_INT >= 31 && audio?.availableCommunicationDevices.orEmpty().any {
             it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET

@@ -345,6 +345,7 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
     private val extras = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
     private val names = LinearLayout(context).apply { orientation = VERTICAL }
     private var shown: CarCall? = null
+    private var lit = false
     /** True = the wide bar at the bottom of other screens (owner 1.25.2). */
     var wide = false
         private set
@@ -410,8 +411,11 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
             call.number,
             if (call.ringing) t("مكالمة واردة", "Incoming call") else clock(System.currentTimeMillis() - call.sinceMs),
         ).filter { it.isNotBlank() }.joinToString("  ·  ") { "⁨$it⁩" }
+        // Item 21: the speaker button follows the phone's real state, also when the speaker changed on the phone or by itself.
+        if (!call.ringing && !CallControl.speakerBusy() && CallControl.speakerShown(context) != lit) shown = null
         if (shown?.key == call.key && shown?.ringing == call.ringing && shown?.name == call.name) return
         shown = call
+        lit = CallControl.speakerShown(context)
         title.text = call.name
         if (call.icon != null) { icon.clearColorFilter(); icon.setImageBitmap(call.icon) } else {
             icon.setImageResource(R.drawable.ic_pd_phone)
