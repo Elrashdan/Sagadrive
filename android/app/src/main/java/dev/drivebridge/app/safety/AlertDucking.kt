@@ -66,7 +66,26 @@ object AlertDucking {
     private fun logCar(ctx: Context, devices: Array<out AudioDeviceInfo>, came: Boolean) {
         val car = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } ?: return
         CarBluetoothLog.changed(ctx, came, car.productName?.toString()) { app?.logger?.i("Bluetooth", it) }
+        // Item 27: every silent hold measured, with the spread so far this link.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!came) { goneAt = now; return }
+        if (goneAt == 0L || !btSeen) return
+        gaps += now - goneAt
+        goneAt = 0L
+        app?.logger?.i("Bluetooth", "music held silent ${secs(gaps.last())} s; this link: ${gapSpread(gaps)}")
     }
+
+    private var goneAt = 0L
+    private val gaps = ArrayList<Long>()
+
+    /** "n gaps, shortest a s, median b s, longest c s". */
+    internal fun gapSpread(ms: List<Long>): String {
+        if (ms.isEmpty()) return "no gaps"
+        val s = ms.sorted()
+        return "${s.size} gaps, shortest ${secs(s.first())} s, median ${secs(s[s.size / 2])} s, longest ${secs(s.last())} s"
+    }
+
+    private fun secs(ms: Long) = "%.1f".format(java.util.Locale.ROOT, ms / 1000.0)
 
     @Volatile private var btOut = true
     @Volatile private var btSeen = false
@@ -83,7 +102,7 @@ object AlertDucking {
     }
 
     /** The car link ended: the next link starts without the "seen" mark. */
-    fun linkEnded() { btSeen = false }
+    fun linkEnded() { btSeen = false; gaps.clear(); goneAt = 0L }
 
     /**
      * True while an Android Auto session runs: then the phone's music reaches the car through our own Android Auto
