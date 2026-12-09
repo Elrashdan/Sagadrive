@@ -580,6 +580,21 @@ object RoadSafetyEngine {
     /** Reads [text] aloud (used by notifications "Read aloud"). */
     fun readAloud(text: String, arabicVoice: Boolean? = null) = speak(text, arabicVoice)
 
+    /** Plays a recorded message (a WhatsApp voice note) like a sentence: same car player, music lowered. A camera sentence is not cut. */
+    fun playRecording(pcm: ShortArray, rate: Int): Boolean {
+        if (talking && radarTalking) return false
+        val id = "${++utterance}"
+        held = null
+        current = null
+        talking = true
+        AlertDucking.set(true)
+        main.removeCallbacks(voiceEnd)
+        main.postDelayed(voiceEnd, pcm.size * 1000L / rate + 5_000L)
+        tts?.stop()
+        VoicePack.playPcm(pcm, rate, done = { voiceEnded(id) }, failed = { voiceEnded(id) })
+        return true
+    }
+
     /** True when [text] can be said by the recorded Arabic voice. */
     fun recorded(text: String) = appContext?.let { VoicePack.clips(text, VoicePack.load(it)) } != null
 

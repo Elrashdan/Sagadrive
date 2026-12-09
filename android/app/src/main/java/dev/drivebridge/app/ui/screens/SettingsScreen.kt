@@ -161,6 +161,22 @@ fun SettingsScreen(
             NavRow(Icons.Rounded.Notifications, t("قراءة الإشعارات", "Notification access"),
                 if (notificationAccessGranted) t("مفعّلة", "On") else t("متوقفة: اضغط للتفعيل", "Off: tap to turn on"),
                 valueColor = if (notificationAccessGranted) Glass.Ok else Glass.Warn, onClick = onOpenNotificationAccessSettings)
+            // WhatsApp voice notes play in the car: the driver points the phone's own folder picker at them once (no storage permission).
+            val vctx = androidx.compose.ui.platform.LocalContext.current
+            var voiceFolder by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(dev.drivebridge.app.notifications.VoiceNotes.folder(vctx)) }
+            // Snapshot tests have no activity to open the picker from: no row there.
+            if (androidx.activity.compose.LocalActivityResultRegistryOwner.current != null) {
+            val pickVoice = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+                if (uri != null) { dev.drivebridge.app.notifications.VoiceNotes.remember(vctx, uri); voiceFolder = dev.drivebridge.app.notifications.VoiceNotes.folder(vctx) }
+            }
+            NavRow(Icons.Rounded.Notifications, t("رسائل واتساب الصوتية", "WhatsApp voice messages"),
+                if (voiceFolder != null) t("تُشغَّل في السيارة: اضغط للإيقاف", "Played in the car: tap to stop")
+                else t("اضغط واختر مجلد «WhatsApp Voice Notes» ثم «استخدام هذا المجلد»", "Tap, pick «WhatsApp Voice Notes», then «Use this folder»"),
+                valueColor = if (voiceFolder != null) Glass.Ok else Glass.Muted) {
+                if (voiceFolder != null) { dev.drivebridge.app.notifications.VoiceNotes.forget(vctx); voiceFolder = null }
+                else runCatching { pickVoice.launch(dev.drivebridge.app.notifications.VoiceNotes.START) }
+            }
+            }
             ToggleRow(t("إخفاء رموز التحقق", "Hide verification codes"), t("عدم إظهار رموز التحقق على شاشة السيارة", "Don't show OTP codes on the car screen"),
                 settings.hideSensitiveOtpNotifications) { v -> onUpdateSettings { it.copy(hideSensitiveOtpNotifications = v) } }
             QuickReplies(ar, if (ar) settings.customQuickRepliesAr else settings.customQuickRepliesEn) { list ->

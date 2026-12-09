@@ -117,14 +117,24 @@ internal object VoicePack {
     }
 
     /** A clip's 16-bit mono samples (tools/voicepack writes 24 kHz mono mp3). */
-    private fun decode(ctx: Context, file: String): ShortArray {
+    private fun decode(ctx: Context, file: String): ShortArray = decode { ex -> ctx.assets.openFd("voice/$file").use { ex.setDataSource(it) } }.first
+
+    /** Any sound file (a WhatsApp voice note is opus at 48 kHz) as 16-bit mono samples and their rate. Off the main thread. */
+    fun decode(ctx: Context, uri: android.net.Uri): Pair<ShortArray, Int> = decode { ex -> ex.setDataSource(ctx, uri, null) }
+
+    private fun decode(open: (MediaExtractor) -> Unit): Pair<ShortArray, Int> {
         val ex = MediaExtractor()
+        var rate = RATE
+        var channels = 1
         val bytes = java.io.ByteArrayOutputStream()
         var codec: MediaCodec? = null
         try {
-            ctx.assets.openFd("voice/$file").use { ex.setDataSource(it) }
-            ex.selectTrack(0)
-            val fmt = ex.getTrackFormat(0)
+            open(ex)
+            val track = (0 until ex.trackCount).first { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+            ex.selectTrack(track)
+            val fmt = ex.getTrackFormat(track)
+            rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             val c = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!).also { codec = it }
             c.configure(fmt, null, null, 0)
             c.start()
@@ -137,6 +147,7 @@ internal object VoicePack {
                     else { c.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
                 }
                 val o = c.dequeueOutputBuffer(info, 10_000)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) c.outputFormat.let { f -> rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
                 if (o >= 0) {
                     val chunk = ByteArray(info.size)
                     c.getOutputBuffer(o)!!.apply { position(info.offset) }.get(chunk)
@@ -150,7 +161,9 @@ internal object VoicePack {
             ex.release()
         }
         val b = bytes.toByteArray()
-        return ShortArray(b.size / 2).also { ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
+        val all = ShortArray(b.size / 2).also { ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
+        if (channels <= 1) return all to rate
+        return ShortArray(all.size / channels) { i -> ((0 until channels).sumOf { all[i * channels + it].toInt() } / channels).toShort() } to rate
     }
 
     /** The mp3 coder's own silence off both ends, so the pause between pieces stays the even one [join] puts in. */

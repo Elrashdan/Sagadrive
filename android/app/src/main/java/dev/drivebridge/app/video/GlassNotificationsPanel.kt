@@ -150,7 +150,7 @@ class GlassNotificationsPanel(
 
         val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(action(R.drawable.ic_pd_speaker, t("قراءة صوتية", "Read aloud"), true) {
-            RoadSafetyEngine.readAloud(dev.drivebridge.app.notifications.MessageSpeech.spoken(n.sender, n.message, RoadSafetyEngine.isArabic(n.message)))
+            dev.drivebridge.app.notifications.MessageAudio.play(context, n)
         })
         if (n.canDirectReply) {
             actions.addView(action(R.drawable.ic_pd_mic, t("رد صوتي", "Voice"), false) { onVoiceReply(n) })
