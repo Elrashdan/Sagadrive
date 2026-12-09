@@ -1543,7 +1543,7 @@ class InfotainmentDashboardView(
         if (nav.route !== drawnRoute) {
             drawnRoute = nav.route
             liveMapView.showAlternatives(if (nav.phase == dev.drivebridge.app.nav.NavPhase.PREVIEW) nav.routes.filter { it !== nav.route }.map { it.points } else emptyList())
-            liveMapView.showRoute(nav.route?.points.orEmpty(), frame = !driving)
+            liveMapView.showRoute(nav.route?.points.orEmpty(), frame = !driving, jams = nav.route?.jams.orEmpty())
             if (nav.route == null && drawnPhase != dev.drivebridge.app.nav.NavPhase.IDLE && idle) liveMapView.recenter()
         }
         liveMapView.setDriving(driving) // the map greys the driven part under its own arrow

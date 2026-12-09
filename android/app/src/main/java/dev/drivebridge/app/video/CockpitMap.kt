@@ -10,7 +10,7 @@ interface CockpitMap {
     fun showPin(lat: Double, lng: Double, label: String)
     fun setPois(list: List<Poi>)
     /** [frame] zooms out to show all of it; an empty list removes the route. */
-    fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean = true) = Unit
+    fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean = true, jams: List<dev.drivebridge.app.nav.NavJam> = emptyList()) = Unit
     /** Other routes the driver can pick, drawn grey under the chosen one; call before [showRoute] so framing includes them. */
     fun showAlternatives(routes: List<List<Pair<Double, Double>>>) = Unit
     /** Back to following the car, keeping pins and the route. */

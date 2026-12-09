@@ -9,13 +9,23 @@ import kotlin.math.roundToInt
 data class NavStep(val type: String, val modifier: String, val name: String, val towards: String, val exit: Int, val alongM: Double)
 
 /** Driving route: polyline with running distances, and the turns on it. Pure Kotlin + org.json. */
-class NavRoute(val points: List<Pair<Double, Double>>, val steps: List<NavStep>, val meters: Double, val seconds: Double) {
+/** Traffic on points [from]..[to] of the route: [heavy] = major delay or closure, else slower than normal. */
+class NavJam(val from: Int, val to: Int, val heavy: Boolean)
+
+/** [jams] and [delayS] come only from a router with live traffic (TomTom); null [delayS] = no traffic data. */
+class NavRoute(
+    val points: List<Pair<Double, Double>>, val steps: List<NavStep>, val meters: Double, val seconds: Double,
+    val jams: List<NavJam> = emptyList(), val delayS: Double? = null,
+) {
     /** Metres from the start to each point, stretched so the last one equals the service's total. */
     private val along: DoubleArray = DoubleArray(points.size).also { a ->
         for (i in 1 until points.size) a[i] = a[i - 1] + meters(points[i - 1], points[i])
         val k = if (a.isNotEmpty() && a.last() > 0) meters / a.last() else 1.0
         for (i in a.indices) a[i] *= k
     }
+
+    /** Traffic on the whole route: 0 normal, 1 slower, 2 heavy; null = the router gave no traffic data. */
+    val trafficLevel: Int? get() = delayS?.let { val r = if (seconds > 0) it / seconds else 0.0; if (r < 0.1) 0 else if (r < 0.3) 1 else 2 }
 
     class Position(val alongM: Double, val offM: Double, val segment: Int, val lat: Double = 0.0, val lng: Double = 0.0, val bearing: Double = 0.0)
 
@@ -106,8 +116,19 @@ class NavRoute(val points: List<Pair<Double, Double>>, val steps: List<NavStep>,
                     val name = s.optString("street").ifBlank { s.optJSONArray("roadNumbers")?.optString(0).orEmpty() }
                     steps += NavStep(type, modifier, name, s.optString("signpostText"), s.optInt("roundaboutExitNumber"), s.optDouble("routeOffsetInMeters", 0.0))
                 }
+                // Asked with sectionType=traffic. magnitudeOfDelay: 0 unknown (left blue, no guess), 1 minor,
+                // 2 moderate, 3 major, 4 undefined (closures).
+                val jams = ArrayList<NavJam>()
+                val sec = r.optJSONArray("sections")
+                for (i in 0 until (sec?.length() ?: 0)) {
+                    val s = sec!!.getJSONObject(i)
+                    if (s.optString("sectionType") != "TRAFFIC") continue
+                    val m = s.optInt("magnitudeOfDelay", 0)
+                    if (m in 1..4) jams += NavJam(s.optInt("startPointIndex"), s.optInt("endPointIndex"), heavy = m >= 3)
+                }
                 val sum = r.getJSONObject("summary")
-                NavRoute(pts, steps, sum.getDouble("lengthInMeters"), sum.getDouble("travelTimeInSeconds"))
+                NavRoute(pts, steps, sum.getDouble("lengthInMeters"), sum.getDouble("travelTimeInSeconds"), jams,
+                    sum.optDouble("trafficDelayInSeconds").takeUnless { it.isNaN() })
             }
         }
 

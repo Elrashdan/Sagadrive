@@ -179,7 +179,10 @@ class NavRouteTest {
                  {"routeOffsetInMeters":0,"maneuver":"DEPART","street":"A"},
                  {"routeOffsetInMeters":556,"maneuver":"TURN_RIGHT","street":"شارع ب"},
                  {"routeOffsetInMeters":800,"maneuver":"ROUNDABOUT_RIGHT","roundaboutExitNumber":2},
-                 {"routeOffsetInMeters":1200,"maneuver":"ARRIVE"}]}},
+                 {"routeOffsetInMeters":1200,"maneuver":"ARRIVE"}]},
+               "sections":[{"startPointIndex":0,"endPointIndex":2,"sectionType":"TRAVEL_MODE"},
+                 {"startPointIndex":1,"endPointIndex":2,"sectionType":"TRAFFIC","magnitudeOfDelay":3},
+                 {"startPointIndex":0,"endPointIndex":1,"sectionType":"TRAFFIC","magnitudeOfDelay":0}]},
               {"summary":{"lengthInMeters":1500,"travelTimeInSeconds":320},
                "legs":[{"points":[{"latitude":30.0,"longitude":31.0},{"latitude":30.006,"longitude":31.006}]}]}
             ]}""",
@@ -196,5 +199,22 @@ class NavRouteTest {
         assertEquals(2, r.steps[2].exit)
         assertEquals("arrive", r.steps[3].type)
         assertTrue(routes[1].steps.isEmpty())
+        // Traffic: only a known delay counts (magnitude 0 = unknown is left out); delay 60 of 300 s = slower.
+        assertEquals(listOf(Triple(1, 2, true)), r.jams.map { Triple(it.from, it.to, it.heavy) })
+        assertEquals(1, r.trafficLevel)
+        assertEquals(null, routes[1].trafficLevel)
+    }
+
+    @Test
+    fun routeAheadIsCutAtTheArrowAndSplitByTraffic() {
+        val pts = listOf(0.0 to 0.0, 0.0 to 1.0, 0.0 to 2.0, 0.0 to 3.0, 0.0 to 4.0)
+        val kinds = dev.drivebridge.app.video.LibreCockpitMap.segmentKinds(pts.size, listOf(NavJam(2, 3, heavy = true), NavJam(3, 9, heavy = false)))
+        assertEquals(listOf(0, 0, 2, 1), kinds.toList())
+        // Arrow half way along the second segment: the line ahead starts exactly there.
+        val pieces = dev.drivebridge.app.video.LibreCockpitMap.aheadPieces(pts, kinds, 1, 0.0 to 1.5)
+        assertEquals(listOf(0, 2, 1), pieces.map { it.first })
+        assertEquals(listOf(0.0 to 1.5, 0.0 to 2.0), pieces[0].second)
+        assertEquals(listOf(0.0 to 2.0, 0.0 to 3.0), pieces[1].second)
+        assertEquals(listOf(0.0 to 3.0, 0.0 to 4.0), pieces[2].second)
     }
 }

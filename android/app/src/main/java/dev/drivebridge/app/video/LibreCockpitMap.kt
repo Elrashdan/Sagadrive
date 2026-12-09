@@ -56,9 +56,12 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var followAgainAt = 0L
     private var zoom = BROWSE_ZOOM
     private var driving = false
-    private var line: dev.drivebridge.app.nav.NavRoute? = null // the drawn route, measured 0..1 from its start
+    private var line: dev.drivebridge.app.nav.NavRoute? = null // the drawn route
     private var lineSeg = 0
-    private var greyTo = 0f // how much of the route is already driven (grey)
+    private var segKind = IntArray(0) // per route segment: 0 clear (blue), 1 slower (amber), 2 heavy (red)
+    private var aheadAt = 0L
+    private var aheadData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var ahead: GeoJsonSource? = null
     private var last: TelemetryState? = null
     private var lastKey = 0L
     private var lastCameraMs = 0L
@@ -172,8 +175,8 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         style = s
         styleFailedAt = 0L
         offlineNote.visibility = GONE
-        // Line metrics: lets the driven part be painted grey (lineProgress) without re-sending the route.
-        route = GeoJsonSource(ROUTE, routeData, GeoJsonOptions().withLineMetrics(true)).also { s.addSource(it) }
+        route = GeoJsonSource(ROUTE, routeData).also { s.addSource(it) }
+        ahead = GeoJsonSource(AHEAD, aheadData).also { s.addSource(it) }
         alts = GeoJsonSource(ALTS, altData).also { s.addSource(it) }
         places = GeoJsonSource(PLACES, placesData).also { s.addSource(it) }
         cams = GeoJsonSource(CAMS, camData).also { s.addSource(it) }
@@ -198,10 +201,16 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         // Thin when zoomed out (the preview), full width while following the car.
         fun width(vararg w: Pair<Int, Float>) = PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), *w.map { Expression.stop(it.first, it.second) }.toTypedArray()))
         s.addLayer(LineLayer("route-alt", ALTS).withProperties(*round, PropertyFactory.lineColor("#8A96AA"), PropertyFactory.lineOpacity(0.85f), width(10 to 3f, 16 to 7f, 19 to 11f)))
-        // Owner 2026-12-02: thick like Google Maps once zoomed in to drive.
-        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#053B8C"), width(10 to 5f, 16 to 12f, 18 to 21f, 20 to 32f)))
-        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#3B9DFF"), width(10 to 3f, 16 to 8f, 18 to 14f, 20 to 23f)))
-        paintRoute()
+        // Owner 2026-12-09: one width at every zoom (8 dp, 1 dp darker edge), no glow. The whole route is drawn
+        // grey (driven); the part ahead of the arrow is a second line on top, cut at the arrow, so the edge is one
+        // clean step. (A line gradient was used before: the map paints it from a 256-step strip over the whole
+        // route, so on a long route the grey-blue edge smeared over tens of metres.)
+        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#4A5262"), PropertyFactory.lineWidth(10f)))
+        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#9AA3B2"), PropertyFactory.lineWidth(8f)))
+        fun byKind(clear: String, slow: String, heavy: String) = Expression.match(Expression.toNumber(Expression.get("k")), Expression.literal(clear),
+            Expression.stop(1, Expression.literal(slow)), Expression.stop(2, Expression.literal(heavy)))
+        s.addLayer(LineLayer("ahead-casing", AHEAD).withProperties(*round, PropertyFactory.lineColor(Expression.toColor(byKind("#053B8C", "#8A5200", "#8C1D17"))), PropertyFactory.lineWidth(10f)))
+        s.addLayer(LineLayer("ahead-line", AHEAD).withProperties(*round, PropertyFactory.lineColor(Expression.toColor(byKind("#3B9DFF", "#FF9F0A", "#FF453A"))), PropertyFactory.lineWidth(8f)))
         s.addLayer(
             SymbolLayer("places", PLACES).withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")),
@@ -420,33 +429,20 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         }
     }
 
-    /** Driven part grey, the rest blue: follows the arrow itself, so no blue is left behind it at speed. */
+    /** Cuts the line ahead at the arrow itself (called as the arrow glides), so no blue is left behind it. */
     private fun passed(at: LatLng) {
         val l = line ?: return
         val p = l.locate(at.latitude, at.longitude, lineSeg)
-        if (p.offM > 40.0) return // off the route: keep what is grey until the new route comes
+        if (p.offM > 40.0) return // off the route: keep the cut where it was until the new route comes
+        val now = System.currentTimeMillis()
+        // 4 cuts a second: the arrow covers the few metres moved in between, and the phone is spared re-sending the route.
+        if (p.segment == lineSeg && now - aheadAt < 250L) return
         lineSeg = p.segment
-        val f = p.alongM.toFloat().coerceIn(0f, 1f)
-        if (f == greyTo) return
-        greyTo = f
-        paintRoute()
+        aheadAt = now
+        setAhead(aheadFeatures(l.points, segKind, p.segment, p.lat to p.lng))
     }
 
-    private fun paintRoute() {
-        val s = style ?: return
-        fun g(driven: String, ahead: String) = PropertyFactory.lineGradient(
-            // Two stops a hair apart = a sharp edge (the map draws gradients only from "interpolate").
-            Expression.interpolate(
-                Expression.linear(), Expression.lineProgress(),
-                Expression.stop(greyTo.coerceAtMost(0.9998f), Expression.color(Color.parseColor(driven))),
-                Expression.stop(greyTo.coerceAtMost(0.9998f) + 0.0001f, Expression.color(Color.parseColor(ahead))),
-            ),
-        )
-        runCatching {
-            s.getLayer("route-casing")?.setProperties(g("#4A5262", "#053B8C"))
-            s.getLayer("route-line")?.setProperties(g("#9AA3B2", "#3B9DFF"))
-        }
-    }
+    private fun setAhead(fc: FeatureCollection) { aheadData = fc; ahead?.setGeoJson(fc) }
 
     /** Navigating: close in on the road with a big arrow (owner 2026-12-02, like Google Maps); otherwise the browsing view. */
     override fun setDriving(on: Boolean) {
@@ -454,7 +450,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         driving = on
         zoom = if (on) DRIVE_ZOOM else BROWSE_ZOOM
         style?.getLayer("car")?.setProperties(PropertyFactory.iconSize(if (on) DRIVE_ARROW else BROWSE_ARROW))
-        if (!on) { greyTo = 0f; paintRoute() }
+        if (!on) line?.let { setAhead(aheadFeatures(it.points, segKind, 0, it.points.first())) }
         cameraDue = true
         lastKey = 0L
         lastCameraMs = 0L
@@ -496,15 +492,16 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         last?.let { updateLocation(it, arabicLabels != false) }
     }
 
-    override fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean) {
+    override fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean, jams: List<dev.drivebridge.app.nav.NavJam>) {
         line = points.takeIf { it.size > 1 }?.let { dev.drivebridge.app.nav.NavRoute(it, emptyList(), 1.0, 0.0) }
         lineSeg = 0
-        greyTo = 0f
-        paintRoute()
-        if (points.isEmpty()) {
+        segKind = segmentKinds(points.size, jams)
+        if (points.size < 2) {
             setRoute(FeatureCollection.fromFeatures(emptyList<Feature>()))
+            setAhead(FeatureCollection.fromFeatures(emptyList<Feature>()))
             return
         }
+        setAhead(aheadFeatures(points, segKind, 0, points.first()))
         setRoute(FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(points.map { (lat, lng) -> Point.fromLngLat(lng, lat) }))))
         if (frame) look(points.map { (lat, lng) -> LatLng(lat, lng) } + altPoints, resumeAfterMs = 60_000L)
     }
@@ -627,6 +624,31 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val PLACES = "pdd-places"
         private const val CAMS = "pdd-cameras"
         private const val ROUTE = "pdd-route"
+        private const val AHEAD = "pdd-route-ahead"
+
+        /** 0 clear, 1 slower, 2 heavy for each segment (point i to i+1); segments without traffic data stay clear. */
+        internal fun segmentKinds(points: Int, jams: List<dev.drivebridge.app.nav.NavJam>): IntArray = IntArray((points - 1).coerceAtLeast(0)).also { k ->
+            for (j in jams) for (i in j.from.coerceAtLeast(0) until j.to.coerceAtMost(k.size)) k[i] = maxOf(k[i], if (j.heavy) 2 else 1)
+        }
+
+        /** The route from [cut] (on segment [seg]) to its end, one line per run of the same traffic kind (property "k"). */
+        internal fun aheadPieces(points: List<Pair<Double, Double>>, kinds: IntArray, seg: Int, cut: Pair<Double, Double>): List<Pair<Int, List<Pair<Double, Double>>>> {
+            val out = ArrayList<Pair<Int, List<Pair<Double, Double>>>>()
+            if (seg !in kinds.indices) return out
+            var kind = kinds[seg]
+            var run = arrayListOf(cut)
+            for (i in seg until kinds.size) {
+                if (kinds[i] != kind) { out += kind to run; kind = kinds[i]; run = arrayListOf(run.last()) }
+                run += points[i + 1]
+            }
+            out += kind to run
+            return out
+        }
+
+        private fun aheadFeatures(points: List<Pair<Double, Double>>, kinds: IntArray, seg: Int, cut: Pair<Double, Double>) =
+            FeatureCollection.fromFeatures(aheadPieces(points, kinds, seg, cut).map { (k, run) ->
+                Feature.fromGeometry(LineString.fromLngLats(run.map { (lat, lng) -> Point.fromLngLat(lng, lat) })).apply { addNumberProperty("k", k) }
+            })
         private const val ALTS = "pdd-route-alts"
         private const val GLIDE_MS = 1_000
         private const val BROWSE_ZOOM = 16.2
