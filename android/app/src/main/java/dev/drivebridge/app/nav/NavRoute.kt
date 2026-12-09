@@ -1,6 +1,7 @@
 package dev.drivebridge.app.nav
 
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -262,7 +263,21 @@ object NavText {
 }
 
 /** Follows the car along a [NavRoute] and decides what to show, what to say, and when to reroute. */
-class NavTracker(val route: NavRoute) {
+/**
+ * [dest] is the place itself (the route ends on the nearest road, which may be short of it). Arrival (owner
+ * 2026-12-09): within [arriveRadiusM] of the place and either under 5 km/h for 10 s or with the place behind.
+ */
+class NavTracker(val route: NavRoute, place: Pair<Double, Double> = route.points.last()) {
+    private val end = route.points.last()
+    private val gap = NavRoute.meters(end, place)
+    /** Over 70 m from any road the car cannot get within 100 m of the place: then the road's end is the goal. */
+    private val dest: Pair<Double, Double> = if (gap > 70.0) end else place
+    /** 30 m; a place set back from the road (a compound, a mall, a station yard) gets the gap on top, up to 100 m. */
+    val arriveRadiusM: Double = if (gap > 70.0) 30.0 else 30.0 + gap
+    private var slowSince = 0L
+    /** Set with [Update.arrived]: why and where, for the log. */
+    var arrivedHow = ""
+        private set
     private var segment = 0
     private var offSinceMs = 0L
     private var saidKey = ""
@@ -272,7 +287,7 @@ class NavTracker(val route: NavRoute) {
 
     fun place(lat: Double, lng: Double) = route.locate(lat, lng, segment)
 
-    fun update(lat: Double, lng: Double, speedKmh: Int, nowMs: Long): Update {
+    fun update(lat: Double, lng: Double, speedKmh: Int, nowMs: Long, headingDeg: Float? = null): Update {
         val p = route.locate(lat, lng, segment)
         val off = p.offM > 50.0
         if (!off) {
@@ -283,7 +298,14 @@ class NavTracker(val route: NavRoute) {
         val step = route.steps[index]
         val toStep = (step.alongM - p.alongM).coerceAtLeast(0.0)
         val remaining = (route.meters - p.alongM).coerceAtLeast(0.0)
-        val arrived = remaining < 30.0 && !off
+        val toPlace = NavRoute.meters(lat to lng, dest)
+        val near = toPlace <= arriveRadiusM
+        if (!near || speedKmh >= 5) slowSince = 0L else if (slowSince == 0L) slowSince = nowMs
+        val stopped = slowSince > 0L && nowMs - slowSince >= 10_000L
+        val behind = near && speedKmh >= 5 && headingDeg != null &&
+            abs((Math.toDegrees(kotlin.math.atan2((dest.second - lng) * cos(Math.toRadians(lat)), dest.first - lat)) - headingDeg + 540.0) % 360.0 - 180.0) > 100.0
+        val arrived = stopped || behind
+        if (arrived) arrivedHow = "${toPlace.toInt()} m from the place, $speedKmh km/h, " + (if (stopped) "stopped 10 s" else "place behind") + " (radius ${arriveRadiusM.toInt()} m" + (if (gap > 70.0) ", place ${gap.toInt()} m off the road: aimed at the road's end)" else ")")
         // Early call (about 12 s ahead, up to 1 km) and a final one (about 5 s ahead).
         val mps = speedKmh / 3.6
         val early = (mps * 14).coerceIn(200.0, 1_000.0)

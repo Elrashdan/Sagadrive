@@ -115,7 +115,7 @@ object Navigator {
 
     fun go() {
         val route = _state.value.route ?: return
-        tracker = NavTracker(route)
+        tracker = NavTracker(route, target ?: route.points.last())
         _state.value = _state.value.copy(phase = NavPhase.DRIVING, routes = emptyList())
         step()
     }
@@ -158,8 +158,9 @@ object Navigator {
         val lng = t.longitude ?: return
         val ar = arabic()
         val now = System.currentTimeMillis()
-        val u = tr.update(lat, lng, t.speedKmh, now)
+        val u = tr.update(lat, lng, t.speedKmh, now, t.bearingDeg.takeIf { t.speedKmh >= 5 })
         if (u.arrived) {
+            log("arrived: ${tr.arrivedHow}")
             RoadSafetyEngine.readAloud(if (ar) "لقد وصلت إلى وجهتك" else "You have arrived", ar)
             stop()
             return
@@ -180,7 +181,7 @@ object Navigator {
                 val route = routes.firstOrNull()
                 if (_state.value.phase != NavPhase.DRIVING) return@load
                 if (route != null) {
-                    tracker = NavTracker(route)
+                    tracker = NavTracker(route, target ?: route.points.last())
                     _state.value = _state.value.copy(route = route, rerouting = false, rerouteFailed = false)
                 } else {
                     _state.value = _state.value.copy(rerouteFailed = true)
