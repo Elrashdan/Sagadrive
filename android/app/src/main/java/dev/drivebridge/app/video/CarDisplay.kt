@@ -277,12 +277,14 @@ class CarDisplay(
         } else {
             dm.createVirtualDisplay("DriveBridgeCarDisplay", width, height, clampedDpi, encoderSurface, flags)
         }
+        // Owner 2026-12-09 (item 51): a public display needs CAPTURE_VIDEO_OUTPUT, a system-only permission, so it was
+        // refused every time before the private one was made. The private one is the same drawing and encoding path
+        // (we only show our own content on it), so it is now made first; public stays only as a fallback.
         virtualDisplay = runCatching {
-            create(publicFlags).also { isPublicVirtualDisplay = true }
+            create(privateFlags).also { isPublicVirtualDisplay = false }
         }.getOrElse { err ->
-            logger.w("CarDisplay", "Public VirtualDisplay rejected (${err.message}); falling back to private display")
-            isPublicVirtualDisplay = false
-            create(privateFlags)
+            logger.w("CarDisplay", "Private VirtualDisplay refused (${err.message}); trying a public one")
+            create(publicFlags).also { isPublicVirtualDisplay = true }
         }
         logger.i(
             "CarDisplay",
