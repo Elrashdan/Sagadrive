@@ -56,6 +56,7 @@ class PhonePanel(
     private lateinit var numberRow: LinearLayout
     private val simRow = LinearLayout(kit.context).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
     private val closeSims = Runnable { showSims(false) }
+    private var askedSims = false
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = shown.size
@@ -243,6 +244,15 @@ class PhonePanel(
             return
         }
         val sims = CarContacts.sims(context)
+        val canRead = CarContacts.canReadSims(context)
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Call", "dial: ${sims.size} SIMs ${sims.map { it.second }}, phone state allowed=$canRead")
+        // Owner 2026-12-09: no SIM choice appeared. Without the phone-state permission the SIM list is empty: ask once.
+        if (!canRead && !askedSims) {
+            askedSims = true
+            onBanner(t("للاختيار بين الشريحتين اسمح بقراءة حالة الهاتف على الهاتف، ثم اتصل مرة أخرى", "To choose a SIM here, allow phone state on the phone, then call again"))
+            askOnPhone()
+            return
+        }
         if (sims.size < 2) return place(to, name, null)
         // Two SIMs (owner 2026-12-09): pick one; the one last used for this number is the filled button.
         val last = CarContacts.lastSim(context, to)

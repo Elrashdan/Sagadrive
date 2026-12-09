@@ -15,6 +15,7 @@ data class CarContact(val name: String, val number: String, val label: String, v
 object CarContacts {
     fun canRead(context: Context) = granted(context, Manifest.permission.READ_CONTACTS)
     fun canCall(context: Context) = granted(context, Manifest.permission.CALL_PHONE)
+    fun canReadSims(context: Context) = granted(context, Manifest.permission.READ_PHONE_STATE)
 
     private fun granted(context: Context, p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
