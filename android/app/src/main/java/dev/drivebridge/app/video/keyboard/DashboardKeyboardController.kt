@@ -315,6 +315,7 @@ class DashboardKeyboardController(
         val isArabic = _state.value.session.language == KeyboardLanguage.AR
         voiceHelper.startListening(
             arabicLocale = isArabic,
+            speechArabic = isArabic, // the keyboard's AR/EN key is the dictation language toggle, remembered
             onListeningChanged = { listening ->
                 _state.update { it.copy(isDictating = listening) }
             },
