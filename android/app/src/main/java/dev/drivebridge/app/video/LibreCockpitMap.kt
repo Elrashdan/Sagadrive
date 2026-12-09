@@ -55,6 +55,11 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var cameraDue = false
     private var followAgainAt = 0L
     private var zoom = BROWSE_ZOOM
+    private val bands = ZoomBands()
+    private var zoomAt = 0L
+    private var zoomChanges = 0
+    private var manualZoom = false // set by + / -: holds until the next band change
+    private var driftLogAt = 0L
     private var driving = false
     private var line: dev.drivebridge.app.nav.NavRoute? = null // the drawn route
     private var lineSeg = 0
@@ -395,6 +400,14 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         if (!still) moveCar(target, state.bearingDeg)
         if (!follow) return
         cameraDue = false
+        if (driving && bandZoom(m, state, now)) return
+        // Owner 2026-12-09: "the zoom breathes". Nothing here changes it between bands, so a zoom that is not the
+        // one asked for after a settled ease means something else moved it: say so (at most once a minute).
+        val actual = m.cameraPosition.zoom
+        if (driving && now - zoomAt > 3_000L && abs(actual - zoom) > 0.3 && now - driftLogAt > 60_000L) {
+            driftLogAt = now
+            log("zoom is ${"%.1f".format(actual)} but ${"%.1f".format(zoom)} was asked for (moved by something else)")
+        }
         val camera = CameraPosition.Builder()
             .target(target)
             .zoom(zoom)
@@ -444,11 +457,39 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
 
     private fun setAhead(fc: FeatureCollection) { aheadData = fc; ahead?.setGeoJson(fc) }
 
+    /**
+     * Zoom from the speed band and the next turn, changed only when one of them changes, at most every 2 s, in
+     * 400 ms around the arrow (the camera target is the arrow, so it stays put). True = the camera was moved here.
+     */
+    private fun bandZoom(m: MapLibreMap, state: TelemetryState, now: Long): Boolean {
+        val nav = dev.drivebridge.app.nav.Navigator.state.value
+        val toTurn = nav.toStepM.takeIf { nav.route != null }
+        if (bands.update(state.preciseSpeedKmh.toDouble(), toTurn)) manualZoom = false
+        val want = bands.zoom
+        if (manualZoom || want == zoom || now - zoomAt < 2_000L) return false
+        zoom = want
+        zoomAt = now
+        zoomChanges++
+        log("zoom ${"%.1f".format(want)}: ${bands.label} (speed ${state.preciseSpeedKmh.toInt()} km/h" +
+            (toTurn?.let { ", turn in ${it.toInt()} m" } ?: "") + "), change $zoomChanges this drive")
+        m.animateCamera(CameraUpdateFactory.zoomTo(zoom), 400)
+        return true
+    }
+
+    private fun log(line: String) {
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Map", line) ?: android.util.Log.i("DB/Map", line)
+    }
+
     /** Navigating: close in on the road with a big arrow (owner 2026-12-02, like Google Maps); otherwise the browsing view. */
     override fun setDriving(on: Boolean) {
         if (on == driving) return
         driving = on
-        zoom = if (on) DRIVE_ZOOM else BROWSE_ZOOM
+        if (!on && zoomChanges > 0) log("zoom changed $zoomChanges times this drive")
+        bands.reset()
+        zoomChanges = 0
+        zoomAt = 0L
+        manualZoom = false
+        zoom = if (on) bands.zoom else BROWSE_ZOOM
         style?.getLayer("car")?.setProperties(PropertyFactory.iconSize(if (on) DRIVE_ARROW else BROWSE_ARROW))
         if (!on) line?.let { setAhead(aheadFeatures(it.points, segKind, 0, it.points.first())) }
         cameraDue = true
@@ -458,6 +499,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
 
     override fun adjustZoom(delta: Int) {
         zoom = (zoom + delta * 0.8).coerceIn(9.0, 18.5)
+        manualZoom = driving
         map?.animateCamera(CameraUpdateFactory.zoomTo(zoom), 250)
     }
 
@@ -465,7 +507,8 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         follow = true
         cameraDue = true
         followAgainAt = 0L
-        zoom = if (driving) DRIVE_ZOOM else BROWSE_ZOOM
+        zoom = if (driving) bands.zoom else BROWSE_ZOOM
+        manualZoom = false
         lastKey = 0L
         lastCameraMs = 0L
         setPlaces(FeatureCollection.fromFeatures(emptyList<Feature>()))
@@ -652,7 +695,6 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val ALTS = "pdd-route-alts"
         private const val GLIDE_MS = 1_000
         private const val BROWSE_ZOOM = 16.2
-        private const val DRIVE_ZOOM = 17.8
         // Image is 108 px since 1.28 (disc). Phase 5 (owner: bigger arrow): 1.35 / 1.8, about a third larger than 1.0 / 1.35.
         private const val BROWSE_ARROW = 1.35f
         private const val DRIVE_ARROW = 1.8f
@@ -661,5 +703,48 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val FOLLOW_AGAIN_MS = 15_000L
         private const val STYLE_RETRY_MS = 15_000L
         private const val DESTROY_AFTER_MS = 3_000L
+    }
+}
+
+/**
+ * Navigation zoom bands (owner 2026-12-09): under 30 km/h close in, 30 to 80 middle, over 80 wide; 4 km/h either
+ * side of an edge does not switch, so a wobble around 30 or 80 holds the band. Within 300 m of the next turn the
+ * view widens a step (until 350 m, so a turn at the edge does not flicker it).
+ */
+internal class ZoomBands {
+    var band = 0
+        private set
+    var nearTurn = false
+        private set
+
+    /** True when the band or the near-turn state changed. */
+    fun update(speedKmh: Double, toTurnM: Double?): Boolean {
+        var b = band
+        while (true) {
+            val next = when {
+                b < EDGES.size && speedKmh > EDGES[b] + DEAD -> b + 1
+                b > 0 && speedKmh < EDGES[b - 1] - DEAD -> b - 1
+                else -> b
+            }
+            if (next == b) break
+            b = next
+        }
+        val near = toTurnM != null && toTurnM < (if (nearTurn) 350.0 else 300.0)
+        val changed = b != band || near != nearTurn
+        band = b
+        nearTurn = near
+        return changed
+    }
+
+    fun reset() { band = 0; nearTurn = false }
+
+    val zoom: Double get() = ZOOMS[band] - (if (nearTurn) TURN_WIDEN else 0.0)
+    val label: String get() = listOf("under 30", "30 to 80", "over 80")[band] + (if (nearTurn) ", near the turn" else "")
+
+    companion object {
+        private val EDGES = intArrayOf(30, 80)
+        private const val DEAD = 4
+        private val ZOOMS = doubleArrayOf(17.8, 17.0, 16.2)
+        private const val TURN_WIDEN = 0.6
     }
 }
