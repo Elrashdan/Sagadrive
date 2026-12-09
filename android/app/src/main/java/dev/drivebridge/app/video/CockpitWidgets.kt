@@ -89,8 +89,9 @@ class SpeedLimitBadgeView(context: Context) : View(context) {
             ring.pathEffect = null
         }
         canvas.drawCircle(cx, cy, r * 0.76f, face)
-        val label = limitKmh?.toString() ?: "--"
-        text.textSize = r * if (label.length >= 3) 0.62f else 0.78f
+        // Owner 2026-12-09: an estimate must look like one (dashed ring and a leading tilde), unknown is a dash.
+        val label = limitKmh?.let { if (estimated) "~$it" else "$it" } ?: "–"
+        text.textSize = r * when { label.length >= 4 -> 0.5f; label.length == 3 -> 0.62f; else -> 0.78f }
         canvas.drawText(label, cx, cy + text.textSize * 0.36f, text)
     }
 }

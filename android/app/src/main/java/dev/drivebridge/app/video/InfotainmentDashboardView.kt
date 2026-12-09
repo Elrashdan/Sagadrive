@@ -124,7 +124,6 @@ class InfotainmentDashboardView(
     private var activeBannerText: String? = null
     private var bannerAction: BannerAction? = null
     private var pendingReply: Runnable? = null
-    private var limitEditUntil = 0L
     private var bannerExpireAtMs: Long = 0L
 
     // Root shell (Vertical: top bar, center pane, bottom dock) — the AI Studio "Proton : Direct Drive" layout
@@ -1202,27 +1201,10 @@ class InfotainmentDashboardView(
         showBanner(if (kitArabic()) "تم حفظ رادار هنا" else "Camera saved here", 8_000L, BannerAction(if (kitArabic()) "تراجع" else "Undo") { engine.deleteUserPoint(id) })
     }
 
+    /** A name for screen readers only: the limit is never edited in the car (owner 2026-12-09, "I am driving"). */
     private fun SpeedLimitBadgeView.asLimitButton() = apply {
-        contentDescription = if (settingsProvider().language == AppLanguage.AR) "تصحيح حد السرعة" else "Correct the speed limit"
-        setOnClickListener {
-            if (System.currentTimeMillis() < limitEditUntil) editLimit()
-            else showTransientBanner(if (kitArabic()) "اضغط مطولًا على العلامة لتصحيح حد السرعة" else "Long-press the sign to correct the limit", durationMs = 3_500L)
-        }
-        setOnLongClickListener { editLimit(); true }
+        contentDescription = if (settingsProvider().language == AppLanguage.AR) "حد السرعة" else "Speed limit"
     }
-
-    /** Starts with a long press; for a few seconds each tap then goes to the next value. Undo brings back the first one. */
-    private fun editLimit() {
-        val engine = dev.drivebridge.app.safety.RoadSafetyEngine
-        val now = System.currentTimeMillis()
-        if (now >= limitEditUntil) engine.beginLimitEdit()
-        limitEditUntil = now + 8_000L
-        showBanner(engine.correctLimit(), 8_000L, BannerAction(if (kitArabic()) "تراجع" else "Undo") {
-            limitEditUntil = 0L
-            engine.undoLimitEdit()
-        })
-    }
-
 
     private fun changeVolume(raise: Boolean) {
         runCatching {
