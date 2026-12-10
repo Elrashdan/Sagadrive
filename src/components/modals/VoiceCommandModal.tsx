@@ -223,7 +223,7 @@ export const VoiceCommandModal: React.FC<VoiceCommandModalProps> = ({
           </button>
         </div>
 
-        {/* Luminous CarPlay-Style Liquid Glass Voice Orb */}
+        {/* Luminous CarPlay-Style Voice Orb */}
         <button
           type="button"
           onClick={() => (listening ? stopListening() : startListening())}

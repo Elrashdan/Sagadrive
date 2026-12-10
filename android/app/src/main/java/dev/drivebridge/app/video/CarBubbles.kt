@@ -5,6 +5,9 @@ import android.annotation.SuppressLint
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.widget.TextView
 import android.graphics.Rect
 import android.view.Gravity
 import android.view.MotionEvent
@@ -44,6 +47,8 @@ abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> 
         addView(body, LinearLayout.LayoutParams(size, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
     val size: Int get() = kit.dp(SIZE_DP)
+    /** In the strip beside Android Auto: stays in its slot (no drag, no saved spot) and opens inside the strip. */
+    var docked = false
     var isOpen = false
         private set
     private var grow: ValueAnimator? = null
@@ -92,6 +97,7 @@ abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> 
 
     /** At the saved spot (a fraction of the free area); open, it moves up if it would not fit below. */
     fun place() {
+        if (docked) { translationX = 0f; translationY = 0f; moved(); return }
         val area = parent as? View ?: return
         if (area.width == 0) return
         val p = DashboardPrefs.current
@@ -130,16 +136,56 @@ abstract class BubbleView(protected val kit: CarKit, private val onMoved: () -> 
     }
 }
 
-/** Radio, or the phone's music while it plays: cover in the bubble; tap for the buttons below it, drag to move it. */
+/**
+ * Radio, or the phone's music while it plays: cover in the bubble; tap for the buttons below it, drag to move it.
+ * [fixed] (Nayl home, owner 2026-12-08, like Android Auto): always there, showing what played last, and play resumes
+ * it (the radio's last station, or the last phone app through [openApp] when it does not wake by itself).
+ */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
-class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone: MediaSessionController?, onMoved: () -> Unit) : BubbleView(kit, onMoved) {
+class MediaBubbleView(
+    kit: CarKit,
+    private val isAr: Boolean,
+    private val phone: MediaSessionController?,
+    private val fixed: Boolean = false,
+    private val openApp: (String) -> Unit = {},
+    onMoved: () -> Unit,
+) : BubbleView(kit, onMoved) {
     private val eq = EqualizerBarsView(context)
     private val cover = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val play: ImageView
     private var radio = true
     private var phonePkg = ""
     private var hiddenPkg = ""
+    /** What played last: the radio or the phone (starts from the source the media card was left on). */
+    private var lastRadio = DashboardPrefs.current.mediaSourceRadio
     private val collapse = Runnable { open(false) }
+
+    // Volume ring (owner 2026-12-09, items 14-16): the phone's media volume around the bubble, red from 12 o'clock
+    // clockwise, following the bubble from circle to capsule as it opens.
+    private val audio = context.getSystemService(android.media.AudioManager::class.java)
+    private var volume = -1
+    private val ringEmpty = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = RingStyle.EMPTY }
+    private val ringFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; color = RingStyle.VOLUME }
+    private val ringPath = Path()
+    private val ringPart = Path()
+    private val volLabel = TextView(context).apply {
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        textSize = 15f
+        typeface = CarType.bold(context)
+        background = kit.rounded(Color.argb(170, 0, 0, 0), 18f)
+        alpha = 0f
+    }
+    private val mute = ImageView(context).apply { setImageResource(R.drawable.ic_pd_vol_mute); visibility = View.GONE }
+    private val hideVol = Runnable { if (!isOpen) volLabel.animate().alpha(0f).setDuration(250).start() }
+    private val pollVolume = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow) return
+            if (visibility == View.VISIBLE) readVolume()
+            postDelayed(this, 500L)
+        }
+    }
+    private lateinit var switch: ImageView
 
     init {
         header.addView(cover, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply { val m = kit.dp(4f); setMargins(m, m, m, m) })
@@ -148,23 +194,28 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
             override fun getOutline(view: View, outline: Outline) = outline.setOval(0, 0, view.width, view.height)
         }
         header.addView(eq, LayoutParams(kit.dp(24f), kit.dp(20f), Gravity.CENTER))
-        fun add(res: Int, label: String, tint: Int = Color.WHITE, fill: Int? = null, onClick: () -> Unit) = kit.iconButton(res, 52f, tint, fill) {
+        header.addView(mute, LayoutParams(kit.dp(26f), kit.dp(26f), Gravity.CENTER))
+        header.addView(volLabel, LayoutParams(kit.dp(44f), kit.dp(26f), Gravity.CENTER))
+        // 44 dp (was 52): five buttons with the source switch still end above Android Auto's media buttons.
+        fun add(res: Int, label: String, tint: Int = Color.WHITE, fill: Int? = null, onClick: () -> Unit) = kit.iconButton(res, 44f, tint, fill) {
             onClick()
             open(true)
-        }.apply { contentDescription = label }.also { body.addView(it, LinearLayout.LayoutParams(kit.dp(52f), kit.dp(52f)).apply { bottomMargin = kit.dp(4f) }) }
+        }.apply { contentDescription = label }.also { body.addView(it, LinearLayout.LayoutParams(kit.dp(44f), kit.dp(44f)).apply { bottomMargin = kit.dp(2f) }) }
         play = add(R.drawable.ic_pd_play, if (isAr) "تشغيل أو إيقاف" else "Play or pause", Color.BLACK, Color.WHITE) {
             when {
                 radio -> RadioEngine.togglePlay()
                 phone?.state?.value?.isPlaying == true -> phone.pause()
-                else -> phone?.play { }
+                else -> phone?.play(openApp)
             }
         }
         add(R.drawable.ic_pd_next, if (isAr) "التالي" else "Next") { if (radio) RadioEngine.next() else phone?.next() }
         add(R.drawable.ic_pd_prev, if (isAr) "السابق" else "Previous") { if (radio) RadioEngine.previous() else phone?.previous() }
-        body.addView(kit.iconButton(R.drawable.ic_pd_close, 52f, Color.parseColor(Tokens.TEXT_2)) {
+        // Item 17: radio <-> the phone's music in one tap. The icon is the source playing now.
+        switch = add(R.drawable.ic_pd_radio, "") { switchSource() }
+        body.addView(kit.iconButton(R.drawable.ic_pd_close, 44f, Color.parseColor(Tokens.TEXT_2)) {
             open(false)
-            if (radio) RadioEngine.close() else hiddenPkg = phonePkg
-        }.apply { contentDescription = if (isAr) "إغلاق" else "Close" }, LinearLayout.LayoutParams(kit.dp(52f), kit.dp(52f)))
+            if (!fixed) { if (radio) RadioEngine.close() else hiddenPkg = phonePkg } // fixed: only closes back into the bubble
+        }.apply { contentDescription = if (isAr) "إغلاق" else "Close" }, LinearLayout.LayoutParams(kit.dp(44f), kit.dp(44f)))
 
         var dx = 0f
         var dy = 0f
@@ -180,7 +231,7 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
                     dragged = false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (abs(e.rawX - startX) + abs(e.rawY - startY) > kit.dp(16f)) dragged = true
+                    if (!docked && abs(e.rawX - startX) + abs(e.rawY - startY) > kit.dp(16f)) dragged = true
                     if (dragged) {
                         translationX = (e.rawX - dx).coerceIn(0f, (area.width - width).toFloat().coerceAtLeast(0f))
                         translationY = (e.rawY - dy).coerceIn(0f, (area.height - height).toFloat().coerceAtLeast(0f))
@@ -208,14 +259,67 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
         setOpen(open)
         place()
         if (open) postDelayed(collapse, 8_000L)
+        // Open: the percentage stays inside; closed: it fades after its 1.5 s.
+        volLabel.animate().cancel()
+        if (open) volLabel.alpha = 1f else { removeCallbacks(hideVol); postDelayed(hideVol, 300L) }
+    }
+
+    /** Pauses what plays and starts the other source: the radio's last station, or the phone app that played last. */
+    private fun switchSource() {
+        val toRadio = !radio
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Media", "bubble switch to ${if (toRadio) "radio" else "phone music"}")
+        if (toRadio) {
+            if (phone?.state?.value?.isPlaying == true) phone.pause()
+            RadioEngine.togglePlay()
+        } else {
+            RadioEngine.pause()
+            phone?.play(openApp)
+        }
+        lastRadio = toRadio
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        removeCallbacks(pollVolume)
+        post(pollVolume)
+    }
+
+    /** The phone's media volume (never the car's), re-read every 500 ms while the bubble shows. */
+    private fun readVolume() {
+        val am = audio ?: return
+        val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val pct = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100 / max
+        if (pct == volume) return
+        val first = volume < 0
+        volume = pct
+        volLabel.text = "$pct%"
+        mute.visibility = if (pct == 0) View.VISIBLE else View.GONE
+        if (pct == 0) eq.visibility = View.GONE else if (cover.drawable == null) eq.visibility = View.VISIBLE
+        contentDescription = if (isAr) "مستوى الصوت $pct%" else "Volume $pct%"
+        invalidate()
+        if (first) return
+        removeCallbacks(hideVol)
+        volLabel.animate().cancel()
+        volLabel.alpha = 1f
+        postDelayed(hideVol, 1_500L)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (volume < 0 || width == 0) return
+        // Drawn on the bubble's own edge, so it touches the outline with no gap; the cover sits 4 dp inside it.
+        RingStyle.drawCapsule(canvas, width.toFloat(), height.toFloat(), kit.dpF(RingStyle.STROKE_DP), volume / 100f, ringEmpty, ringFill, ringPath, ringPart)
     }
 
     fun bind(r: RadioState, m: MediaPlaybackState?) {
         // Whatever is playing now: phone music that starts while the radio is paused takes the bubble.
         radio = r.sessionActive && (r.isPlaying || m?.isPlaying != true)
+        if (r.isPlaying) lastRadio = true else if (m?.isPlaying == true) lastRadio = false
+        // Fixed: with nothing running, the last source stands in (its play button resumes it).
+        if (fixed && !radio && m?.hasActiveSession != true) radio = lastRadio
         if (m != null && m.packageName != hiddenPkg) hiddenPkg = "" // another app: show it
         phonePkg = m?.packageName.orEmpty()
-        val show = radio || (m != null && m.packageName != hiddenPkg && (m.isPlaying || (visibility == View.VISIBLE && m.hasActiveSession)))
+        val show = fixed || radio || (m != null && m.packageName != hiddenPkg && (m.isPlaying || (visibility == View.VISIBLE && m.hasActiveSession)))
         if (show != (visibility == View.VISIBLE)) {
             visibility = if (show) View.VISIBLE else View.GONE
             if (!show) setOpen(false, animate = false)
@@ -227,15 +331,25 @@ class MediaBubbleView(kit: CarKit, private val isAr: Boolean, private val phone:
         if (radio) {
             val url = r.station?.logoUrl.orEmpty()
             if (cover.tag != url) LogoLoader.load(url, cover)
+        } else if (m?.albumArt == null && fixed && m?.lastPackage.orEmpty().isNotBlank()) {
+            // Nothing running: the last app's icon, like Android Auto's media card.
+            val pkg = m!!.lastPackage
+            if (cover.tag != pkg) {
+                cover.tag = pkg
+                cover.setImageDrawable(runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull())
+            }
         } else if (cover.tag !== m?.albumArt || m?.albumArt == null) {
             cover.tag = m?.albumArt
             cover.setImageBitmap(m?.albumArt)
         }
-        eq.visibility = if (cover.drawable == null) View.VISIBLE else View.GONE
+        eq.visibility = if (cover.drawable == null && volume != 0) View.VISIBLE else View.GONE // muted: the glyph takes the middle
         cover.alpha = if (playing) 1f else 0.5f
         eq.color = kit.accent
         eq.playing = playing
         play.setImageResource(if (playing) R.drawable.ic_pd_pause else R.drawable.ic_pd_play)
+        switch.setImageResource(if (radio) R.drawable.ic_pd_radio else R.drawable.ic_pd_music)
+        switch.contentDescription = if (isAr) (if (radio) "الراديو يعمل: انتقل إلى الموسيقى" else "الموسيقى تعمل: انتقل إلى الراديو")
+            else (if (radio) "Radio playing: switch to music" else "Music playing: switch to radio")
     }
 }
 
@@ -251,6 +365,15 @@ class CallBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit
     private var ringing = false
     private var call: dev.drivebridge.app.notifications.CarCall? = null
     private val collapse = Runnable { setOpen(false); place() }
+    private var lit = false
+    /** Item 21: once a second while answered, the speaker button is redrawn if the phone's speaker state moved. */
+    private val watchSpeaker = object : Runnable {
+        override fun run() {
+            if (key == null || ringing) return
+            if (!CallControl.speakerBusy() && CallControl.speakerShown(context) != lit) build()
+            postDelayed(this, 1_000L)
+        }
+    }
 
     private fun t(ar: String, en: String) = if (isAr) ar else en
 
@@ -293,6 +416,8 @@ class CallBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit
         setOpen(false, animate = false) // re-measured with the new buttons
         open(true)
         invalidate()
+        removeCallbacks(watchSpeaker)
+        if (!ringing) postDelayed(watchSpeaker, 1_000L)
     }
 
     private fun build() {
@@ -308,6 +433,7 @@ class CallBubbleView(kit: CarKit, private val isAr: Boolean, onMoved: () -> Unit
             button(R.drawable.ic_pd_vol_up, t("رفع صوت المكالمة", "Call volume up")) { CallControl.volume(context, true); true }
             button(R.drawable.ic_pd_vol_down, t("خفض صوت المكالمة", "Call volume down")) { CallControl.volume(context, false); true }
             val loud = CallControl.speakerShown(context)
+            lit = loud
             button(R.drawable.ic_pd_loudspeaker, if (loud) t("سبيكر الهاتف", "Phone speaker") else t("سماعة الهاتف", "Earpiece"), if (loud) kit.accent else null) {
                 if (CallControl.speakerBusy()) return@button true // the last tap is still being carried out
                 // Lit at once with the choice, then redrawn with the phone's real state once the press is done.

@@ -1,5 +1,7 @@
 package dev.drivebridge.app.video
 
+import dev.drivebridge.app.connection.carState
+import dev.drivebridge.app.connection.words
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
@@ -15,6 +17,7 @@ import dev.drivebridge.app.connection.ConnectionPhase
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.dashboard.AccentPreset
 import dev.drivebridge.app.dashboard.DashboardPrefs
+import dev.drivebridge.app.dashboard.HomeStyleName
 import dev.drivebridge.app.dashboard.indexOr
 import dev.drivebridge.app.dashboard.DockSide
 import dev.drivebridge.app.dashboard.Tokens
@@ -50,7 +53,7 @@ class CarSettingsPanel(
         orientation = HORIZONTAL
         val side = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(8f), kit.dp(12f), kit.dp(8f), kit.dp(12f))
             addView(kit.text(if (isAr) "الإعدادات" else "Settings", 22f, bold = true).apply {
                 setPadding(kit.dp(10f), 0, kit.dp(10f), kit.dp(12f))
@@ -104,6 +107,14 @@ class CarSettingsPanel(
     // ------------------------------------------------------------------ Appearance
 
     private fun look() {
+        if (DashboardPrefs.current.dashStyle == 1) {
+            // Nayl: the screen is always plain dark, so the wallpapers would change nothing.
+            body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
+            body.addView(kit.group(kit.settingRow(t("خلفية داكنة ثابتة", "Plain dark background"),
+                t("شكل «${HomeStyleName.AR}» يستخدم خلفية داكنة. لاختيار خلفية أخرى اختر الشكل الحالي من «الشاشة والتخطيط».",
+                    "The ${HomeStyleName.EN} look uses a plain dark screen. To pick a wallpaper, choose the current look under Screen & layout."), null)))
+            return
+        }
         body.addView(kit.sectionLabel(t("خلفية لوحة القيادة", "Wallpaper")))
         val grid = GridLayout(context).apply { columnCount = 4 }
         val choice = DashboardWallpaper.choice(context)
@@ -195,6 +206,18 @@ class CarSettingsPanel(
                 }
             }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }))
+        body.addView(kit.sectionLabel(t("شكل الشاشة الرئيسية", "Home screen style")))
+        body.addView(kit.group(LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(kit.dp(14f), kit.dp(14f), kit.dp(14f), kit.dp(14f))
+            addView(kit.segmented(listOf(t("الحالي", "Current"), t("${HomeStyleName.AR} (تجريبي)", "${HomeStyleName.EN} (beta)")),
+                { DashboardPrefs.current.dashStyle },
+            ) { i -> DashboardPrefs.update { it.copy(dashStyle = i) } }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(kit.secondary(t("${HomeStyleName.AR}: خريطة كبيرة، وشريط في الأسفل فيه الساعة والسرعة والتطبيقات.",
+                "${HomeStyleName.EN}: a big map and a bar along the bottom with the clock, speed and apps.")).apply {
+                setPadding(kit.dp(4f), kit.dp(10f), 0, 0)
+            })
+        }))
         body.addView(kit.sectionLabel(t("مكان الشريط الجانبي", "Dock position")))
         val dock = kit.segmented(
             listOf(t("تلقائي", "Auto"), t("يسار (جهة السائق)", "Left (driver)"), t("يمين", "Right")),
@@ -212,6 +235,14 @@ class CarSettingsPanel(
             kit.toggleRow(t("نظام 24 ساعة", "24-hour clock"), t("عند إيقافه تظهر الساعة بنظام 12 ساعة", "Off shows a 12-hour clock"),
                 { DashboardPrefs.current.clock24h }) { v -> DashboardPrefs.update { it.copy(clock24h = v) } },
         ))
+        body.addView(kit.sectionLabel(t("شريط بجانب Android Auto (تجريبي)", "Strip beside Android Auto (beta)")))
+        body.addView(kit.group(kit.toggleRow(t("شريط على يمين Android Auto", "Strip on the right of Android Auto"),
+            t("يصغر Android Auto قليلًا، وتظهر السرعة والرادار والموسيقى والراديو في شريط بجانبه بدل الأزرار العائمة فوقه. يُعاد تشغيل Android Auto مرة واحدة.",
+                "Android Auto gets a little narrower; speed, cameras, music and radio sit in a strip beside it instead of floating on it. Android Auto restarts once."),
+            { DashboardPrefs.current.aaSideStrip }) { v ->
+            DashboardPrefs.update { it.copy(aaSideStrip = v) }
+            dev.drivebridge.app.aa.AaReconnectBus.requestReconnect("Android Auto side strip")
+        }))
         body.addView(kit.sectionLabel(t("حجم واجهة Android Auto", "Android Auto size")))
         val aaSizes = listOf(200, 240, 280)
         body.addView(kit.group(LinearLayout(context).apply {
@@ -276,11 +307,8 @@ class CarSettingsPanel(
             LinearLayout(context).apply {
                 orientation = VERTICAL
                 setPadding(kit.dp(16f), kit.dp(10f), kit.dp(16f), kit.dp(14f))
-                addView(kit.text(t("التنبيه قبل الرادار بـ", "Warn me at"), 19f, bold = true).apply { setPadding(0, 0, 0, kit.dp(8f)) })
-                val leads = listOf(300, 500, 800)
-                addView(kit.segmented(leads.map { "$it ${t("م", "m")}" }, { leads.indexOr(DashboardPrefs.current.radarLeadMeters, 1) }) { i ->
-                    DashboardPrefs.update { it.copy(radarLeadMeters = leads[i]) }
-                })
+                addView(kit.text(t("مسافة التنبيه", "Warning distance"), 19f, bold = true).apply { setPadding(0, 0, 0, kit.dp(6f)) })
+                addView(kit.text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، تنبيه واحد لكل كاميرا", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), one warning per camera"), 16f, lines = 3))
             },
             kit.toggleRow(t("تحذير منطوق", "Spoken warning"), t("«انتبه، رادار سرعة ثابت بعد 400 متر»", "\"Speed camera in 400 meters\""),
                 { DashboardPrefs.current.radarVoice }) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } },
@@ -289,7 +317,7 @@ class CarSettingsPanel(
             },
             kit.settingRow(t("تجربة التنبيه", "Try the alert"), t("رادار وهمي يقترب لمدة 15 ثانية.", "A pretend camera comes closer for 15 seconds."),
                 rowButton(t("تجربة", "Try")) { RoadSafetyEngine.playDemo() }),
-            kit.toggleRow(t("جرس التنبيهات", "Alert bell"), t("جرس خفيف مع الرسائل والرادار وتجاوز السرعة.", "A soft bell with messages, cameras and over-speed."), { DashboardPrefs.current.alertBell }) { v ->
+            kit.toggleRow(t("أصوات التنبيه", "Alert sounds"), t("صوت مختلف لكل تنبيه: جرس للرسائل، صفارة خفيفة للرادار، نغمتان لتجاوز السرعة.", "A different sound for each: a bell for messages, a soft siren for cameras, two beeps for over the limit."), { DashboardPrefs.current.alertBell }) { v ->
                 DashboardPrefs.update { it.copy(alertBell = v) }
                 dev.drivebridge.app.safety.AlertBell.ring()
             },
@@ -336,7 +364,7 @@ class CarSettingsPanel(
         body.addView(kit.group(
             statusRow(t("شاشة السيارة (USB)", "Car screen (USB)"), if (linked) t("متصلة", "Linked") else t("غير متصلة", "Not linked"), linked,
                 snap.connectedCarName.ifBlank { "${snap.carWidth}×${snap.carHeight}" }),
-            statusRow("Android Auto", if (snap.aaServerReachable) t("يعمل", "Running") else t("لا يعمل", "Not running"), snap.aaServerReachable,
+            statusRow("Android Auto", snap.carState().words(isAr), snap.carState() == dev.drivebridge.app.connection.CarState.CONNECTED,
                 if (snap.displayMode == DisplayMode.ANDROID_AUTO) t("معروض الآن", "On screen now") else null),
             statusRow(t("الصورة", "Video"), "${perf.carEncodeFps} fps · ${perf.txKbps} kbps", perf.carEncodeFps > 0, null),
         ))

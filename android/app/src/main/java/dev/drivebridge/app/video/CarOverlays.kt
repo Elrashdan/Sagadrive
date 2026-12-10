@@ -63,33 +63,87 @@ class RadarCardView(private val kit: CarKit, private val isAr: Boolean) : Linear
         textDirection = if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
     }
     private val sign = SpeedLimitBadgeView(context)
-    private val speed = kit.text("", 34f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
+    private val speed = kit.fitNumber(kit.text("", 34f, Color.WHITE, bold = true)).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_LTR }
     private val glow = EdgeGlow(kit.dpF(3f))
+    private val head = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.parseColor(Tokens.DANGER)) },
+            LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(8f) })
+    }
+    private val unit = kit.text(if (isAr) "كم/س" else "km/h", 15f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER; includeFontPadding = false }
+    /** Your speed, with its unit under it. */
+    private val speedCol = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER }
+    private val now = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    /** Home card: kind over distance, both on the start side. */
+    private val left = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL or Gravity.START }
+    private val divider = View(context).apply { setBackgroundColor(Color.argb(60, 255, 255, 255)) }
+
+    /** True = the wide bar at the bottom of other screens (owner 1.25.2). */
+    var wide = false
+        private set
 
     init {
-        orientation = VERTICAL
-        gravity = Gravity.CENTER
+        gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
         background = kit.floatingGlass(this, 24f)
-        setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_camera); setColorFilter(Color.parseColor(Tokens.DANGER)) },
-                LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(8f) })
-            addView(label)
-        })
+        head.addView(label)
         listOf(distance, speed).forEach { it.includeFontPadding = false }
-        addView(distance, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER
-            addView(sign, LayoutParams(kit.dp(66f), kit.dp(66f)).apply { marginEnd = kit.dp(20f) })
-            addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                gravity = Gravity.CENTER
-                addView(speed)
-                addView(kit.text(if (isAr) "كم/س" else "km/h", 16f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER })
-            })
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(6f) })
+        speedCol.addView(speed)
+        speedCol.addView(unit)
+        arrange()
+    }
+
+    fun setWide(on: Boolean) {
+        if (on == wide) return
+        wide = on
+        arrange()
+    }
+
+    /**
+     * Card over the speed widget (owner 2026-12-07, "not organised"): the camera's sign and, beside it, what it is
+     * and how far, all lined up on the start side; a thin line; then your own speed at the end. Bar: one row.
+     */
+    private fun arrange() {
+        listOf(head, distance, now, sign, speedCol, divider, left).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        left.removeAllViews()
+        now.removeAllViews()
+        removeAllViews()
+        if (!wide) {
+            orientation = HORIZONTAL
+            setPadding(kit.dp(12f), kit.dp(6f), kit.dp(10f), kit.dp(6f))
+            distance.textSize = 30f
+            label.textSize = 16f
+            label.maxLines = 1
+            label.setTextColor(Color.parseColor(Tokens.TEXT_2))
+            label.gravity = Gravity.START
+            distance.gravity = Gravity.START
+            head.getChildAt(0)?.visibility = View.GONE // the glowing red edge already says "camera"
+            head.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            speed.textSize = 26f
+            addView(sign, LayoutParams(kit.dp(50f), kit.dp(50f)).apply { marginEnd = kit.dp(10f) })
+            left.addView(head, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            left.addView(distance, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(2f) })
+            addView(left, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(divider, LayoutParams(kit.dp(1f), kit.dp(44f)).apply { marginStart = kit.dp(6f); marginEnd = kit.dp(8f) })
+            addView(speedCol, LayoutParams(kit.dp(52f), LayoutParams.WRAP_CONTENT))
+        } else {
+            orientation = HORIZONTAL
+            setPadding(kit.dp(18f), kit.dp(6f), kit.dp(18f), kit.dp(6f))
+            distance.textSize = 38f
+            label.textSize = 22f
+            label.maxLines = 2
+            label.setTextColor(Color.WHITE)
+            label.gravity = Gravity.CENTER
+            distance.gravity = Gravity.CENTER
+            head.getChildAt(0)?.visibility = View.VISIBLE
+            speed.textSize = 34f
+            head.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            now.addView(sign, LayoutParams(kit.dp(66f), kit.dp(66f)).apply { marginEnd = kit.dp(20f) })
+            now.addView(speedCol)
+            addView(head, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(distance, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = kit.dp(24f) })
+            addView(now, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -131,7 +185,7 @@ class AaOverlayLayer(context: Context, isAr: Boolean, scale: CarScreenGeometry.D
     private val call: CallBubbleView = CallBubbleView(kit, isAr) { updateRects() }
 
     // Fixed column under the dashboard button: speed, the road's limit, then the camera bubble.
-    private val speed = kit.text("0", 24f, Color.WHITE, bold = true).apply {
+    private val speed = kit.fitNumber(kit.text("0", 24f, Color.WHITE, bold = true)).apply {
         gravity = Gravity.CENTER
         textDirection = View.TEXT_DIRECTION_LTR
         background = kit.rounded(Color.BLACK, BubbleView.SIZE_DP / 2, Color.argb(70, 255, 255, 255))

@@ -1,6 +1,7 @@
 package dev.drivebridge.app.nav
 
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -9,13 +10,23 @@ import kotlin.math.roundToInt
 data class NavStep(val type: String, val modifier: String, val name: String, val towards: String, val exit: Int, val alongM: Double)
 
 /** Driving route: polyline with running distances, and the turns on it. Pure Kotlin + org.json. */
-class NavRoute(val points: List<Pair<Double, Double>>, val steps: List<NavStep>, val meters: Double, val seconds: Double) {
+/** Traffic on points [from]..[to] of the route: [heavy] = major delay or closure, else slower than normal. */
+class NavJam(val from: Int, val to: Int, val heavy: Boolean)
+
+/** [jams] and [delayS] come only from a router with live traffic (TomTom); null [delayS] = no traffic data. */
+class NavRoute(
+    val points: List<Pair<Double, Double>>, val steps: List<NavStep>, val meters: Double, val seconds: Double,
+    val jams: List<NavJam> = emptyList(), val delayS: Double? = null,
+) {
     /** Metres from the start to each point, stretched so the last one equals the service's total. */
     private val along: DoubleArray = DoubleArray(points.size).also { a ->
         for (i in 1 until points.size) a[i] = a[i - 1] + meters(points[i - 1], points[i])
         val k = if (a.isNotEmpty() && a.last() > 0) meters / a.last() else 1.0
         for (i in a.indices) a[i] *= k
     }
+
+    /** Traffic on the whole route: 0 normal, 1 slower, 2 heavy; null = the router gave no traffic data. */
+    val trafficLevel: Int? get() = delayS?.let { val r = if (seconds > 0) it / seconds else 0.0; if (r < 0.1) 0 else if (r < 0.3) 1 else 2 }
 
     class Position(val alongM: Double, val offM: Double, val segment: Int, val lat: Double = 0.0, val lng: Double = 0.0, val bearing: Double = 0.0)
 
@@ -82,6 +93,63 @@ class NavRoute(val points: List<Pair<Double, Double>>, val steps: List<NavStep>,
                 }
             }
             return NavRoute(pts, steps, r.getDouble("distance"), r.getDouble("duration"))
+        }
+
+        /**
+         * TomTom Routing `calculateRoute` answer (`instructionsType=coded`, `traffic=true`), every route in it, turned
+         * into the same steps as OSRM. Travel time includes live traffic.
+         */
+        fun parseTomTom(json: JSONObject): List<NavRoute> {
+            val routes = json.getJSONArray("routes")
+            return (0 until routes.length()).map { ri ->
+                val r = routes.getJSONObject(ri)
+                val pts = ArrayList<Pair<Double, Double>>()
+                val legs = r.getJSONArray("legs")
+                for (l in 0 until legs.length()) {
+                    val pp = legs.getJSONObject(l).getJSONArray("points")
+                    for (i in 0 until pp.length()) pp.getJSONObject(i).let { pts += it.getDouble("latitude") to it.getDouble("longitude") }
+                }
+                val steps = ArrayList<NavStep>()
+                val ins = r.optJSONObject("guidance")?.optJSONArray("instructions")
+                for (i in 0 until (ins?.length() ?: 0)) {
+                    val s = ins!!.getJSONObject(i)
+                    val (type, modifier) = tomTomManeuver(s.optString("maneuver"))
+                    val name = s.optString("street").ifBlank { s.optJSONArray("roadNumbers")?.optString(0).orEmpty() }
+                    steps += NavStep(type, modifier, name, s.optString("signpostText"), s.optInt("roundaboutExitNumber"), s.optDouble("routeOffsetInMeters", 0.0))
+                }
+                // Asked with sectionType=traffic. magnitudeOfDelay: 0 unknown (left blue, no guess), 1 minor,
+                // 2 moderate, 3 major, 4 undefined (closures).
+                val jams = ArrayList<NavJam>()
+                val sec = r.optJSONArray("sections")
+                for (i in 0 until (sec?.length() ?: 0)) {
+                    val s = sec!!.getJSONObject(i)
+                    if (s.optString("sectionType") != "TRAFFIC") continue
+                    val m = s.optInt("magnitudeOfDelay", 0)
+                    if (m in 1..4) jams += NavJam(s.optInt("startPointIndex"), s.optInt("endPointIndex"), heavy = m >= 3)
+                }
+                val sum = r.getJSONObject("summary")
+                NavRoute(pts, steps, sum.getDouble("lengthInMeters"), sum.getDouble("travelTimeInSeconds"), jams,
+                    sum.optDouble("trafficDelayInSeconds").takeUnless { it.isNaN() })
+            }
+        }
+
+        /** TomTom maneuver codes → OSRM type/modifier, so NavText and NavTracker need no change. */
+        internal fun tomTomManeuver(m: String): Pair<String, String> = when (m) {
+            "DEPART" -> "depart" to ""
+            "ARRIVE", "ARRIVE_LEFT", "ARRIVE_RIGHT" -> "arrive" to ""
+            "TURN_LEFT" -> "turn" to "left"
+            "TURN_RIGHT" -> "turn" to "right"
+            "BEAR_LEFT" -> "turn" to "slight left"
+            "BEAR_RIGHT" -> "turn" to "slight right"
+            "SHARP_LEFT" -> "turn" to "sharp left"
+            "SHARP_RIGHT" -> "turn" to "sharp right"
+            "KEEP_LEFT", "MOTORWAY_EXIT_LEFT" -> "fork" to "slight left"
+            "KEEP_RIGHT", "MOTORWAY_EXIT_RIGHT" -> "fork" to "slight right"
+            "MAKE_UTURN", "TRY_MAKE_UTURN" -> "turn" to "uturn"
+            "ENTER_MOTORWAY", "ENTER_HIGHWAY", "ENTER_FREEWAY" -> "on ramp" to "straight"
+            "TAKE_EXIT" -> "off ramp" to "slight right"
+            "ROUNDABOUT_LEFT", "ROUNDABOUT_RIGHT", "ROUNDABOUT_CROSS", "ROUNDABOUT_BACK" -> "roundabout" to ""
+            else -> "continue" to "straight" // FOLLOW, STRAIGHT, SWITCH_*, ferries
         }
 
         /** OpenRouteService `/v2/directions/driving-car/geojson` answer, turned into the same steps as OSRM. */
@@ -195,7 +263,21 @@ object NavText {
 }
 
 /** Follows the car along a [NavRoute] and decides what to show, what to say, and when to reroute. */
-class NavTracker(val route: NavRoute) {
+/**
+ * [dest] is the place itself (the route ends on the nearest road, which may be short of it). Arrival (owner
+ * 2026-12-09): within [arriveRadiusM] of the place and either under 5 km/h for 10 s or with the place behind.
+ */
+class NavTracker(val route: NavRoute, place: Pair<Double, Double> = route.points.last()) {
+    private val end = route.points.last()
+    private val gap = NavRoute.meters(end, place)
+    /** Over 70 m from any road the car cannot get within 100 m of the place: then the road's end is the goal. */
+    private val dest: Pair<Double, Double> = if (gap > 70.0) end else place
+    /** 30 m; a place set back from the road (a compound, a mall, a station yard) gets the gap on top, up to 100 m. */
+    val arriveRadiusM: Double = if (gap > 70.0) 30.0 else 30.0 + gap
+    private var slowSince = 0L
+    /** Set with [Update.arrived]: why and where, for the log. */
+    var arrivedHow = ""
+        private set
     private var segment = 0
     private var offSinceMs = 0L
     private var saidKey = ""
@@ -205,7 +287,7 @@ class NavTracker(val route: NavRoute) {
 
     fun place(lat: Double, lng: Double) = route.locate(lat, lng, segment)
 
-    fun update(lat: Double, lng: Double, speedKmh: Int, nowMs: Long): Update {
+    fun update(lat: Double, lng: Double, speedKmh: Int, nowMs: Long, headingDeg: Float? = null): Update {
         val p = route.locate(lat, lng, segment)
         val off = p.offM > 50.0
         if (!off) {
@@ -216,7 +298,14 @@ class NavTracker(val route: NavRoute) {
         val step = route.steps[index]
         val toStep = (step.alongM - p.alongM).coerceAtLeast(0.0)
         val remaining = (route.meters - p.alongM).coerceAtLeast(0.0)
-        val arrived = remaining < 30.0 && !off
+        val toPlace = NavRoute.meters(lat to lng, dest)
+        val near = toPlace <= arriveRadiusM
+        if (!near || speedKmh >= 5) slowSince = 0L else if (slowSince == 0L) slowSince = nowMs
+        val stopped = slowSince > 0L && nowMs - slowSince >= 10_000L
+        val behind = near && speedKmh >= 5 && headingDeg != null &&
+            abs((Math.toDegrees(kotlin.math.atan2((dest.second - lng) * cos(Math.toRadians(lat)), dest.first - lat)) - headingDeg + 540.0) % 360.0 - 180.0) > 100.0
+        val arrived = stopped || behind
+        if (arrived) arrivedHow = "${toPlace.toInt()} m from the place, $speedKmh km/h, " + (if (stopped) "stopped 10 s" else "place behind") + " (radius ${arriveRadiusM.toInt()} m" + (if (gap > 70.0) ", place ${gap.toInt()} m off the road: aimed at the road's end)" else ")")
         // Early call (about 12 s ahead, up to 1 km) and a final one (about 5 s ahead).
         val mps = speedKmh / 3.6
         val early = (mps * 14).coerceIn(200.0, 1_000.0)

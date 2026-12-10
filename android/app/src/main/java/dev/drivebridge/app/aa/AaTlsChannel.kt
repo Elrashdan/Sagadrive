@@ -49,10 +49,14 @@ class AaTlsChannel(
                 )
                 activeClientMode = useClientMode
                 logger.i("AaTls", "TLS handshake completed (${if (useClientMode) "CLIENT" else "SERVER"})")
+                engine?.session?.let { logger.i("AaTls", "TLS session: ${it.protocol} ${it.cipherSuite}; phone certificate: ${runCatching { (it.peerCertificates.firstOrNull() as? java.security.cert.X509Certificate)?.subjectX500Principal?.name }.getOrNull() ?: "none"}") }
                 return
             } catch (err: Throwable) {
                 lastError = err
                 logger.w("AaTls", "TLS handshake (${if (useClientMode) "CLIENT" else "SERVER"}) failed: ${err.message}")
+                // The whole cause chain: a "bad_certificate" / "certificate_unknown" alert or a closed link right
+                // after our certificate went out means the phone refused the head-unit certificate.
+                logger.w("AaTls", "TLS failure detail: ${causeChain(err)}")
                 close()
                 // Cannot cleanly flip TLS role on the same TCP socket after bytes were already sent.
                 if (sentAnyBytes) break
@@ -168,6 +172,10 @@ class AaTlsChannel(
             }
         }
     }
+
+    private fun causeChain(err: Throwable): String = generateSequence(err) { it.cause.takeIf { c -> c !== it } }
+        .take(5)
+        .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
 
     private fun runDelegatedTasks(sslEngine: SSLEngine): SSLEngineResult.HandshakeStatus {
         var task = sslEngine.delegatedTask

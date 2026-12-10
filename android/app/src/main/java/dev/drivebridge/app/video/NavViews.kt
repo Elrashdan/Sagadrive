@@ -188,6 +188,8 @@ class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val
         addView(stop, LayoutParams(LayoutParams.WRAP_CONTENT, kit.dp(52f)))
     }
 
+    private var shownLevel: Int? = null
+
     fun bind(s: NavState) {
         phase = s.phase
         visibility = if (s.phase == NavPhase.IDLE) View.GONE else View.VISIBLE
@@ -207,8 +209,14 @@ class NavBarView(private val kit: CarKit, private val isAr: Boolean, private val
             NavPhase.PREVIEW -> s.destination to if (s.routes.size > 1) "${if (isAr) "الوصول" else "Arrive"} $eta" else trip
             else -> trip to "" // driving: one line
         }
-        if (big.text.toString() != top) big.text = top
-        if (small.text.toString() != bottom) small.text = bottom
+        // The time takes the traffic colour (normal / slower / heavy) only when the route carries traffic data.
+        val level = s.route?.trafficLevel
+        fun timed(t: String): CharSequence = if (level == null || !t.startsWith(time)) t else android.text.SpannableString(t).apply {
+            setSpan(android.text.style.ForegroundColorSpan(Color.parseColor(arrayOf("#30D158", "#FF9F0A", "#FF453A")[level])), 0, time.length, 0)
+        }
+        if (big.text.toString() != top || level != shownLevel) big.text = timed(top)
+        if (small.text.toString() != bottom || level != shownLevel) small.text = timed(bottom)
+        shownLevel = level
         small.visibility = if (bottom.isEmpty()) View.GONE else View.VISIBLE
         start.visibility = if (s.phase == NavPhase.PREVIEW || s.phase == NavPhase.FAILED) View.VISIBLE else View.GONE
         val go = if (s.phase == NavPhase.FAILED) (if (isAr) "أعد المحاولة" else "Try again") else (if (isAr) "ابدأ" else "Start")

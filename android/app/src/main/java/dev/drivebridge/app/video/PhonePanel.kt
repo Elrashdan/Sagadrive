@@ -53,6 +53,10 @@ class PhonePanel(
     }
 
     private fun t(ar: String, en: String) = if (isAr) ar else en
+    private lateinit var numberRow: LinearLayout
+    private val simRow = LinearLayout(kit.context).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+    private val closeSims = Runnable { showSims(false) }
+    private var askedSims = false
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = shown.size
@@ -104,7 +108,7 @@ class PhonePanel(
         // ---- Contacts
         val left = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(12f), kit.dp(12f), kit.dp(12f), 0)
         }
         search = EditText(context).apply {
@@ -117,7 +121,7 @@ class PhonePanel(
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             showSoftInputOnFocus = false
-            background = kit.rounded(Color.argb(40, 255, 255, 255), 23f)
+            background = kit.searchBg(this, 23f)
             setPadding(kit.dp(16f), 0, kit.dp(16f), 0)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
@@ -126,7 +130,7 @@ class PhonePanel(
             })
         }
         keyboard.attachEditText(search, KeyboardInputMode.SEARCH, KeyboardActionKind.SEARCH, search.hint.toString()) { keyboard.hide() }
-        left.addView(search, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(46f)))
+        left.addView(kit.withMic(search, t("بحث صوتي", "Voice search"), 36f) { keyboard.dictateInto(search) }, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(46f)))
         list.adapter = adapter
         list.divider = null
         list.isVerticalScrollBarEnabled = false
@@ -143,10 +147,12 @@ class PhonePanel(
         val pad = LinearLayout(context).apply {
             orientation = VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(12f), kit.dp(10f), kit.dp(12f), kit.dp(12f))
         }
+        pad.addView(simRow, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(56f)))
         pad.addView(LinearLayout(context).apply {
+            numberRow = this
             gravity = Gravity.CENTER_VERTICAL
             addView(numberView, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             addView(kit.iconButton(R.drawable.ic_pd_backspace, 48f, Color.WHITE, Color.TRANSPARENT) { setNumber(number.dropLast(1)) }.apply {
@@ -157,13 +163,21 @@ class PhonePanel(
         KEYS.forEach { row ->
             pad.addView(LinearLayout(context).apply {
                 row.forEach { (digit, letters) ->
-                    addView(LinearLayout(context).apply {
+                    val small = if (letters.isEmpty()) null else kit.text(letters, 12f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER; includeFontPadding = false }
+                    // While an alert bar takes the bottom of the screen the keys are shorter: the letters go, never cut in half.
+                    addView(object : LinearLayout(context) {
+                        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                            val h = MeasureSpec.getSize(heightMeasureSpec)
+                            small?.let { val v = if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED && h < kit.dp(50f)) GONE else VISIBLE; if (it.visibility != v) it.visibility = v }
+                            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                        }
+                    }.apply {
                         orientation = VERTICAL
                         gravity = Gravity.CENTER
                         background = kit.rounded(Color.argb(38, 255, 255, 255), 18f)
                         contentDescription = digit
                         addView(kit.text(digit, 25f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; includeFontPadding = false })
-                        if (letters.isNotEmpty()) addView(kit.text(letters, 12f, Color.parseColor(Tokens.TEXT_2)).apply { gravity = Gravity.CENTER; includeFontPadding = false })
+                        small?.let { addView(it) }
                         setOnClickListener { setNumber(number + digit) }
                         if (digit == "0") setOnLongClickListener { setNumber("$number+"); true }
                     }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { setMargins(kit.dp(4f), kit.dp(3f), kit.dp(4f), kit.dp(3f)) })
@@ -229,7 +243,37 @@ class PhonePanel(
             askOnPhone()
             return
         }
-        onBanner(if (CarContacts.call(context, to)) t("جارٍ الاتصال بـ $name", "Calling $name") else t("تعذر الاتصال", "Couldn't place the call"))
+        val sims = CarContacts.sims(context)
+        val canRead = CarContacts.canReadSims(context)
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Call", "dial: ${sims.size} SIMs ${sims.map { it.second }}, phone state + numbers allowed=$canRead (${CarContacts.simNote})")
+        // Owner 2026-12-09: no SIM choice appeared. Without the phone-state permission the SIM list is empty: ask once.
+        if (!canRead && !askedSims) {
+            askedSims = true
+            onBanner(t("للاختيار بين الشريحتين اسمح على الهاتف بأذونات المكالمات، ثم اتصل مرة أخرى", "To choose a SIM here, allow the call permissions on the phone, then call again"))
+            askOnPhone()
+            return
+        }
+        if (sims.size < 2) return place(to, name, null)
+        // Two SIMs (owner 2026-12-09): pick one; the one last used for this number is the filled button.
+        val last = CarContacts.lastSim(context, to)
+        simRow.removeAllViews()
+        sims.forEach { (h, label) ->
+            simRow.addView(kit.pill(label, filled = h.id == last) { showSims(false); place(to, name, h) }.apply {
+                contentDescription = t("اتصال بـ $name من $label", "Call $name with $label")
+            }, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = kit.dp(8f) })
+        }
+        showSims(true)
+    }
+
+    private fun showSims(show: Boolean) {
+        removeCallbacks(closeSims)
+        simRow.visibility = if (show) View.VISIBLE else View.GONE
+        numberRow.visibility = if (show) View.GONE else View.VISIBLE
+        if (show) postDelayed(closeSims, 10_000L)
+    }
+
+    private fun place(to: String, name: String, sim: android.telecom.PhoneAccountHandle?) {
+        onBanner(if (CarContacts.call(context, to, sim)) t("جارٍ الاتصال بـ $name", "Calling $name") else t("تعذر الاتصال", "Couldn't place the call"))
     }
 
     private fun askOnPhone() {

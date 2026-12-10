@@ -38,6 +38,32 @@ object RoadMatcher {
     /** Egypt's limit inside cities, whatever the map calls the road: a city bridge is "motorway" there. */
     const val CITY_LIMIT = 60
 
+    /**
+     * Guess inside a city. Streets 60; but the city's fast roads (Ring Road, Suez road, the axes) are posted
+     * 90–120, and capping them at 60 made the sign wrong all along them (owner 2026-12-07).
+     */
+    fun cityLimit(highway: String): Int = when (highway) {
+        "motorway", "trunk" -> 90
+        else -> CITY_LIMIT
+    }
+
+    /**
+     * The limit posted on other pieces of the same road: same name, a main road class, the most common value
+     * (the larger one on a tie). Null for unnamed roads or when no piece has a limit.
+     */
+    fun limitFromSameRoad(w: RoadWay, ways: List<RoadWay>): Int? {
+        if (w.name.isBlank() || w.highway !in MAIN_ROADS) return null
+        val counts = HashMap<Int, Int>()
+        for (o in ways) {
+            if (o.id == w.id || o.name != w.name || o.highway !in MAIN_ROADS) continue
+            val v = o.maxSpeed ?: continue
+            counts.merge(v, 1, Int::plus)
+        }
+        return counts.entries.maxWithOrNull(compareBy<Map.Entry<Int, Int>> { it.value }.thenBy { it.key })?.key
+    }
+
+    private val MAIN_ROADS = setOf("motorway", "trunk", "primary", "secondary")
+
     /** Homes all around = inside a city. */
     fun inCity(ways: List<RoadWay>, lat: Double, lng: Double): Boolean {
         val mLng = M_LAT * cos(Math.toRadians(lat))

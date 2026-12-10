@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import org.junit.Test
 
 class CarSnapshotTest {
@@ -30,6 +33,7 @@ class CarSnapshotTest {
 
     @get:Rule
     val paparazzi = Paparazzi(
+        environment = snapEnvironment(),
         deviceConfig = car,
         theme = "android:Theme.Material.NoActionBar",
     )
@@ -40,11 +44,14 @@ class CarSnapshotTest {
         (f.get(dev.drivebridge.app.safety.RoadSafetyEngine) as kotlinx.coroutines.flow.MutableStateFlow<dev.drivebridge.app.safety.RoadSafetyState>).value = dev.drivebridge.app.safety.RoadSafetyState(limitKmh = 80)
     }
 
-    @org.junit.Before fun reset() = clearRadar()
+    @org.junit.Before fun reset() {
+        clearRadar()
+        dev.drivebridge.app.video.Motion.enabled = false // Paparazzi runs no animations
+    }
 
     private lateinit var media: MediaSessionController
 
-    private fun dash(lang: dev.drivebridge.app.settings.AppLanguage = dev.drivebridge.app.settings.AppLanguage.AR): InfotainmentDashboardView {
+    private fun dash(lang: dev.drivebridge.app.settings.AppLanguage = dev.drivebridge.app.settings.AppLanguage.AR, carKmh: Int = 0): InfotainmentDashboardView {
         val ctx = paparazzi.context
         ctx.applicationInfo.flags = ctx.applicationInfo.flags or android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL
         val logger = DiagnosticLogger(ctx)
@@ -53,7 +60,7 @@ class CarSnapshotTest {
             telemetryRepository = PhoneTelemetryRepository(ctx, SettingsRepository(ctx), logger),
             mediaController = MediaSessionController(ctx, logger).also { media = it },
             appsRepository = InstalledAppsRepository(ctx, logger),
-            liveCarStateProvider = { LiveCarState() },
+            liveCarStateProvider = { LiveCarState(speedKmh = carKmh) },
             settingsProvider = { AppSettings(language = lang) },
             onSwitchDisplayMode = {},
             onLaunchApp = { _, _ -> throw IllegalStateException() },
@@ -69,6 +76,23 @@ class CarSnapshotTest {
     @Test
     fun dashboard() = paparazzi.snapshot(dash())
 
+    /** Owner 1.27.0 drawing: weather and battery filled in (the test phone has neither). */
+    private fun InfotainmentDashboardView.withWeather(day: Boolean = true) = apply {
+        val repo = InfotainmentDashboardView::class.java.getDeclaredField("telemetryRepository").apply { isAccessible = true }.get(this)
+        @Suppress("UNCHECKED_CAST")
+        val flow = repo.javaClass.getDeclaredField("_state").apply { isAccessible = true }.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<dev.drivebridge.app.telemetry.TelemetryState>
+        val c = dev.drivebridge.app.telemetry.WeatherSnapshot.mapWmoCode(2, day)
+        flow.value = flow.value.copy(
+            batteryPercent = 82,
+            weather = dev.drivebridge.app.telemetry.WeatherSnapshot(18.0, 2, 9.0, day, c.ar, c.en, c.iconKey, 30.0, 31.0, 0L),
+        )
+        syncAll(this)
+    }
+
+    @Test fun dashboardWeather() = paparazzi.snapshot(dash().withWeather())
+    @Test fun dashboardWeatherEnglish() = paparazzi.snapshot(dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather())
+    @Test fun navigatingWeather() = withNav(driving) { paparazzi.snapshot(dash().withWeather(day = false)) }
+
     @Test
     fun appsGrid() = paparazzi.snapshot(dash().apply { tab("APPS") })
 
@@ -82,6 +106,249 @@ class CarSnapshotTest {
         }
     }
     @Test fun notifications() = paparazzi.snapshot(dash().apply { tab("NOTIFICATIONS") })
+
+    /** Owner 2026-12-07 (beta): the Nayl home screen, the dock along the bottom and the car on its road. */
+    @Test fun naylHome() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            paparazzi.snapshot(dash().withWeather())
+        } finally {
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    @Test fun naylRadar() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            withNav(driving) {
+                injectRadar()
+                val d = settled(dash())
+                assertOverSpeedCard(d)
+                paparazzi.snapshot(d)
+            }
+        } finally {
+            clearRadar()
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    /** Phase 5: a three-digit speed is never cut with "…", in the Nayl header and in the radar card's small column. */
+    @Test fun naylFastOverLimit() {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs(dashStyle = 1))
+        try {
+            setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state", dev.drivebridge.app.safety.RoadSafetyState(speedKmh = 188, limitKmh = 120, overLimit = true))
+            val d = settled(dash(carKmh = 188))
+            assertWholeNumber(d, "188", 1)
+            paparazzi.snapshot(d)
+        } finally {
+            setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs())
+        }
+    }
+
+    @Test fun radarCardFastSpeed() {
+        setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state", dev.drivebridge.app.safety.RoadSafetyState(
+            speedKmh = 188, limitKmh = 80, overLimit = true,
+            radar = dev.drivebridge.app.safety.RadarAlert(dev.drivebridge.app.safety.RadarPoint("x", 30.0, 31.0, 80, false), 430, 80), radarShown = true,
+        ))
+        val d = settled(dash())
+        assertWholeNumber(d, "188", 1)
+        paparazzi.snapshot(d)
+    }
+
+    /** Phase 5: the battery is a ring with its number, and stays clear of a long road name beside it. */
+    @Test fun naylHeaderBattery() {
+        val ctx = paparazzi.context
+        val scale = dev.drivebridge.app.video.CarScreenGeometry.computeDashboardUiScale(1024, 592, 160)
+        val col = android.widget.LinearLayout(ctx).apply { orientation = android.widget.LinearLayout.VERTICAL; setBackgroundColor(android.graphics.Color.parseColor("#16181C")) }
+        val kit = dev.drivebridge.app.video.CarKit(ctx, { scale }, null, { col })
+        val road = "شارع مصطفى النحاس الطويل جدًا في مدينة نصر"
+        listOf(82, 23, 9, 100).forEach { pct ->
+            val h = dev.drivebridge.app.video.NaylSpeedHeader(kit, true)
+            h.bind(if (pct == 100) 120 else 64, "km/h", 80, pct == 100, false, road, pct)
+            col.addView(h, android.widget.LinearLayout.LayoutParams(380, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val px = { n: Int -> android.view.View.MeasureSpec.makeMeasureSpec(n, android.view.View.MeasureSpec.EXACTLY) }
+        col.measure(px(380), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+        col.layout(0, 0, 380, col.measuredHeight)
+        for (i in 0 until col.childCount) {
+            val h = col.getChildAt(i) as android.view.ViewGroup
+            val ring = dev.drivebridge.app.video.NaylSpeedHeader::class.java.getDeclaredField("battery").apply { isAccessible = true }.get(h) as android.view.View
+            val status = dev.drivebridge.app.video.NaylSpeedHeader::class.java.getDeclaredField("status").apply { isAccessible = true }.get(h) as android.view.View
+            fun rect(v: android.view.View) = android.graphics.Rect(0, 0, v.width, v.height).also { h.offsetDescendantRectToMyCoords(v, it) }
+            org.junit.Assert.assertFalse("ring over the road name", android.graphics.Rect.intersects(rect(ring), rect(status)))
+            org.junit.Assert.assertTrue(ring.width > 0)
+        }
+        assertWholeNumber(col, "120", 1)
+        paparazzi.snapshot(col)
+    }
+
+    /** At least [min] shown TextViews hold exactly [text], and none of them is cut ("…" or wider than its box). */
+    private fun assertWholeNumber(root: android.view.View, text: String, min: Int) {
+        val hits = ArrayList<android.widget.TextView>()
+        fun walk(v: android.view.View) {
+            if (v.visibility != android.view.View.VISIBLE) return // not attached in tests, so not isShown
+            if (v is android.widget.TextView && v.text.toString() == text) hits += v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+        org.junit.Assert.assertTrue("found ${hits.size} \"$text\"", hits.size >= min)
+        hits.forEach { tv ->
+            org.junit.Assert.assertEquals("ellipsis in $tv", 0, tv.layout?.getEllipsisCount(0) ?: 0)
+            org.junit.Assert.assertEquals("wrapped in $tv", 1, tv.lineCount)
+            val room = tv.width - tv.compoundPaddingLeft - tv.compoundPaddingRight
+            org.junit.Assert.assertTrue("$text needs ${tv.paint.measureText(text)} px, has $room", tv.paint.measureText(text) <= room + 1)
+        }
+    }
+
+    /** Owner 2026-12-07: tapping the weather widget opens the full weather screen. */
+    @Test fun weatherScreen() {
+        val hours = (0 until 12).map { dev.drivebridge.app.telemetry.ForecastHour("%02d:00".format(14 + it % 10), 18.0 - it * 0.6, if (it < 4) "PARTLY" else "MOON", if (it == 6) 30 else 0) }
+        val names = listOf("SUN", "PARTLY", "CLOUD", "RAIN", "SUN", "SUN", "STORM")
+        val days = (0 until 7).map { dev.drivebridge.app.telemetry.ForecastDay("2026-12-%02d".format(7 + it), 11.0 + it % 3, 19.0 + it % 4, names[it], if (names[it] == "RAIN") 60 else 0, "06:31", "16:58") }
+        val f = dev.drivebridge.app.telemetry.WeatherForecast(18.0, 17.0, 55, 9.0, 2, true, hours, days, System.currentTimeMillis())
+        dev.drivebridge.app.telemetry.WeatherForecastClient::class.java.getDeclaredField("last").apply { isAccessible = true }.set(dev.drivebridge.app.telemetry.WeatherForecastClient, f)
+        val d = dash().withWeather()
+        field<android.view.View>(d, "weatherCard").performClick()
+        val panel = field<android.view.View>(d, "weatherPanel")
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, panel.visibility)
+        paparazzi.snapshot(syncAll(d))
+    }
+
+    /** Beta strip beside Android Auto: speed, the camera, the music, with Android Auto's room shown grey. */
+    @Test fun aaSideStrip() {
+        injectRadar()
+        try {
+            val ctx = paparazzi.context
+            val scale = dev.drivebridge.app.video.CarScreenGeometry.computeDashboardUiScale(1024, 592, 160)
+            val strip = dev.drivebridge.app.video.AaStrip.stripWidth(1024)
+            val root = android.widget.FrameLayout(ctx).apply { setBackgroundColor(android.graphics.Color.parseColor("#3A3F47")) }
+            val v = dev.drivebridge.app.video.AaSideStripView(ctx, true, scale, 70)
+            root.addView(v, android.widget.FrameLayout.LayoutParams(strip, android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.END))
+            val m = dev.drivebridge.app.video.AaSideStripView::class.java.getDeclaredMethod("sync").apply { isAccessible = true }
+            m.invoke(v)
+            paparazzi.snapshot(root)
+        } finally {
+            clearRadar()
+        }
+    }
+
+    // ---- Owner 2026-12-07: every screen in the Nayl style (nothing cut, nothing in a random place) ----
+    private fun nayl(prefs: dev.drivebridge.app.dashboard.DashPrefs = dev.drivebridge.app.dashboard.DashPrefs(), block: () -> Unit) {
+        setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", prefs.copy(dashStyle = 1))
+        try { block() } finally { setFlow(dev.drivebridge.app.dashboard.DashboardPrefs, "_state", dev.drivebridge.app.dashboard.DashPrefs()) }
+    }
+    @Test fun naylApps() = nayl { paparazzi.snapshot(settled(dash().apply { tab("APPS") })) }
+    @Test fun naylSettings() = nayl { paparazzi.snapshot(settled(dash().apply { tab("SETTINGS") })) }
+    @Test fun naylNotifications() = nayl { paparazzi.snapshot(settled(dash().apply { tab("NOTIFICATIONS") })) }
+    @Test fun naylMediaRadio() = nayl(dev.drivebridge.app.dashboard.DashPrefs(mediaSourceRadio = true)) { paparazzi.snapshot(settled(dash().apply { tab("MEDIA") })) }
+    @Test fun naylMediaPhone() = nayl { val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.apply { tab("MEDIA") })) }
+    @Test fun naylPhone() = nayl {
+        val d = dash().apply { tab("PHONE") }
+        field<dev.drivebridge.app.video.PhonePanel>(d, "phonePanel").setContacts(listOf(
+            dev.drivebridge.app.contacts.CarContact("أحمد محمود", "0100 123 4567", "جوال", true),
+            dev.drivebridge.app.contacts.CarContact("Mohamed Work", "+20 2 2575 0000", "العمل", false),
+        ))
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun naylIncomingCall() = nayl { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) }
+    @Test fun naylNewMessage() = nayl { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) }
+    /** Phase 6: while navigating, the car panel shows only the car; the one turn banner on screen is the map's. */
+    @Test fun naylNavigating() = nayl {
+        withNav(driving) {
+            val d = settled(dash().withWeather())
+            fun shown(v: android.view.View): Boolean = v.visibility == android.view.View.VISIBLE && ((v.parent as? android.view.View)?.let(::shown) ?: true)
+            val banners = mutableListOf<android.view.View>()
+            fun walk(v: android.view.View) {
+                if (v is dev.drivebridge.app.video.NavBannerView && shown(v)) banners += v
+                (v as? android.view.ViewGroup)?.let { g -> for (i in 0 until g.childCount) walk(g.getChildAt(i)) }
+            }
+            walk(d)
+            org.junit.Assert.assertEquals(1, banners.size)
+            paparazzi.snapshot(d)
+        }
+    }
+    @Test fun naylNavigatingMessage() = nayl { withNav(driving) { setFlow(bridge, "_latestHeadsUp", message()); paparazzi.snapshot(opaque(settled(dash()))) } }
+    @Test fun naylNavigatingCall() = nayl { withNav(driving) { setFlow(bridge, "_call", ringing); paparazzi.snapshot(settled(dash())) } }
+    @Test fun naylOverspeed() = nayl {
+        setFlow(dev.drivebridge.app.safety.RoadSafetyEngine, "_state",
+            dev.drivebridge.app.safety.RoadSafetyState(speedKmh = 141, limitKmh = 120, limitSource = dev.drivebridge.app.safety.LimitSource.ESTIMATE, roadName = "محور 26 يوليو", overLimit = true))
+        paparazzi.snapshot(settled(dash()))
+    }
+    @Test fun naylRouteChoices() = nayl {
+        fun r(m: Double, s: Double) = dev.drivebridge.app.nav.NavRoute(listOf(30.0 to 31.0, 30.01 to 31.01), emptyList(), m, s)
+        val routes = listOf(r(14_800.0, 954.0), r(13_900.0, 1_140.0), r(15_300.0, 1_026.0))
+        withNav(driving.copy(phase = dev.drivebridge.app.nav.NavPhase.PREVIEW, step = null, route = routes[0], routes = routes, remainingM = 14_800.0, remainingS = 954.0)) { paparazzi.snapshot(settled(dash())) }
+    }
+    @Test fun naylNearby() = nayl {
+        val d = dash()
+        val fuel = dev.drivebridge.app.video.PoiKind.FUEL
+        field<dev.drivebridge.app.video.PlacesListView>(d, "placesList").show("أقرب محطة وقود", listOf(
+            dev.drivebridge.app.video.Poi("مصر للبترول", 30.0681, 31.3359, fuel, "شارع عباس العقاد، القاهرة"),
+            dev.drivebridge.app.video.Poi("Total", 30.0650, 31.3443, fuel, "مدينة نصر"),
+        ), 30.0626, 31.3360)
+        paparazzi.snapshot(settled(d))
+    }
+    /** Phase 8: on the Nayl home the music is the Android Auto media bubble under the battery, always there (owner 2026-12-08). */
+    private fun naylBubble(v: android.view.View): dev.drivebridge.app.video.MediaBubbleView? {
+        if (v is dev.drivebridge.app.video.MediaBubbleView) return v
+        return (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { naylBubble(g.getChildAt(it)) } }
+    }
+    @Test fun naylMusicHome() = nayl {
+        val quiet = dash()
+        setFlow(media, "_state", dev.drivebridge.app.media.MediaPlaybackState()) // another test may leave music or radio playing
+        setFlow(dev.drivebridge.app.radio.RadioEngine, "_state", dev.drivebridge.app.radio.RadioState())
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, naylBubble(settled(quiet))!!.visibility) // nothing ever played: still there
+        val d = dash().withWeather(); setFlow(media, "_state", ytMusic())
+        settled(d)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, naylBubble(d)!!.visibility)
+        paparazzi.snapshot(d)
+    }
+    /** Nothing running, YT Music played last: the bubble stays, open shows play (which resumes that app). */
+    @Test fun naylMusicLast() = nayl {
+        val d = dash().withWeather()
+        setFlow(dev.drivebridge.app.radio.RadioEngine, "_state", dev.drivebridge.app.radio.RadioState())
+        setFlow(media, "_state", dev.drivebridge.app.media.MediaPlaybackState(
+            lastPackage = "com.google.android.apps.youtube.music", lastApp = "YT Music", lastTitle = "أنت عمري", lastArtist = "أم كلثوم",
+        ))
+        settled(d)
+        val b = naylBubble(d)!!
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, b.visibility)
+        b.setOpen(true, animate = false)
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun naylMusicOpen() = nayl {
+        val d = dash().withWeather(); setFlow(media, "_state", ytMusic())
+        settled(d)
+        naylBubble(d)!!.setOpen(true, animate = false)
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun naylMusicOpenEnglish() = nayl {
+        val d = dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather(); setFlow(media, "_state", ytMusic())
+        settled(d)
+        naylBubble(d)!!.setOpen(true, animate = false)
+        paparazzi.snapshot(settled(d))
+    }
+    @Test fun naylNight() = nayl { val d = dash(); syncAll(d); d.applyNight(true); paparazzi.snapshot(settled(d)) }
+    @Test fun naylLargestText() = nayl {
+        paparazzi.unsafeUpdateConfig(car.copy(fontScale = 1.25f))
+        val d = dash(); setFlow(media, "_state", ytMusic()); paparazzi.snapshot(settled(d.withWeather()))
+    }
+    @Test fun naylWeather() = nayl { weatherScreen() }
+    @Test fun naylEnglish() = nayl { withNav(driving) { paparazzi.snapshot(settled(dash(dev.drivebridge.app.settings.AppLanguage.EN).withWeather())) } }
+
+    /** Owner 2026-12-07: the tail light leaves a long-exposure red trail while the car moves. */
+    @Test fun naylCarTrail() {
+        injectRadar() // 92 km/h
+        try {
+            val v = dev.drivebridge.app.video.CarSceneView(paparazzi.context)
+            paparazzi.snapshot(android.widget.FrameLayout(paparazzi.context).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                addView(v, android.widget.FrameLayout.LayoutParams(900, 560))
+            })
+        } finally {
+            clearRadar()
+        }
+    }
 
     private fun injectRadar() {
         val f = dev.drivebridge.app.safety.RoadSafetyEngine::class.java.getDeclaredField("_state").apply { isAccessible = true }
@@ -176,6 +443,16 @@ class CarSnapshotTest {
         org.junit.Assert.assertEquals(rect(drive), rect(card))
     }
 
+    /** Owner 2026-12-07: the camera card covers only the speed card (the top card), not the whole widget column. */
+    private fun assertOverSpeedCard(d: InfotainmentDashboardView) {
+        val card = field<android.view.View>(d, "radarCard")
+        val speed = field<android.view.View>(d, "speedWidget")
+        fun rect(v: android.view.View) = android.graphics.Rect(0, 0, v.width, v.height).also { d.offsetDescendantRectToMyCoords(v, it) }
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, card.visibility)
+        org.junit.Assert.assertEquals(android.view.View.INVISIBLE, speed.visibility)
+        org.junit.Assert.assertEquals(rect(speed), rect(card))
+    }
+
     private fun opaque(d: InfotainmentDashboardView) = d.apply { field<android.view.View>(d, "messageCard").let { it.animate().cancel(); it.alpha = 1f } }
 
     @Test fun navigatingMessage() = withNav(driving) {
@@ -217,10 +494,50 @@ class CarSnapshotTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, field<android.view.View>(d, "driveCard").visibility)
     }
 
+    /** Other screens: the alert is a wide bar at the bottom of the screen area (not the dock), and the screen makes room. */
+    private fun assertBar(d: InfotainmentDashboardView, name: String) {
+        val card = field<android.view.View>(d, name)
+        val pane = field<android.view.ViewGroup>(d, "contentPaneRoot")
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, card.visibility)
+        org.junit.Assert.assertEquals("as wide as the screen area", pane.width, card.width)
+        org.junit.Assert.assertEquals("at its bottom", pane.height, card.bottom)
+        org.junit.Assert.assertTrue("the screen made room", pane.paddingBottom >= card.height)
+    }
+
+    @Test fun callBarOnMediaScreen() {
+        setFlow(bridge, "_call", ringing)
+        val d = settled(dash())
+        d.tab("MEDIA")
+        settled(d)
+        assertBar(d, "callCard")
+        paparazzi.snapshot(d)
+        setFlow(bridge, "_call", null)
+        settled(d)
+        org.junit.Assert.assertEquals("room given back", 0, field<android.view.ViewGroup>(d, "contentPaneRoot").paddingBottom)
+    }
+
+    @Test fun radarBarOnAppsScreenEnglish() {
+        injectRadar()
+        val d = settled(dash(dev.drivebridge.app.settings.AppLanguage.EN))
+        d.tab("APPS")
+        settled(d)
+        assertBar(d, "radarCard")
+        paparazzi.snapshot(d)
+    }
+
     @Test fun messageOnAnotherScreen() {
         setFlow(bridge, "_latestHeadsUp", message())
         val d = settled(dash())
         d.tab("PHONE")
+        settled(d)
+        // Item 32: a small island at the top centre, over the page; the page keeps its full size.
+        val card = field<android.view.View>(d, "messageCard")
+        val pane = field<android.view.ViewGroup>(d, "contentPaneRoot")
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, card.visibility)
+        org.junit.Assert.assertTrue("narrower than the screen area", card.width < pane.width)
+        org.junit.Assert.assertEquals("centred", (pane.width - card.width) / 2, card.left)
+        org.junit.Assert.assertTrue("near the top", card.top in 1 until card.height)
+        org.junit.Assert.assertEquals("nothing moved", 0, pane.paddingBottom)
         paparazzi.snapshot(opaque(settled(d)))
     }
 
@@ -245,7 +562,7 @@ class CarSnapshotTest {
     @Test fun navigatingRadar() = withNav(driving) {
         injectRadar()
         val d = settled(dash())
-        assertInDriveCard(d, "radarCard")
+        assertOverSpeedCard(d)
         paparazzi.snapshot(d)
     }
 
@@ -255,7 +572,7 @@ class CarSnapshotTest {
         assertInDriveCard(d, "messageCard")
         injectRadar()
         settled(d)
-        assertInDriveCard(d, "radarCard")
+        assertOverSpeedCard(d)
         val card = field<android.view.View>(d, "messageCard")
         val hideAt = card.javaClass.getDeclaredField("hideAt").apply { isAccessible = true }
         card.javaClass.getDeclaredField("pausedAt").apply { isAccessible = true }.setLong(card, System.currentTimeMillis() - 5_000L)
@@ -334,32 +651,23 @@ class CarSnapshotTest {
         }
     }
 
-    /** Each warning distance can be picked, is saved, and is the one shown as picked (300 used to show 500). */
-    @Test fun radarDistanceCanBeChanged() {
+    /** The warning distance follows the speed (phase 4): the radar settings explain it instead of offering a choice. */
+    @Test fun radarDistanceIsExplained() {
         val d = dash()
-        val prefs = dev.drivebridge.app.dashboard.DashboardPrefs
-        prefs.init(paparazzi.context)
         val panel = InfotainmentDashboardView::class.java.getDeclaredField("settingsPanel").apply { isAccessible = true }.get(d) as dev.drivebridge.app.video.CarSettingsPanel
         val cat = panel.javaClass.getDeclaredField("current").apply { isAccessible = true }
         cat.set(panel, cat.type.enumConstants!!.first { (it as Enum<*>).name == "RADAR" })
         panel.refresh()
-        fun option(text: String): android.widget.TextView {
-            var hit: android.widget.TextView? = null
-            fun find(v: android.view.View) {
-                if (v is android.widget.TextView && v.text.toString() == text) hit = v
-                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))
-            }
-            find(panel)
-            return hit!!
+        val texts = ArrayList<String>()
+        fun walk(v: android.view.View) {
+            if (v is android.widget.TextView) texts += v.text.toString()
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
         }
-        for (m in listOf(300, 800, 500, 300)) {
-            option("$m م").performClick()
-            org.junit.Assert.assertEquals(m, prefs.current.radarLeadMeters)
-            listOf(300, 500, 800).forEach { org.junit.Assert.assertEquals("$it while $m is picked", it == m, option("$it م").background != null) }
-        }
+        walk(panel)
+        org.junit.Assert.assertTrue(texts.toString(), texts.any { "6 أمتار لكل كم/س" in it })
+        org.junit.Assert.assertFalse("no fixed distance choice left", texts.any { it == "500 م" })
         InfotainmentDashboardView::class.java.getDeclaredMethod("selectTab", dev.drivebridge.app.video.InfotainmentTab::class.java).apply { isAccessible = true }.invoke(d, dev.drivebridge.app.video.InfotainmentTab.SETTINGS)
         paparazzi.snapshot(syncAll(d))
-        prefs.update { it.copy(radarLeadMeters = 500) }
     }
 
     /** Every control on the home screen is named for a screen reader; the ones used while driving are finger-sized. */
@@ -682,22 +990,37 @@ class CarSnapshotTest {
     @Test
     fun dashboardEnglish() = paparazzi.snapshot(dash(dev.drivebridge.app.settings.AppLanguage.EN))
 
-    @Test
-    fun keyboard() = paparazzi.snapshot(dash().apply {
-        keyboardController.openCallbackSession(hint = "إلى فين؟", onSubmit = {})
+    @Test fun keyboardEnglish() = paparazzi.snapshot(dash(dev.drivebridge.app.settings.AppLanguage.EN).apply { showKeyboard(this, en = true) })
+
+    private fun showKeyboard(d: InfotainmentDashboardView, en: Boolean = false) = d.run {
+        // Lay out once at the screenshot's size first: a new size rebuilds the keys inside a layout pass, and keys
+        // added then are only placed on the next frame, which a screenshot never draws.
+        measure(android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(578, android.view.View.MeasureSpec.EXACTLY))
+        layout(0, 0, 1000, 578)
+        keyboardController.openCallbackSession(hint = if (en) "Where to?" else "إلى أين؟", onSubmit = {})
         val kb = dev.drivebridge.app.video.keyboard.DashboardKeyboardPopupView::class.java
         val field = InfotainmentDashboardView::class.java.getDeclaredField("keyboardPopupView").apply { isAccessible = true }
-        val popup = field.get(this)
         val m = kb.declaredMethods.first { it.name == "renderState" && it.parameterCount == 2 }
         m.isAccessible = true
+        val popup = field.get(this)
         m.invoke(popup, keyboardController.state.value, true)
-        (popup as android.view.View).findViewWithTag<android.view.View>("x")
-    })
+        // The sheet slides up with an animation, which screenshots do not run.
+        kb.getDeclaredField("sheetContainer").apply { isAccessible = true }.let { (it.get(popup) as android.view.View).apply { animate().cancel(); translationY = 0f } }
+        measure(android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(578, android.view.View.MeasureSpec.EXACTLY))
+        layout(0, 0, 1000, 578)
+        // Paparazzi lays the screen out again and the keys miss that frame; this picture is drawn straight from the view.
+        val bmp = android.graphics.Bitmap.createBitmap(1000, 578, android.graphics.Bitmap.Config.ARGB_8888)
+        draw(android.graphics.Canvas(bmp))
+        java.io.File("build/keyboard-${if (en) "en" else "ar"}.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun keyboard() = paparazzi.snapshot(dash().apply { showKeyboard(this) })
 }
 
 class PhoneSnapshotTest {
     @get:Rule
-    val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5.copy(locale = "ar", softButtons = false))
+    val paparazzi = Paparazzi(environment = snapEnvironment(), deviceConfig = DeviceConfig.PIXEL_5.copy(locale = "ar", softButtons = false))
 
     private fun home(s: ConnectionSnapshot) = paparazzi.snapshot {
         DriveBridgeTheme {
@@ -731,6 +1054,43 @@ class PhoneSnapshotTest {
 
     @Test fun homeTab() = shell(dev.drivebridge.app.ui.screens.PhoneTab.HOME) {
         HomeScreen(true, ConnectionSnapshot(aaServerReachable = true), {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+    }
+
+    /** The Dashvia launcher icon (its two adaptive-icon layers, masked like a launcher), the themed icon, the emblem, the notification icon. */
+    @Test fun launcherIcon() {
+        val ctx = paparazzi.context
+        val d = ctx.resources.displayMetrics.density
+        fun image(res: Int, sizeDp: Int) = android.widget.ImageView(ctx).apply {
+            setImageResource(res)
+            scaleType = android.widget.ImageView.ScaleType.FIT_XY
+            layoutParams = android.widget.LinearLayout.LayoutParams((sizeDp * d).toInt(), (sizeDp * d).toInt()).apply { setMargins(24, 24, 24, 24) }
+        }
+        // Layoutlib cannot inflate <adaptive-icon>: draw its two layers, masked like a launcher (circle or rounded square).
+        fun launcher(sizeDp: Int, round: Boolean) = image(dev.drivebridge.app.R.drawable.ic_dashvia_fg, sizeDp).apply {
+            setBackgroundResource(dev.drivebridge.app.R.drawable.ic_dashvia_bg)
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: android.view.View, o: android.graphics.Outline) =
+                    o.setRoundRect(0, 0, v.width, v.height, if (round) v.width / 2f else v.width * 0.22f)
+            }
+            clipToOutline = true
+        }
+        val col = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(0xFFECEFF3.toInt())
+            setPadding(24, 24, 24, 24)
+            addView(launcher(192, false))
+            addView(android.widget.LinearLayout(ctx).apply {
+                addView(launcher(72, true))
+                addView(launcher(48, true))
+            })
+            addView(android.widget.LinearLayout(ctx).apply {
+                setBackgroundColor(0xFF181B1F.toInt())
+                addView(image(dev.drivebridge.app.R.drawable.ic_dashvia_mono, 72))
+                addView(image(dev.drivebridge.app.R.drawable.ic_pd_emblem, 48))
+                addView(image(dev.drivebridge.app.R.drawable.ic_launcher_drivebridge, 24))
+            })
+        }
+        paparazzi.snapshot(col)
     }
 
     @Test fun ready() = home(ConnectionSnapshot(aaServerReachable = true))

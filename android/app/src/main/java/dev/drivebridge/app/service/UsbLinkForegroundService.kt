@@ -40,7 +40,10 @@ import dev.drivebridge.app.DriveBridgeApp
 import dev.drivebridge.app.MainActivity
 import dev.drivebridge.app.R
 import dev.drivebridge.app.aa.AndroidAutoServer
+import dev.drivebridge.app.connection.CarState
 import dev.drivebridge.app.connection.ConnectionPhase
+import dev.drivebridge.app.connection.carState
+import dev.drivebridge.app.connection.words
 import dev.drivebridge.app.connection.DisplayMode
 import dev.drivebridge.app.connection.TransportKind
 import dev.drivebridge.app.link.CarSession
@@ -117,6 +120,7 @@ class UsbLinkForegroundService : Service() {
         // Show Android Auto on the car only while its session is really live; otherwise keep the
         // dashboard up instead of an empty black Android Auto surface.
         aaServer.onSessionLiveChanged = { live ->
+            dev.drivebridge.app.safety.AlertDucking.aaLive = live
             val mode = app.connectionState.snapshot.value.displayMode
             // A driver who chose the dashboard stays on it, even if Android Auto drops and returns.
             if (live && mode == DisplayMode.DASHBOARD && chosenMode != DisplayMode.DASHBOARD) showDisplayMode(DisplayMode.ANDROID_AUTO)
@@ -125,6 +129,20 @@ class UsbLinkForegroundService : Service() {
         carVideoEncoder = CarVideoEncoder(app.logger)
         carDisplay = CarDisplay(this, app.logger)
         createNotificationChannel()
+
+        // Item 28: the notification says the one car state, updated when it changes (it said "connecting" for good).
+        serviceScope.launch {
+            var last: CarState? = null
+            app.connectionState.snapshot.collect { snap ->
+                val st = snap.carState()
+                if (st == last) return@collect
+                last = st
+                app.logger.i("Link", "state: ${st.words(false)}${snap.aaDropped?.let { " (side: $it)" }.orEmpty()}")
+                if (activeTransport != null) runCatching {
+                    getSystemService(android.app.NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+                }
+            }
+        }
 
         serviceScope.launch {
             app.settingsRepository.settingsFlow.collect { s ->
@@ -171,6 +189,13 @@ class UsbLinkForegroundService : Service() {
                     stopBridgeSession()
                     stopSelf()
                 }
+                return START_NOT_STICKY
+            }
+
+            ACTION_RETRY_AA -> {
+                // The car screen's button after a drop (item 30): restart only the Android Auto session.
+                app.logger.i("AndroidAutoServer", "car screen asked to restart Android Auto")
+                if (activeTransport != null) startAndroidAuto()
                 return START_NOT_STICKY
             }
 
@@ -499,6 +524,7 @@ class UsbLinkForegroundService : Service() {
                 val cw = carTouchWidth
                 val ch = carTouchHeight
                 if (cw <= 0 || ch <= 0) return
+                dev.drivebridge.app.diagnostics.TouchAudit.carTouch(app.logger, action, x, y, cw, ch, displayWidth, displayHeight)
                 routeCarTouch(x * displayWidth / cw, y * displayHeight / ch, action)
             }
 
@@ -519,7 +545,9 @@ class UsbLinkForegroundService : Service() {
             override fun onClientInfo(info: JSONObject) {
                 val name = info.optString("carBrand").ifBlank { info.optString("HUName") }
                 app.logger.i("UsbLinkService", "Head unit: ${info.optString("HUName")} touch=${info.optBoolean("supportScreenTouch")}")
+                app.logger.i("UsbLinkService", "Head unit info (all fields): $info")
                 dev.drivebridge.app.safety.CarAudioKeepAlive.start(app) { app.logger.i("CarAudio", it) }
+                dev.drivebridge.app.safety.CarBluetoothLog.linkStarted(app) { app.logger.i("Bluetooth", it) }
                 app.connectionState.update {
                     it.copy(carScreenLinked = true, connectedCarName = name.ifBlank { it.connectedCarName })
                 }
@@ -597,10 +625,13 @@ class UsbLinkForegroundService : Service() {
         if (!carLinkWanted || activeTransport !== transport) return
         val now = System.currentTimeMillis()
         val lostSince = carLinkLostSinceMs ?: now.also { carLinkLostSinceMs = it }
-        if (now - lostSince >= CAR_RECONNECT_WINDOW_MS) {
+        // Owner 2026-12-07: car switched off, the app still said "connected" and kept giving alerts for a minute.
+        // The screen AND the car's Bluetooth gone together = the car is off (the reverse camera keeps Bluetooth).
+        val carOff = now - lostSince >= CAR_OFF_WINDOW_MS && !dev.drivebridge.app.safety.AlertDucking.bluetoothOutputPresent()
+        if (carOff || now - lostSince >= CAR_RECONNECT_WINDOW_MS) {
             // The car is off or unplugged: release GPS, microphone, wake lock and the notification.
             // Plugging the cable back in starts everything again.
-            app.logger.i("UsbLinkService", "Car gone for ${(now - lostSince) / 1000}s (${err?.message}) — stopping")
+            app.logger.i("UsbLinkService", "Car gone for ${(now - lostSince) / 1000}s (${err?.message})${if (carOff) ", car Bluetooth gone too: car is off" else ""} — stopping")
             serviceScope.launch {
                 stopBridgeSession()
                 stopSelf()
@@ -839,7 +870,7 @@ class UsbLinkForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_drivebridge)
             .setContentTitle(getString(R.string.notif_title))
-            .setContentText(getString(if (micReady) R.string.notif_text_connecting else R.string.notif_text_mic))
+            .setContentText(if (micReady) app.connectionState.snapshot.value.carState().words(resources.configuration.locales[0].language == "ar") else getString(R.string.notif_text_mic))
             .setOngoing(true)
             .setContentIntent(openHomePi)
             .addAction(0, getString(R.string.action_open_aa), openAaPi)
@@ -876,6 +907,7 @@ class UsbLinkForegroundService : Service() {
         const val CHANNEL_ID = "drivebridge_link_channel"
         const val NOTIFICATION_ID = 2025
         const val ACTION_REFRESH_TYPES = "dev.drivebridge.app.ACTION_REFRESH_TYPES"
+        const val ACTION_RETRY_AA = "dev.drivebridge.app.ACTION_RETRY_AA"
 
         /** False = started in the background, where Android gives the service a silent microphone. */
         @Volatile var micReady = true
@@ -894,6 +926,7 @@ class UsbLinkForegroundService : Service() {
         private const val AA_TAP_SLOP_PX = 30
         // 60 s: a reverse in a car park kept the screen away 22 s and the app gave up 1 s before it came back (owner log 1.24.5 15:44).
         private const val CAR_RECONNECT_WINDOW_MS = 60_000L
+        private const val CAR_OFF_WINDOW_MS = 9_000L
         private const val QDLINK_MANUFACTURER = "Neusoft"
         private const val DEFAULT_BITRATE_BPS = 3_500_000
         const val ACTION_STOP = "dev.drivebridge.app.ACTION_STOP"

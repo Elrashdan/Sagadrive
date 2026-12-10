@@ -17,11 +17,13 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.drivebridge.app.R
 import dev.drivebridge.app.notifications.VoiceDictationHelper
 import dev.drivebridge.app.video.CarScreenGeometry
 import kotlin.math.roundToInt
@@ -48,11 +50,11 @@ class DashboardKeyboardPopupView(
     private lateinit var scrimView: View
     private lateinit var sheetContainer: LinearLayout
     private lateinit var previewTextView: TextView
-    private lateinit var btnVoice: TextView
-    private lateinit var btnClear: TextView
-    private lateinit var btnHide: TextView
-    private lateinit var btnCursorLeft: TextView
-    private lateinit var btnCursorRight: TextView
+    private lateinit var btnVoice: ImageView
+    private lateinit var btnClear: ImageView
+    private lateinit var btnHide: ImageView
+    private lateinit var btnCursorLeft: ImageView
+    private lateinit var btnCursorRight: ImageView
 
     private lateinit var safetyBannerView: TextView
     private lateinit var quickStripScroll: HorizontalScrollView
@@ -129,8 +131,14 @@ class DashboardKeyboardPopupView(
         // Bottom-anchored keyboard sheet capped at 48–52% of viewport height
         sheetContainer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedDrawable(COLOR_SHELL, dpF(14f), strokeColor = COLOR_BORDER, strokeWidthPx = 2)
-            setPadding(dp(6f), dp(5f), dp(6f), dp(5f))
+            // Owner 1.27.0: "more professional". A deck with round top corners rising from the screen's edge.
+            background = GradientDrawable().apply {
+                val r = dpF(22f)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setColor(Color.parseColor(COLOR_SHELL))
+                setStroke(1, Color.parseColor(COLOR_BORDER))
+            }
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
             isClickable = true
             layoutParams = LayoutParams(
                 LayoutParams.MATCH_PARENT,
@@ -143,19 +151,20 @@ class DashboardKeyboardPopupView(
         val previewStrip = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2f), dp(2f), dp(2f), dp(4f))
+            setPadding(dp(2f), dp(2f), dp(2f), dp(8f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
 
-        val actionBtnSize = dp(38f).coerceAtLeast(36)
-        btnCursorLeft = stripActionButton("◀", actionBtnSize) {
+        val actionBtnSize = dp(46f).coerceAtLeast(40)
+        // Icons, not ◀ ▶ × 🎤 ⌄: the car's fonts drew some of those as nothing (owner 1.27.0: hide and voice not visible).
+        btnCursorLeft = stripActionButton(R.drawable.ic_pd_arrow_back, actionBtnSize, "Cursor left") {
             val delta = if (controller.state.value.session.language == KeyboardLanguage.AR) 1 else -1
             controller.moveCursor(delta)
         }
-        btnCursorRight = stripActionButton("▶", actionBtnSize) {
+        btnCursorRight = stripActionButton(R.drawable.ic_pd_arrow_forward, actionBtnSize, "Cursor right") {
             val delta = if (controller.state.value.session.language == KeyboardLanguage.AR) -1 else 1
             controller.moveCursor(delta)
         }
@@ -163,23 +172,23 @@ class DashboardKeyboardPopupView(
         previewTextView = TextView(context).apply {
                 typeface = CarType.regular(context)
             setTextColor(Color.parseColor(COLOR_TEXT_PRIMARY))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             typeface = CarType.bold(context)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable("#1B1E22", dpF(10f), strokeColor = "#2A2E34", strokeWidthPx = 1)
-            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            background = roundedDrawable("#0F1114", dpF(14f), strokeColor = "#30333A", strokeWidthPx = 1)
+            setPadding(dp(14f), dp(4f), dp(14f), dp(4f))
             layoutParams = LinearLayout.LayoutParams(0, actionBtnSize, 1f).apply {
-                setMargins(dp(4f), 0, dp(4f), 0)
+                setMargins(dp(6f), 0, dp(6f), 0)
             }
         }
 
-        btnClear = stripActionButton("×", actionBtnSize) { controller.clearText() }
-        btnVoice = stripActionButton("🎤", actionBtnSize, accentFill = COLOR_FN, stroke = COLOR_FN) {
+        btnClear = stripActionButton(R.drawable.ic_pd_close, actionBtnSize, "Clear") { controller.clearText() }
+        btnVoice = stripActionButton(R.drawable.ic_pd_mic, actionBtnSize, "Voice typing", round = true) {
             controller.startVoiceDictation(voiceDictation)
         }
-        btnHide = stripActionButton("⌄", actionBtnSize) {
+        btnHide = stripActionButton(R.drawable.ic_kb_hide, actionBtnSize, "Hide keyboard") {
             hideAlternatesBar()
             controller.hide()
         }
@@ -324,13 +333,12 @@ class DashboardKeyboardPopupView(
         )
 
         // Voice button highlight
+        // The mic is the accent circle; red while it listens.
         btnVoice.background = roundedDrawable(
-            fillHex = if (state.isDictating) COLOR_TEAL else COLOR_FN,
-            radiusPx = dpF(10f),
-            strokeColor = if (state.isDictating) COLOR_TEXT_PRIMARY else COLOR_FN,
-            strokeWidthPx = 2,
+            fillHex = if (state.isDictating) "#FF453A" else COLOR_TEAL,
+            radiusPx = dpF(30f),
         )
-        btnVoice.setTextColor(Color.parseColor(if (state.isDictating) COLOR_ON_ACCENT else COLOR_TEXT_PRIMARY))
+        btnVoice.setColorFilter(Color.parseColor(if (state.isDictating) "#FFFFFF" else COLOR_ON_ACCENT))
 
         // 2. Driving Safety Banner
         val bannerText = when {
@@ -382,9 +390,9 @@ class DashboardKeyboardPopupView(
                 typeface = CarType.bold(context)
                 gravity = Gravity.CENTER
                 background = roundedDrawable(
-                    fillHex = if (isQuickReply) "#132D3F" else "#162438",
-                    radiusPx = dpF(9f),
-                    strokeColor = if (isQuickReply) COLOR_TEAL else "#273D5C",
+                    fillHex = if (isQuickReply) "#132D3F" else COLOR_FN,
+                    radiusPx = dpF(16f),
+                    strokeColor = if (isQuickReply) COLOR_TEAL else "#34373E",
                     strokeWidthPx = 1,
                 )
                 setPadding(dp(12f), 0, dp(12f), 0)
@@ -413,17 +421,17 @@ class DashboardKeyboardPopupView(
         val rows = KeyboardLayouts.rowsFor(session)
 
         // Compute adaptive key height: targets 44–48 dp while capping entire keyboard to <= 52% viewport height
-        val overheadPx = dp(48f) +
+        val overheadPx = dp(62f) +
             (if (safetyBannerView.visibility == View.VISIBLE) dp(28f) else 0) +
             (if (quickStripScroll.visibility == View.VISIBLE) dp(36f) else 0)
         val availForRows = (uiScale.keyboardMaxHeightPx - overheadPx).coerceAtLeast(dp(140f))
-        val rowGap = dp(4f).coerceAtLeast(3)
+        val rowGap = dp(6f).coerceAtLeast(4)
         val maxKeyH = ((availForRows - rowGap * (rows.size + 1)) / rows.size.coerceAtLeast(1))
         val keyHeightPx = minOf(uiScale.keyboardKeyHeightPx, maxKeyH).coerceAtLeast(dp(34f))
         val keyFontSp = when {
-            session.page == KeyboardPage.NUMERIC -> 20f
-            session.language == KeyboardLanguage.AR -> 17f
-            else -> 16f
+            session.page == KeyboardPage.NUMERIC -> 23f
+            session.language == KeyboardLanguage.AR -> 21f
+            else -> 20f
         }
 
         keysGridContainer.alpha = if (state.isSpeedLocked) 0.42f else 1.0f
@@ -443,7 +451,7 @@ class DashboardKeyboardPopupView(
             rowKeys.forEach { spec ->
                 val keyView = createKeyView(spec, session, keyFontSp)
                 val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, spec.weight).apply {
-                    val hMargin = dp(2f).coerceAtLeast(2)
+                    val hMargin = dp(3f).coerceAtLeast(2)
                     setMargins(hMargin, 0, hMargin, 0)
                 }
                 rowView.addView(keyView, lp)
@@ -464,49 +472,57 @@ class DashboardKeyboardPopupView(
 
         val normalFill = when {
             isAccentAction || isCapsActive -> COLOR_TEAL
-            isShiftSingle -> "#3A3F47"
+            isShiftSingle -> COLOR_KEY_PRESSED
             isSpecial -> COLOR_FN
             else -> COLOR_KEY_BG
         }
         val pressedFill = if (isAccentAction || isCapsActive) COLOR_TEAL else COLOR_KEY_PRESSED
-        val strokeHex = when {
-            isShiftSingle -> COLOR_TEAL
-            spec.special == SpecialKey.LANGUAGE_TOGGLE -> "#3A3F47"
-            else -> "#30343B"
-        }
+        val strokeHex = COLOR_KEY_SHADOW
         val textColorHex = if (isAccentAction || isCapsActive) COLOR_ON_ACCENT else COLOR_TEXT_PRIMARY
-        val radius = dpF(8f)
+        val radius = dpF(10f)
+        // Delete and shift are drawn icons: ⌫ ⇧ ⇪ are missing from some car fonts.
+        val icon = when (spec.special) {
+            SpecialKey.BACKSPACE -> R.drawable.ic_kb_backspace
+            SpecialKey.SHIFT -> when (session.shiftState) {
+                ShiftState.OFF -> R.drawable.ic_kb_shift
+                ShiftState.SINGLE -> R.drawable.ic_kb_shift_on
+                ShiftState.CAPS_LOCK -> R.drawable.ic_kb_caps
+            }
+            else -> 0
+        }
+        val iconTint = Color.parseColor(textColorHex)
 
         val tv = TextView(context).apply {
                 typeface = CarType.regular(context)
-            text = spec.label
+            text = if (icon != 0) "" else spec.label
+            contentDescription = spec.label
             setTextColor(Color.parseColor(textColorHex))
             setTextSize(
                 TypedValue.COMPLEX_UNIT_SP,
                 when (spec.special) {
-                    SpecialKey.LANGUAGE_TOGGLE, SpecialKey.SYMBOLS_TOGGLE, SpecialKey.ACTION -> 13.5f
-                    SpecialKey.SPACE -> 13.5f
+                    SpecialKey.LANGUAGE_TOGGLE, SpecialKey.SYMBOLS_TOGGLE, SpecialKey.ACTION -> 16f
+                    SpecialKey.SPACE -> 15f
                     else -> fontSp
                 },
             )
             typeface = CarType.bold(context)
             gravity = Gravity.CENTER
             maxLines = 1
-            background = keyDrawable(normalFill, radius, strokeHex)
-            setPadding(dp(2f), 0, dp(2f), 0)
+            background = keyDrawable(normalFill, radius, strokeHex, icon, iconTint)
+            setPadding(dp(2f), 0, dp(2f), dp(2f))
         }
 
         if (spec.special == SpecialKey.BACKSPACE) {
             tv.setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        v.background = keyDrawable(pressedFill, radius, COLOR_KEY_EDGE)
+                        v.background = keyDrawable(pressedFill, radius, COLOR_KEY_SHADOW, icon, iconTint)
                         hideAlternatesBar()
                         startBackspaceRepeat()
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        v.background = keyDrawable(normalFill, radius, strokeHex)
+                        v.background = keyDrawable(normalFill, radius, strokeHex, icon, iconTint)
                         stopBackspaceRepeat()
                         true
                     }
@@ -529,7 +545,7 @@ class DashboardKeyboardPopupView(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     longPressTriggered = false
-                    v.background = keyDrawable(pressedFill, radius, COLOR_KEY_EDGE)
+                    v.background = keyDrawable(pressedFill, radius, COLOR_KEY_SHADOW, icon, iconTint)
                     v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     if (spec.special == null) showKeyPreview(v, spec.label)
                     if (spec.alternates.isNotEmpty()) {
@@ -540,7 +556,7 @@ class DashboardKeyboardPopupView(
                 MotionEvent.ACTION_UP -> {
                     hideKeyPreview()
                     mainHandler.removeCallbacks(longPressRunnable)
-                    v.background = keyDrawable(normalFill, radius, strokeHex)
+                    v.background = keyDrawable(normalFill, radius, strokeHex, icon, iconTint)
                     if (!longPressTriggered) {
                         hideAlternatesBar()
                         handleKeyTap(spec)
@@ -550,7 +566,7 @@ class DashboardKeyboardPopupView(
                 MotionEvent.ACTION_CANCEL -> {
                     hideKeyPreview()
                     mainHandler.removeCallbacks(longPressRunnable)
-                    v.background = keyDrawable(normalFill, radius, strokeHex)
+                    v.background = keyDrawable(normalFill, radius, strokeHex, icon, iconTint)
                     true
                 }
                 else -> false
@@ -628,32 +644,40 @@ class DashboardKeyboardPopupView(
     }
 
     private fun stripActionButton(
-        label: String,
+        icon: Int,
         sizePx: Int,
-        accentFill: String = COLOR_FN,
-        stroke: String = "#30343B",
+        label: String,
+        round: Boolean = false,
         onClick: () -> Unit,
-    ): TextView = TextView(context).apply {
-                typeface = CarType.regular(context)
-        text = label
-        setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        typeface = CarType.bold(context)
-        gravity = Gravity.CENTER
-        background = roundedDrawable(accentFill, dpF(10f), strokeColor = stroke, strokeWidthPx = 1)
+    ): ImageView = ImageView(context).apply {
+        setImageResource(icon)
+        setColorFilter(Color.parseColor(COLOR_TEXT_PRIMARY))
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        contentDescription = label
+        val pad = (sizePx * 0.24f).roundToInt()
+        setPadding(pad, pad, pad, pad)
+        background = roundedDrawable(COLOR_FN, if (round) sizePx / 2f else dpF(14f))
         layoutParams = LinearLayout.LayoutParams(sizePx, sizePx).apply {
-            setMargins(dp(2f), 0, dp(2f), 0)
+            setMargins(dp(3f), 0, dp(3f), 0)
         }
         setOnClickListener { onClick() }
     }
 
 
-    /** SwiftKey-style key: flat matte fill with a 1 dp lighter top edge. */
-    private fun keyDrawable(fillHex: String, radiusPx: Float, edgeHex: String): android.graphics.drawable.Drawable {
+    /** A key: matte face sitting on a 2 dp shadow at its foot; [icon] (0 = none) drawn in its middle. */
+    private fun keyDrawable(fillHex: String, radiusPx: Float, edgeHex: String, icon: Int = 0, iconTint: Int = Color.WHITE): android.graphics.drawable.Drawable {
         val edge = GradientDrawable().apply { cornerRadius = radiusPx; setColor(Color.parseColor(edgeHex)) }
         val face = GradientDrawable().apply { cornerRadius = radiusPx; setColor(Color.parseColor(fillHex)) }
-        return android.graphics.drawable.LayerDrawable(arrayOf(edge, face)).apply {
-            setLayerInset(1, 0, dp(1f).coerceAtLeast(1), 0, 0)
+        val glyph = if (icon != 0) context.getDrawable(icon)?.mutate()?.apply { setTint(iconTint) } else null
+        val layers = listOfNotNull(edge, face, glyph).toTypedArray()
+        return android.graphics.drawable.LayerDrawable(layers).apply {
+            setLayerInset(1, 0, 0, 0, dp(2f).coerceAtLeast(1))
+            if (glyph != null) {
+                val s = dp(26f)
+                setLayerSize(2, s, s)
+                setLayerGravity(2, Gravity.CENTER)
+                setLayerInsetBottom(2, dp(2f))
+            }
         }
     }
 
@@ -666,7 +690,7 @@ class DashboardKeyboardPopupView(
             setTextColor(Color.parseColor(COLOR_TEXT_PRIMARY))
             typeface = CarType.bold(context)
             gravity = Gravity.CENTER
-            background = keyDrawable("#3A3F47", dpF(10f), "#4A4F58")
+            background = keyDrawable(COLOR_KEY_PRESSED, dpF(12f), COLOR_KEY_SHADOW)
             elevation = dpF(8f)
             keyPreview = this
             this@DashboardKeyboardPopupView.addView(this, LayoutParams(0, 0))
@@ -707,12 +731,13 @@ class DashboardKeyboardPopupView(
     }
 
     companion object {
-        private const val COLOR_SHELL = "#F7141619" // SwiftKey-style matte graphite deck
-        private const val COLOR_KEY_BG = "#22252A"
-        private const val COLOR_KEY_PRESSED = "#3A3F47"
-        private const val COLOR_BORDER = "#24272C"
-        private const val COLOR_FN = "#2E3238"
-        private const val COLOR_KEY_EDGE = "#3A3E45"
+        // Owner 1.27.0: lighter letter keys on a deep deck, darker function keys, a shadow under each key.
+        private const val COLOR_SHELL = "#F516181C"
+        private const val COLOR_KEY_BG = "#3B3E46"
+        private const val COLOR_KEY_PRESSED = "#5C606A"
+        private const val COLOR_BORDER = "#2A2D33"
+        private const val COLOR_FN = "#25272D"
+        private const val COLOR_KEY_SHADOW = "#0A0B0D"
         private val COLOR_TEAL: String get() = dev.drivebridge.app.dashboard.DashboardPrefs.current.accent.hex
         private val COLOR_ON_ACCENT: String get() =
             if (dev.drivebridge.app.dashboard.DashboardPrefs.current.accent == dev.drivebridge.app.dashboard.AccentPreset.CRIMSON) "#FFFFFF" else "#0B0C0E"

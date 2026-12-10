@@ -142,7 +142,7 @@ fun ConnectionHeroCard(isArabic: Boolean, snapshot: ConnectionSnapshot) {
     GlassCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(snapshot.connectedCarName.ifBlank { "Proton Saga" }, color = Glass.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(snapshot.connectedCarName.ifBlank { t("سيارتك", "Your car") }, color = Glass.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(t("شاشة \u2066${snapshot.carWidth}×${snapshot.carHeight}\u2069", "Screen ${snapshot.carWidth}×${snapshot.carHeight}"), color = Glass.Muted, fontSize = 13.sp)
             }
             // FPS / bitrate pill: numbers are always LTR.
@@ -244,15 +244,13 @@ private fun SafetySection(isArabic: Boolean) {
             DashboardPrefs.update { it.copy(radarEnabled = v) }
         }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(t("التنبيه قبل الرادار بـ", "Warn me at"), color = Glass.Text, fontSize = 15.sp)
-            Spacer(Modifier.height(8.dp))
-            Segmented(listOf(300, 500, 800).map { "$it ${t("م", "m")}" }, listOf(300, 500, 800).indexOr(prefs.radarLeadMeters, 1)) { i ->
-                DashboardPrefs.update { it.copy(radarLeadMeters = listOf(300, 500, 800)[i]) }
-            }
+            Text(t("مسافة التنبيه", "Warning distance"), color = Glass.Text, fontSize = 15.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، تنبيه واحد لكل كاميرا", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), one warning per camera"), color = Glass.Muted, fontSize = 13.sp)
         }
         ToggleRow(t("تحذير منطوق", "Spoken warning"), null, prefs.radarVoice) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } }
         ToggleRow(t("نغمة الاقتراب", "Approach beeps"), t("نغمة خفيفة قرب الرادار فقط، تعلو كلما اقتربت", "Soft beeps near the camera only, louder as you get closer"), prefs.radarChime) { v -> DashboardPrefs.update { it.copy(radarChime = v) } }
-        ToggleRow(t("جرس التنبيهات", "Alert bell"), t("جرس خفيف مع الرسائل والرادار وتجاوز السرعة", "A soft bell with messages, cameras and over-speed"), prefs.alertBell) { v ->
+        ToggleRow(t("أصوات التنبيه", "Alert sounds"), t("صوت مختلف لكل تنبيه: جرس للرسائل، صفارة خفيفة للرادار، نغمتان لتجاوز السرعة", "A different sound for each: a bell for messages, a soft siren for cameras, two beeps for over the limit"), prefs.alertBell) { v ->
             DashboardPrefs.update { it.copy(alertBell = v) }
             dev.drivebridge.app.safety.AlertBell.ring()
         }

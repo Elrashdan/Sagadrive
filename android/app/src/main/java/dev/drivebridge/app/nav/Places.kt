@@ -24,10 +24,41 @@ object Places {
         return sort(parse(json, kind), lat, lng).also { cache[kind] = Cached(lat, lng, now, it) }
     }
 
-    /** Best matches for a typed or spoken place, preferring ones near the car. */
+    /** Arabic letters in the query = Arabic, else English: from the words, never the screen's language (item 44). */
+    fun queryArabic(text: String): Boolean = text.any { it in '؀'..'ۿ' || it in 'ݐ'..'ݿ' }
+
+    /** Search rings around the car in metres (item 45): near, the area, the region, then the whole world (null). */
+    internal val RINGS = listOf(10_000.0, 80_000.0, 800_000.0, null)
+
+    /** What the last search did, for the log: language sent, ring that answered, results. */
+    @Volatile var lastSearch = ""
+        private set
+
+    /**
+     * Best matches for a typed or spoken place: the nearest ring around the car that has any, closest first.
+     * Photon has no Arabic language option: Arabic queries go without one (matched against the map's own names,
+     * which are local), Latin ones with lang=en. Nothing about the region is fixed: the rings come from the car's place.
+     */
     fun search(text: String, lat: Double?, lng: Double?): List<Poi> {
-        val near = if (lat != null && lng != null) "&lat=$lat&lon=$lng" else ""
-        return parse(get("https://photon.komoot.io/api/?q=${URLEncoder.encode(text, "UTF-8")}$near&limit=8"), null)
+        val ar = queryArabic(text)
+        val q = "https://photon.komoot.io/api/?q=${URLEncoder.encode(text, "UTF-8")}${if (ar) "" else "&lang=en"}&limit=10"
+        if (lat == null || lng == null) {
+            return parse(get(q), null).also { lastSearch = "language ${if (ar) "ar (map names)" else "en"}, no location: whole world, ${it.size} results" }
+        }
+        for (r in RINGS) {
+            val list = parse(get(q + "&lat=$lat&lon=$lng" + (r?.let { "&bbox=" + bbox(lat, lng, it) } ?: "")), null)
+            if (list.isEmpty() && r != null) continue
+            lastSearch = "language ${if (ar) "ar (map names)" else "en"}, ring ${r?.let { "${(it / 1000).toInt()} km" } ?: "world"}, ${list.size} results"
+            return if (r == null) list else sort(list, lat, lng)
+        }
+        return emptyList()
+    }
+
+    /** minLon,minLat,maxLon,maxLat around a point. */
+    internal fun bbox(lat: Double, lng: Double, radiusM: Double): String {
+        val dLat = radiusM / 111_320.0
+        val dLng = radiusM / (111_320.0 * kotlin.math.cos(Math.toRadians(lat)).coerceAtLeast(0.01))
+        return String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", (lng - dLng).coerceAtLeast(-180.0), (lat - dLat).coerceAtLeast(-90.0), (lng + dLng).coerceAtMost(180.0), (lat + dLat).coerceAtMost(90.0))
     }
 
     /** A typed name, "lat, lng", or a link shared from Google Maps. */
@@ -87,7 +118,7 @@ object Places {
             val name = p.optString("name").ifBlank { p.optString("street") }.ifBlank { kind?.labelAr ?: return@mapNotNull null }
             val area = listOf(p.optString("street"), p.optString("district"), p.optString("city"), p.optString("country"))
                 .filter { it.isNotBlank() && it != name }.distinct().take(2).joinToString("، ")
-            Poi(name, c.getDouble(1), c.getDouble(0), kind, area)
+            Poi(name, c.getDouble(1), c.getDouble(0), kind, area, p.optString("type"))
         }.distinctBy { it.name + (it.lat * 2000).toInt() + (it.lng * 2000).toInt() }
     }
 
@@ -95,7 +126,7 @@ object Places {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 8_000
-            setRequestProperty("User-Agent", "ProtonDirectDrive/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
         }
         try {
             if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")

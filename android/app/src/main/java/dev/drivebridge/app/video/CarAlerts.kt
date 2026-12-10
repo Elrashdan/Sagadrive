@@ -148,27 +148,105 @@ class MessageHeadsUpView(
         progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.argb(50, 255, 255, 255))
     }
     private val actions = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    private val closeButton = kit.iconButton(R.drawable.ic_pd_close, 44f) { close() }.apply { contentDescription = if (isAr) "إغلاق" else "Close" }
+    /** True = the wide bar at the bottom of other screens (owner 1.25.2), false = the card over the drive card. */
+    var wide = false
+        private set
     private var shownKey: String? = null
     private var renderedKey: String? = null
     private var hideAt = 0L
     private var pausedAt = 0L
+    private var leaving = false
 
     init {
         orientation = VERTICAL
         visibility = View.GONE
         background = kit.floatingGlass(this, 24f)
-        setPadding(kit.dp(14f), kit.dp(12f), kit.dp(14f), kit.dp(12f))
-        addView(LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(icon, LayoutParams(kit.dp(40f), kit.dp(40f)).apply { marginEnd = kit.dp(10f) })
-            addView(sender.apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(8f) })
-            addView(kit.iconButton(R.drawable.ic_pd_close, 44f) { close() }.apply { contentDescription = if (isAr) "إغلاق" else "Close" })
-        })
-        addView(body.apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPadding(0, kit.dp(6f), 0, 0) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(left, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(4f)).apply { topMargin = kit.dp(6f); bottomMargin = kit.dp(8f) })
-        addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(64f)))
-        swipeToDismiss(onTap = { if (renderedKey?.startsWith(REPLY) != true) { NotificationBridge.clearHeadsUp(); onOpen() } }) { close() }
+        sender.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        body.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        arrange()
+        swipeToDismiss(onTap = { if (renderedKey?.startsWith(REPLY) != true) { NotificationBridge.clearHeadsUp(); onOpen() } }) { visibility = View.GONE; close() } // thrown away: no slide back
+    }
+
+    fun setWide(on: Boolean) {
+        if (on == wide) return
+        wide = on
+        arrange()
+    }
+
+    /**
+     * Owner 2026-12-09 (items 32, 35): on other screens a message is a small island at the top, over the page (nothing
+     * moves): picture, name (18 sp, the car font's semibold) over one line of text (16 sp), close; tap opens it. A reply
+     * in progress keeps the bottom bar (its countdown and Cancel).
+     */
+    var island = false
+        set(value) { if (field != value) { field = value; arrange() } }
+
+    /** 44 dp with one line, 72 dp with the text under the name. */
+    val islandHeightDp: Float get() = if (body.text.isNullOrBlank()) 44f else 72f
+
+    /** Card: name row, text, time left, buttons. Bar: one row (picture, name over two lines of text, buttons, close), time left under it. */
+    private fun arrange() {
+        listOf(icon, sender, body, left, actions, closeButton).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        removeAllViews()
+        if (island) {
+            setPadding(kit.dp(12f), kit.dp(6f), kit.dp(6f), kit.dp(6f))
+            background = kit.rounded(Color.argb(235, 28, 28, 30), 22f) // 92 % surface
+            sender.textSize = 18f
+            body.textSize = 16f
+            sender.maxLines = 1
+            body.maxLines = 1
+            addView(LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(icon, LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(10f) })
+                addView(LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    addView(sender, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                    addView(body.apply { setPadding(0, 0, 0, 0) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(closeButton, LayoutParams(kit.dp(48f), kit.dp(48f)))
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            return
+        }
+        background = kit.floatingGlass(this, 24f)
+        if (!wide) {
+            setPadding(kit.dp(14f), kit.dp(12f), kit.dp(14f), kit.dp(12f))
+            // Phase 7: the card has the whole car panel now; the text is big enough to read at a glance.
+            sender.textSize = 22f
+            body.textSize = 22f
+            sender.maxLines = 2
+            body.maxLines = 7
+            addView(LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(icon, LayoutParams(kit.dp(40f), kit.dp(40f)).apply { marginEnd = kit.dp(10f) })
+                addView(sender, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(8f) })
+                addView(closeButton)
+            })
+            addView(body.apply { setPadding(0, kit.dp(6f), 0, 0) }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(left, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(4f)).apply { topMargin = kit.dp(6f); bottomMargin = kit.dp(8f) })
+            addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(64f)))
+        } else {
+            setPadding(kit.dp(14f), kit.dp(8f), kit.dp(10f), kit.dp(6f))
+            sender.textSize = 20f
+            body.textSize = 18f
+            sender.maxLines = 1
+            body.maxLines = 2
+            addView(LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(icon, LayoutParams(kit.dp(40f), kit.dp(40f)).apply { marginEnd = kit.dp(12f) })
+                addView(LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    addView(sender, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                    addView(body.apply { setPadding(0, kit.dp(2f), 0, 0) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(10f) })
+                addView(actions, LayoutParams(kit.dp(216f), kit.dp(60f)))
+                addView(closeButton, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginStart = kit.dp(6f) })
+            }, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(left, LayoutParams(LayoutParams.MATCH_PARENT, kit.dp(3f)).apply { topMargin = kit.dp(4f) })
+        }
     }
 
     private fun close() {
@@ -198,8 +276,7 @@ class MessageHeadsUpView(
         }
         if (n != null && now >= hideAt) NotificationBridge.clearHeadsUp()
         if (n == null || now >= hideAt) {
-            visibility = View.GONE
-            renderedKey = null
+            leave()
             return
         }
         if (renderedKey != key) renderMessage(n, key)
@@ -212,17 +289,35 @@ class MessageHeadsUpView(
         val now = System.currentTimeMillis()
         if (keepTime && visibility == View.VISIBLE) pausedAt = now
         if (!keepTime) pausedAt = 0L
+        if (leaving) { animate().cancel(); leaving = false; translationX = 0f; alpha = 1f }
         visibility = View.GONE
         renderedKey = null
     }
 
     private fun show() {
+        if (leaving) { animate().cancel(); leaving = false; translationX = 0f; alpha = 1f }
         if (visibility == View.VISIBLE) return
         visibility = View.VISIBLE
         translationX = 0f
+        if (wide || !Motion.enabled) return // the bar slides in with the screen (InfotainmentDashboardView.showBar)
+        // Phase 7: slides in from the left, over the car panel (which is on the driver's side, the left).
+        translationX = -slide()
         alpha = 0f
-        animate().alpha(1f).setDuration(180).start()
+        animate().translationX(0f).alpha(1f).setDuration(Motion.ARRIVE_MS).setInterpolator(Motion.easeOut).start()
     }
+
+    /** Time is up or the message was cleared: slides back out to the left, then is gone. */
+    private fun leave() {
+        renderedKey = null
+        if (visibility != View.VISIBLE || leaving) return
+        if (wide || !Motion.enabled) { visibility = View.GONE; return }
+        leaving = true
+        animate().translationX(-slide()).alpha(0f).setDuration(Motion.LEAVE_MS).setInterpolator(Motion.easeIn).withEndAction {
+            if (leaving) { leaving = false; visibility = View.GONE; translationX = 0f; alpha = 1f }
+        }.start()
+    }
+
+    private fun slide() = maxOf(width, layoutParams?.width ?: 0, kit.dp(300f)).toFloat()
 
     private fun renderReply(r: ReplyState, key: String) {
         renderedKey = key
@@ -259,9 +354,7 @@ class MessageHeadsUpView(
         }
         add(R.drawable.ic_pd_speaker, if (isAr) "قراءة صوتية" else "Read aloud", Color.WHITE, Color.argb(50, 255, 255, 255)) {
             hideAt = System.currentTimeMillis() + SHOW_MS
-            RoadSafetyEngine.readAloud(
-                dev.drivebridge.app.notifications.MessageSpeech.spoken(n.sender, n.message, RoadSafetyEngine.isArabic(n.message)),
-            )
+            dev.drivebridge.app.notifications.MessageAudio.play(context, n)
         }
     }
 
@@ -280,7 +373,12 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
     private val actions = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
     /** Answered call: volume and mic, a row above the End button. */
     private val extras = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
+    private val names = LinearLayout(context).apply { orientation = VERTICAL }
     private var shown: CarCall? = null
+    private var lit = false
+    /** True = the wide bar at the bottom of other screens (owner 1.25.2). */
+    var wide = false
+        private set
 
     private fun t(ar: String, en: String) = if (isAr) ar else en
 
@@ -290,12 +388,46 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
         visibility = View.GONE
         isClickable = true // touches on the card never reach what is under it
         background = kit.floatingGlass(this, 24f)
-        setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
-        addView(icon, LayoutParams(kit.dp(36f), kit.dp(36f)))
-        addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(sub.apply { textDirection = (if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        addView(extras, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
-        addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
+        sub.textDirection = if (isAr) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+        arrange()
+    }
+
+    fun setWide(on: Boolean) {
+        if (on == wide) return
+        wide = on
+        shown = null // buttons are rebuilt in the new shape
+        arrange()
+    }
+
+    /** Card: picture, name, number, buttons under each other. Bar: one row, name and number at the start, buttons at the end. */
+    private fun arrange() {
+        listOf(icon, title, sub, extras, actions).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        names.removeAllViews()
+        removeAllViews()
+        if (!wide) {
+            orientation = VERTICAL
+            setPadding(kit.dp(14f), kit.dp(10f), kit.dp(14f), kit.dp(10f))
+            title.gravity = Gravity.CENTER
+            sub.gravity = Gravity.CENTER
+            title.maxLines = 2
+            addView(icon, LayoutParams(kit.dp(36f), kit.dp(36f)))
+            addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(extras, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
+            addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
+        } else {
+            orientation = HORIZONTAL
+            setPadding(kit.dp(14f), kit.dp(8f), kit.dp(10f), kit.dp(8f))
+            title.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            sub.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            title.maxLines = 1
+            addView(icon, LayoutParams(kit.dp(40f), kit.dp(40f)).apply { marginEnd = kit.dp(12f) })
+            names.addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            names.addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(names, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(8f) })
+            addView(extras, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            addView(actions, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
     }
 
     fun bind(call: CarCall?) {
@@ -309,8 +441,11 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
             call.number,
             if (call.ringing) t("مكالمة واردة", "Incoming call") else clock(System.currentTimeMillis() - call.sinceMs),
         ).filter { it.isNotBlank() }.joinToString("  ·  ") { "⁨$it⁩" }
+        // Item 21: the speaker button follows the phone's real state, also when the speaker changed on the phone or by itself.
+        if (!call.ringing && !CallControl.speakerBusy() && CallControl.speakerShown(context) != lit) shown = null
         if (shown?.key == call.key && shown?.ringing == call.ringing && shown?.name == call.name) return
         shown = call
+        lit = CallControl.speakerShown(context)
         title.text = call.name
         if (call.icon != null) { icon.clearColorFilter(); icon.setImageBitmap(call.icon) } else {
             icon.setImageResource(R.drawable.ic_pd_phone)
@@ -319,7 +454,7 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
         actions.removeAllViews()
         extras.removeAllViews()
         extras.visibility = if (call.ringing) View.GONE else View.VISIBLE
-        icon.visibility = if (call.ringing) View.VISIBLE else View.GONE // room for the second row
+        icon.visibility = if (call.ringing || wide) View.VISIBLE else View.GONE // room for the second row
         if (call.ringing) {
             button(R.drawable.ic_pd_phone, t("رد", "Answer"), "#16803C", 0f) { report(CallControl.answer(context, call)) }
             button(R.drawable.ic_pd_phone, t("رفض", "Decline"), "#D92D20", 135f) { report(CallControl.hangUp(context, call)) }
@@ -332,7 +467,7 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
                 val want = !CallControl.speakerShown(context)
                 val ok = CallControl.setSpeaker(context, call, want)
                 (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Call", "speaker ${if (want) "on" else "off"}: ok=$ok, now ${CallControl.speakerOn(context)}")
-                if (!ok) onBanner(t("فعّل «Proton Direct Drive: call speaker» في إمكانية الوصول بالهاتف", "Turn on \u201cProton Direct Drive: call speaker\u201d in the phone's Accessibility"))
+                if (!ok) onBanner(t("فُتحت شاشة المكالمة على الهاتف: اضغط مكبر الصوت هناك", "The call screen is open on the phone: press Speaker there"))
                 shown = null // rebuilt on the next bind: lit at once with the choice...
                 postDelayed({ shown = null }, 4_200) // ...then with the phone's real state
             }
@@ -348,7 +483,8 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
     /** [lit] = fill for a switch that is on (accent); grey otherwise. */
     private fun small(res: Int, label: String, lit: Int? = null, onClick: () -> Unit) {
         extras.addView(kit.iconButton(res, 54f, if (lit != null) kit.onAccent else Color.WHITE, lit ?: Color.parseColor("#5E5E63"), onClick).apply { contentDescription = label },
-            LayoutParams(0, kit.dp(54f), 1f).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
+            if (wide) LayoutParams(kit.dp(54f), kit.dp(54f)).apply { setMargins(kit.dp(3f), 0, kit.dp(3f), 0) }
+            else LayoutParams(0, kit.dp(54f), 1f).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
     }
 
     private fun report(ok: Boolean) {
@@ -370,6 +506,7 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
             }, LayoutParams(kit.dp(30f), kit.dp(30f)).apply { marginEnd = kit.dp(8f) })
             addView(kit.text(label, 19f, Color.WHITE, bold = true))
             setOnClickListener { onClick() }
-        }, LayoutParams(0, kit.dp(64f), 1f).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
+        }, if (wide) LayoutParams(kit.dp(132f), kit.dp(60f)).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) }
+        else LayoutParams(0, kit.dp(64f), 1f).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
     }
 }

@@ -65,11 +65,35 @@ class NavRouteTest {
     }
 
     @Test
-    fun arrives() {
+    fun arrivesOnlyWhenStoppedAtThePlaceOrPastIt() {
         val t = NavTracker(route)
-        t.update(30.01, 31.005, 30, 0)
-        val u = t.update(30.01, 31.0099, 20, 1_000)
-        assertTrue(u.arrived)
+        t.update(30.01, 31.005, 30, 0, 90f)
+        assertFalse("10 m short and still driving", t.update(30.01, 31.0099, 20, 1_000, 90f).arrived)
+        assertFalse("crawling, not yet 10 s", t.update(30.01, 31.0099, 3, 2_000).arrived)
+        assertFalse(t.update(30.01, 31.0099, 3, 11_000).arrived)
+        assertTrue("stopped 10 s within 30 m", t.update(30.01, 31.0099, 2, 12_100).arrived)
+        val past = NavTracker(route)
+        past.update(30.01, 31.0099, 20, 0, 90f)
+        assertTrue("drove past it", past.update(30.01, 31.0101, 20, 1_000, 90f).arrived)
+        assertTrue(past.arrivedHow.startsWith("9 m from the place, 20 km/h, place behind"))
+    }
+
+    @Test
+    fun aPlaceSetBackFromTheRoadWidensTheRadius() {
+        val yard = NavTracker(route, 30.0104 to 31.01) // ~44 m north of where the road ends
+        assertEquals(74.0, yard.arriveRadiusM, 2.0)
+        yard.update(30.01, 31.01, 2, 1)
+        assertTrue(yard.update(30.01, 31.01, 1, 10_001).arrived)
+        val far = NavTracker(route, 30.012 to 31.01) // 220 m off the road: the road's end is the goal
+        assertEquals(30.0, far.arriveRadiusM, 0.1)
+    }
+
+    @Test
+    fun aStreetOrAreaResultIsRoughOnly() {
+        assertTrue(dev.drivebridge.app.video.Poi("شارع التحرير", 30.0, 31.0, null, type = "street").roughly)
+        assertTrue(dev.drivebridge.app.video.Poi("الشروق", 30.0, 31.0, null, type = "city").roughly)
+        assertFalse(dev.drivebridge.app.video.Poi("محطة", 30.0, 31.0, null, type = "house").roughly)
+        assertFalse(dev.drivebridge.app.video.Poi("ميدان", 30.0, 31.0, null).roughly)
     }
 
     @Test
@@ -166,5 +190,55 @@ class NavRouteTest {
         assertEquals("2.4 كم", NavText.distance(2_410.0, true))
         assertEquals("350 m", NavText.distance(361.0, false))
         assertEquals("40 م", NavText.distance(43.0, true))
+    }
+
+    @Test
+    fun readsTomTomRouteWithTraffic() {
+        // Shape of TomTom's calculateRoute answer (instructionsType=coded): two routes, coded maneuvers.
+        val json = org.json.JSONObject(
+            """{"routes":[
+              {"summary":{"lengthInMeters":1200,"travelTimeInSeconds":300,"trafficDelayInSeconds":60},
+               "legs":[{"points":[{"latitude":30.0,"longitude":31.0},{"latitude":30.005,"longitude":31.0},{"latitude":30.005,"longitude":31.006}]}],
+               "guidance":{"instructions":[
+                 {"routeOffsetInMeters":0,"maneuver":"DEPART","street":"A"},
+                 {"routeOffsetInMeters":556,"maneuver":"TURN_RIGHT","street":"شارع ب"},
+                 {"routeOffsetInMeters":800,"maneuver":"ROUNDABOUT_RIGHT","roundaboutExitNumber":2},
+                 {"routeOffsetInMeters":1200,"maneuver":"ARRIVE"}]},
+               "sections":[{"startPointIndex":0,"endPointIndex":2,"sectionType":"TRAVEL_MODE"},
+                 {"startPointIndex":1,"endPointIndex":2,"sectionType":"TRAFFIC","magnitudeOfDelay":3},
+                 {"startPointIndex":0,"endPointIndex":1,"sectionType":"TRAFFIC","magnitudeOfDelay":0}]},
+              {"summary":{"lengthInMeters":1500,"travelTimeInSeconds":320},
+               "legs":[{"points":[{"latitude":30.0,"longitude":31.0},{"latitude":30.006,"longitude":31.006}]}]}
+            ]}""",
+        )
+        val routes = NavRoute.parseTomTom(json)
+        assertEquals(2, routes.size)
+        val r = routes[0]
+        assertEquals(3, r.points.size)
+        assertEquals(300.0, r.seconds, 0.1)
+        assertEquals("turn" to "right", r.steps[1].type to r.steps[1].modifier)
+        assertEquals("شارع ب", r.steps[1].name)
+        assertEquals(556.0, r.steps[1].alongM, 0.1)
+        assertEquals("roundabout", r.steps[2].type)
+        assertEquals(2, r.steps[2].exit)
+        assertEquals("arrive", r.steps[3].type)
+        assertTrue(routes[1].steps.isEmpty())
+        // Traffic: only a known delay counts (magnitude 0 = unknown is left out); delay 60 of 300 s = slower.
+        assertEquals(listOf(Triple(1, 2, true)), r.jams.map { Triple(it.from, it.to, it.heavy) })
+        assertEquals(1, r.trafficLevel)
+        assertEquals(null, routes[1].trafficLevel)
+    }
+
+    @Test
+    fun routeAheadIsCutAtTheArrowAndSplitByTraffic() {
+        val pts = listOf(0.0 to 0.0, 0.0 to 1.0, 0.0 to 2.0, 0.0 to 3.0, 0.0 to 4.0)
+        val kinds = dev.drivebridge.app.video.LibreCockpitMap.segmentKinds(pts.size, listOf(NavJam(2, 3, heavy = true), NavJam(3, 9, heavy = false)))
+        assertEquals(listOf(0, 0, 2, 1), kinds.toList())
+        // Arrow half way along the second segment: the line ahead starts exactly there.
+        val pieces = dev.drivebridge.app.video.LibreCockpitMap.aheadPieces(pts, kinds, 1, 0.0 to 1.5)
+        assertEquals(listOf(0, 2, 1), pieces.map { it.first })
+        assertEquals(listOf(0.0 to 1.5, 0.0 to 2.0), pieces[0].second)
+        assertEquals(listOf(0.0 to 2.0, 0.0 to 3.0), pieces[1].second)
+        assertEquals(listOf(0.0 to 3.0, 0.0 to 4.0), pieces[2].second)
     }
 }

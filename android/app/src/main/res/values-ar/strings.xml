@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- DriveBridge Arabic (RTL) string resources -->
 <resources>
-    <string name="app_name">Proton : Direct Drive</string>
-    <string name="app_tagline">لوحة قيادة بروتون وجسر شاشة السيارة</string>
+    <string name="app_name">Dashvia</string>
+    <string name="app_tagline">لوحة قيادة وجسر لشاشة السيارة</string>
     <string name="car_preview_title">معاينة شاشة السيارة</string>
     <string name="dev_tools_title">أدوات المطور</string>
 
@@ -51,10 +51,10 @@
 
     <!-- Cable guide -->
     <string name="cable_guide_title">دليل توصيل كابل USB</string>
-    <string name="cable_guide_body">1. استخدم كابل USB أصلي لنقل البيانات (وليس للشحن فقط).\n2. افتح تطبيق الربط على شاشة السيارة.\n3. عند سؤال أندرويد عن التطبيق، اختر Proton : Direct Drive ثم «دائمًا».</string>
+    <string name="cable_guide_body">1. استخدم كابل USB أصلي لنقل البيانات (وليس للشحن فقط).\n2. افتح تطبيق الربط على شاشة السيارة.\n3. عند سؤال أندرويد عن التطبيق، اختر Dashvia ثم «دائمًا».</string>
 
     <!-- Setup Wizard -->
-    <string name="setup_title">إعداد Proton : Direct Drive</string>
+    <string name="setup_title">إعداد Dashvia</string>
     <string name="setup_step_progress">الخطوة %1$d من 3</string>
     <string name="setup_step1_title">1. منح الصلاحيات</string>
     <string name="setup_step1_desc">مطلوبة لإبقاء الربط عبر USB نشطًا، والوضع الليلي التلقائي، والأوامر الصوتية، والبحث عن الشاشات القريبة.</string>
@@ -68,15 +68,15 @@
     <string name="setup_cert_missing">سيتم تحميل الشهادة تلقائيًا عند أول اتصال (يحتاج إنترنت مرة واحدة). مجلد اختياري لملفاتك الخاصة:\n%1$s</string>
     <string name="setup_cert_ready">شهادة وحدة التحكم جاهزة: %1$s</string>
     <string name="setup_step3_title">3. توصيل السيارة</string>
-    <string name="setup_step3_desc">وصّل كابل البيانات بمنفذ شاشة السيارة واختر DriveBridge (دائمًا)، أو ابحث عن السيارة لاسلكياً.</string>
+    <string name="setup_step3_desc">وصّل كابل البيانات بمنفذ شاشة السيارة واختر Dashvia (دائمًا)، أو ابحث عن السيارة لاسلكياً.</string>
     <string name="setup_next">التالي</string>
     <string name="setup_back">السابق</string>
     <string name="setup_finish">إنهاء والانتقال للرئيسية</string>
 
     <!-- Foreground notification -->
-    <string name="notif_channel_name">اتصال Proton : Direct Drive النشط</string>
+    <string name="notif_channel_name">اتصال Dashvia النشط</string>
     <string name="notif_channel_desc">يحافظ على استقرار ربط USB وبث Android Auto في الخلفية</string>
-    <string name="notif_title">Proton : Direct Drive يعمل الآن</string>
+    <string name="notif_title">Dashvia يعمل الآن</string>
     <string name="notif_text_connected">متصل بشاشة السيارة</string>
     <string name="notif_text_mic">الميكروفون متوقف. المس هنا لتفعيله للسيارة.</string>
     <string name="notif_text_connecting">جارٍ الاتصال بشاشة السيارة…</string>
@@ -108,13 +108,13 @@
     <string name="faq_q2">لماذا يطلب Android Auto ضغطة على الهاتف؟</string>
     <string name="faq_a2">يجب تشغيل خادم وحدة التحكم (Start head unit server) يدويًا من إعدادات مطوري Android Auto مرة في بداية الجلسة.</string>
     <string name="faq_q3">الهاتف يسأل دائمًا أي تطبيق يفتح عند توصيل USB؟</string>
-    <string name="faq_a3">اختر DriveBridge ثم «دائمًا»، أو امسح الإعدادات الافتراضية لأي تطبيق ربط سابق من إعدادات تطبيقات أندرويد.</string>
+    <string name="faq_a3">اختر Dashvia ثم «دائمًا»، أو امسح الإعدادات الافتراضية لأي تطبيق ربط سابق من إعدادات تطبيقات أندرويد.</string>
     <string name="faq_q4">كيف أعيد تشغيل معالج الإعداد؟</string>
     <string name="faq_a4">اضغط الزر أدناه لمراجعة الصلاحيات وخطوات خادم Android Auto وفحص ملفات الشهادة.</string>
 
     <!-- About -->
-    <string name="about_title">حول Proton : Direct Drive</string>
-    <string name="about_body">Proton : Direct Drive هو جسر ثنائي اللغة لعرض Android Auto ولوحة عدادات ورفيق لصيانة السيارة، مبني بـ Kotlin و Jetpack Compose.\n\nلا يحتوي التطبيق على أي مفاتيح أو شهادات مدمجة. يتم تحميل شهادة aasdk العامة مرة واحدة عند أول استخدام، ويمكنك استبدالها بملفاتك headunit.crt و headunit.key في مجلد ملفات التطبيق الخارجية.</string>
+    <string name="about_title">حول Dashvia</string>
+    <string name="about_body">Dashvia هو جسر ثنائي اللغة لعرض Android Auto ولوحة عدادات ورفيق لصيانة السيارة، مبني بـ Kotlin و Jetpack Compose.\n\nلا يحتوي التطبيق على أي مفاتيح أو شهادات مدمجة. يتم تحميل شهادة aasdk العامة مرة واحدة عند أول استخدام، ويمكنك استبدالها بملفاتك headunit.crt و headunit.key في مجلد ملفات التطبيق الخارجية.</string>
 
     <!-- Car Care -->
     <string name="care_title">العناية بالسيارة</string>
@@ -129,7 +129,7 @@
     <string name="car_switch_to_dashboard">العدادات</string>
     <string name="car_switch_to_aa">Android Auto</string>
     <string name="action_mode_app_host">تشغيل التطبيقات</string>
-    <string name="notification_listener_label">إشعارات ووسائط السيارة DriveBridge</string>
+    <string name="notification_listener_label">إشعارات ووسائط السيارة Dashvia</string>
     <string name="car_dock_home">لوحة القيادة</string>
     <string name="car_dock_browser">المتصفح</string>
     <string name="car_dock_apps">التطبيقات</string>

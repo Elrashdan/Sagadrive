@@ -68,6 +68,32 @@ class AndroidAutoServer(
     private var activeSurface: Surface? = null
     @Volatile
     private var lastRxMs: Long = 0L
+    /** The session answered (owner 2026-12-09, item 28): a frame from the phone since it started. */
+    @Volatile private var aliveFlag = false
+    /** One restart after a live session dropped (item 31); a second failure stops and the car screen shows the button. */
+    private var retryingAfterDrop = false
+
+    /** After a session ended: false = stop the loop. [side] = which side ended it, for the log and the car screen. */
+    private fun afterEnd(side: String): Boolean {
+        val was = aliveFlag
+        aliveFlag = false
+        if (was) {
+            retryingAfterDrop = true
+            logger.w("AndroidAutoServer", "Android Auto dropped, side: $side; restarting the session once (not the link)")
+            connectionState.update { it.copy(aaAlive = false, aaDropped = side) }
+            return true
+        }
+        connectionState.update { it.copy(aaAlive = false) }
+        if (!retryingAfterDrop) return true
+        retryingAfterDrop = false
+        logger.w("AndroidAutoServer", "restart after the drop failed ($side): stopped; the car screen offers Android Auto")
+        connectionState.setPhase(
+            phase = ConnectionPhase.NEEDS_TAP,
+            detailAr = "انقطع Android Auto ولم تنجح إعادة التشغيل. افتح Android Auto على الهاتف.",
+            detailEn = "Android Auto dropped and the restart failed. Open Android Auto on the phone.",
+        )
+        return false
+    }
     @Volatile
     private var lastKeepAlivePingMs: Long = 0L
     @Volatile
@@ -203,6 +229,7 @@ class AndroidAutoServer(
                     )
                     linkLostSinceMs = null
                     attempt = 0
+                    if (!afterEnd("Android Auto app")) break // the phone ended it
                     delay(RETRY_DELAY_MS) // session ended cleanly: short pause, then reconnect
                 } catch (err: Throwable) {
                     resetSessionState(drainWriter = true)
@@ -216,12 +243,26 @@ class AndroidAutoServer(
                     val isRefused = err.message?.contains("ECONNREFUSED", ignoreCase = true) == true
 
                     logger.w("AndroidAutoServer", "Session ended (${err.javaClass.simpleName}): ${err.message}")
+                    val side = when {
+                        !connectionState.snapshot.value.carScreenLinked -> "link"
+                        isRefused -> "Android Auto app"
+                        else -> "session"
+                    }
+                    if (!afterEnd(side)) break
 
                     if (isRefused) {
                         connectionState.setPhase(
                             phase = ConnectionPhase.NEEDS_TAP,
                             detailAr = "افتح Android Auto واضغط Start head unit server ثم عد هنا.",
                             detailEn = "Open Android Auto and tap Start head unit server, then return here.",
+                        )
+                    } else if (attempt >= EARLY_HINT_ATTEMPTS) {
+                        // Owner, 1.25.1: Android Auto often came back only after Stop/Start of the head unit server:
+                        // say so from the third failed try, while still retrying (text only, same loop).
+                        connectionState.setPhase(
+                            phase = ConnectionPhase.CONNECTING,
+                            detailAr = "إعادة المحاولة (${elapsedLost / 1000} ث). إن طال الانتظار: افتح Android Auto ← القائمة ⋮ ← Stop ثم Start head unit server.",
+                            detailEn = "Retrying (${elapsedLost / 1000}s). If it takes long: open Android Auto → ⋮ menu → Stop, then Start head unit server.",
                         )
                     } else {
                         connectionState.setPhase(
@@ -356,7 +397,9 @@ class AndroidAutoServer(
             sessionConnected = true
 
             activeSurface?.let { surf ->
-                videoDecoder.start(surf, settings.effectiveWidth, settings.effectiveHeight)
+                // The size Service Discovery asks for (800x480 in light mode): it used the settings size, 1280x720 (log 2026-12-05 21:23).
+                val (w, h) = AaServiceDiscovery.videoSize(settings)
+                videoDecoder.start(surf, w, h)
             }
 
             // 4. Main receive loop with graceful SocketTimeoutException keep-alive probing
@@ -388,6 +431,12 @@ class AndroidAutoServer(
                 }
 
                 lastRxMs = System.currentTimeMillis()
+                if (!aliveFlag) {
+                    aliveFlag = true
+                    if (retryingAfterDrop) logger.i("AndroidAutoServer", "restart after the drop worked")
+                    retryingAfterDrop = false
+                    connectionState.update { it.copy(aaAlive = true, aaDropped = null) }
+                }
                 val plainChunk = if (rawFrame.isEncrypted) tls.decrypt(rawFrame.payload) else rawFrame.payload
                 val fullPayload = reassembler.accept(rawFrame, plainChunk) ?: continue
                 val msg = AaFraming.unpackTypedPayload(rawFrame.channelId, rawFrame.flags, fullPayload)
@@ -421,7 +470,7 @@ class AndroidAutoServer(
         // Every Channel-0 message in aasdk ControlServiceChannel uses MessageType::SPECIFIC (isControl = false).
         when (msg.messageType) {
             AaMessageType.SERVICE_DISCOVERY_REQUEST -> {
-                logger.i("AndroidAutoServer", "Responding to ServiceDiscoveryRequest")
+                logger.i("AndroidAutoServer", "Responding to ServiceDiscoveryRequest: ${AaServiceDiscovery.describe(settings)}")
                 sendEncrypted(
                     AaChannels.CONTROL,
                     false,
@@ -487,11 +536,14 @@ class AndroidAutoServer(
                 )
             }
             AaMessageType.MEDIA_SETUP_REQUEST -> {
+                // 1 frame in flight made the phone wait a full ACK round trip per frame (owner logs: AA 13-17 fps).
+                // The ACK still follows the decode, so a full decoder still holds the phone back.
+                logger.i("AndroidAutoServer", "Video setup: $VIDEO_IN_FLIGHT frames in flight")
                 sendEncrypted(
                     AaChannels.VIDEO,
                     false,
                     AaMessageType.MEDIA_SETUP_RESPONSE,
-                    AaProtobuf.buildMediaSetupResponse(status = 2, maxUnacked = 1, configIndex = 0),
+                    AaProtobuf.buildMediaSetupResponse(status = 2, maxUnacked = VIDEO_IN_FLIGHT, configIndex = 0),
                 )
                 sendEncrypted(
                     AaChannels.VIDEO,
@@ -711,6 +763,7 @@ class AndroidAutoServer(
 
     fun sendTouch(x: Int, y: Int, action: Int) {
         if (!sessionConnected) return
+        if (action == 0) dev.drivebridge.app.diagnostics.AaLatency.pressed(logger)
         val body = AaProtobuf.buildTouchEventIndication(x, y, action)
         sendEncrypted(AaChannels.INPUT, false, AaMessageType.INPUT_EVENT_INDICATION, body)
     }
@@ -861,7 +914,9 @@ class AndroidAutoServer(
         micCapture.stop()
         videoDecoder.stop()
         audioPlayer.stopAll()
-        connectionState.update { it.copy(aaServerReachable = false) }
+        aliveFlag = false
+        retryingAfterDrop = false
+        connectionState.update { it.copy(aaServerReachable = false, aaAlive = false, aaDropped = null) }
     }
 
     private fun readBigEndianLong(bytes: ByteArray, offset: Int): Long {
@@ -873,14 +928,16 @@ class AndroidAutoServer(
     }
 
     private companion object {
+        const val VIDEO_IN_FLIGHT = 3
         const val CONNECT_TIMEOUT_MS = 4_000
         // Same as Saga Link: give the phone 15 s to answer, try 8 times, never abort a live session early.
         const val HANDSHAKE_READ_TIMEOUT_MS = 15_000
         const val ACTIVE_READ_POLL_MS = 5_000
         const val KEEPALIVE_PING_INTERVAL_MS = 10_000L
-        const val HARD_IDLE_TIMEOUT_MS = 60_000L
+        const val HARD_IDLE_TIMEOUT_MS = 25_000L // two pings (10 s apart) unanswered = dropped (was 60 s)
         const val WRITER_DRAIN_TIMEOUT_MS = 1_000L
         const val MAX_CONNECT_ATTEMPTS = 8
+        const val EARLY_HINT_ATTEMPTS = 3
         const val RETRY_DELAY_MS = 2_000L
     }
 }
