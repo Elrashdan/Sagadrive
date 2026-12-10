@@ -83,8 +83,12 @@ object RingStyle {
     const val STROKE_DP = 4f
     /** The empty part: white at 20 %. */
     val EMPTY: Int = Color.argb(51, 255, 255, 255)
-    /** The volume arc (owner: red), one constant. */
-    val VOLUME: Int = Color.parseColor("#FF453A")
+    /** The volume arc (owner 2026-12-10: red only when the sound is very loud, else green). */
+    val VOLUME: Int = Color.parseColor("#30D158")
+    val VOLUME_LOUD: Int = Color.parseColor("#FF453A")
+    /** From this share of the phone's media volume the arc turns red. */
+    const val LOUD_FROM = 0.87f
+    fun volumeColor(fraction: Float): Int = if (fraction >= LOUD_FROM) VOLUME_LOUD else VOLUME
 
     private val measure = android.graphics.PathMeasure()
     private val oval = RectF()

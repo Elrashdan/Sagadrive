@@ -236,15 +236,19 @@ class DriveNotificationListenerService : NotificationListenerService() {
         if (ringingKey == call.key) return
         ringingKey = call.key
         if (!dev.drivebridge.app.safety.CarAudioKeepAlive.running || CallControl.carSpeakerOn()) return
-        val carCalls = Build.VERSION.SDK_INT >= 31 && audio?.availableCommunicationDevices.orEmpty().any {
-            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
-        }
         val log = (application as? DriveBridgeApp)?.logger
-        if (carCalls) return run { log?.i("Call", "answered: car call Bluetooth is on, speaker left alone") }
         // The phone sets up the call's sound just after the answer; switching earlier is undone.
+        // Owner 2026-12-10 (1.33.8 log 15:08:57): deciding from the devices the phone COULD use said "car call
+        // Bluetooth is on" while the call sound sat on the earpiece (calls were not connected to the car; a watch or a
+        // passing device in that list was enough). Now: where the call sound really is, once it has been set up.
         android.os.Handler(mainLooper).postDelayed({
-            log?.i("Call", "answered while linked: phone speaker on = ${CallControl.setSpeaker(this, call, true)}")
-        }, 900)
+            runCatching { CallControl.logButtons(this, call) }
+            val dev = if (Build.VERSION.SDK_INT >= 31) audio?.communicationDevice else null
+            val onBluetooth = dev != null && (dev.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                dev.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+            if (onBluetooth) log?.i("Call", "answered: call sound is on Bluetooth ${dev?.productName}, speaker left alone")
+            else log?.i("Call", "answered while linked: phone speaker on = ${CallControl.setSpeaker(this, call, true)} (call sound was on ${dev?.productName ?: "-"} type ${dev?.type ?: "-"})")
+        }, 1200)
     }
 
     /** Ringing → answered often changes no notification; the phone's sound mode does. */

@@ -258,6 +258,7 @@ class AaAudioPlayer(
         }
     }
 
+    private val pumps = mutableMapOf<Int, PcmPump>()
     private val losses = mutableMapOf<Int, AudioLoss>()
     private val lossReportedAt = mutableMapOf<Int, Long>()
 
@@ -276,7 +277,7 @@ class AaAudioPlayer(
         lossReportedAt[channelId] = now
         if (loss.hasNews) {
             val what = if (isMedia) "music" else "voice channel $channelId"
-            logger.w("AaAudio", "$what ${(now - last) / 1000}s: ${loss.droppedMs} ms dropped (track full), ${loss.newUnderruns} gaps (track ran empty)")
+            logger.w("AaAudio", "$what ${(now - last) / 1000}s: ${loss.droppedMs} ms dropped (more than 1.5 s waiting), ${loss.newUnderruns} gaps (track ran empty)")
         }
         loss.clear()
     }
@@ -293,6 +294,7 @@ class AaAudioPlayer(
         // The car's Bluetooth dropped (hand brake, reverse camera): drop Android Auto's sound rather than play it from
         // the phone (owner 2026-12-08); it plays to the car again as soon as Bluetooth is back.
         if (currentRoute == AudioRoute.BLUETOOTH_OR_SPEAKER && dev.drivebridge.app.safety.AlertDucking.holdForCar()) {
+            pumps[channelId]?.clear()
             if (track.playState == AudioTrack.PLAYSTATE_PLAYING) runCatching { track.pause(); track.flush() }
             return
         }
@@ -311,8 +313,12 @@ class AaAudioPlayer(
                 if (now - musicAt > 2_000 && musicAt > 0) logger.i("AaAudio", "music arrives again after ${(now - musicAt) / 1000} s, track ${track.playState}, routed to ${track.routedDevice?.type}")
                 musicAt = now
             }
-            val written = track.write(pcmData, 0, pcmData.size, AudioTrack.WRITE_NON_BLOCKING)
-            noteLoss(channelId, track, pcmData.size, written, now)
+            // Owner 2026-12-10 (1.33.8 log 15:15:21, phone in use): music came in bursts, a full track refused
+            // 4.6 s of it in 10 s and then ran empty 25 times. Now it waits in a queue that a writer thread feeds into
+            // the track as fast as it plays (the receive thread, which also carries video, never waits on it).
+            val pump = pumps.getOrPut(channelId) { PcmPump(channelId, track, maxQueuedBytes(channelId)) }
+            val droppedOld = pump.offer(pcmData)
+            noteLoss(channelId, track, pcmData.size + droppedOld, pcmData.size, now)
         }.onFailure { err ->
             logger.w("AaAudioPlayer", "PCM write failed on channel $channelId: ${err.message}")
         }
@@ -348,8 +354,9 @@ class AaAudioPlayer(
                         .setChannelMask(channelMask)
                         .build()
                 )
-                // Music arrives in bursts and a full buffer drops sound: room for 400 ms of it.
-                .setBufferSizeInBytes(if (isMedia) maxOf(minBuf * 2, 48_000 * 4 * 2 / 5) else minBuf * 2)
+                // Music arrives in bursts (more when the phone is busy): room for 700 ms of it in the track, and up to
+                // 1.5 s more in the queue in front of it (PcmPump).
+                .setBufferSizeInBytes(if (isMedia) maxOf(minBuf * 2, 48_000 * 4 * 7 / 10) else maxOf(minBuf * 2, 16_000 * 2 * 3 / 10))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
                 .also { t ->
@@ -392,8 +399,13 @@ class AaAudioPlayer(
         runCatching { track.preferredDevice = preferred }
     }
 
+    private fun maxQueuedBytes(channelId: Int): Int =
+        if (channelId == AaChannels.MEDIA_AUDIO) 48_000 * 4 * 3 / 2 else 16_000 * 2
+
     @Synchronized
     fun stopAll() {
+        pumps.values.forEach { it.stop() }
+        pumps.clear()
         tracks.values.forEach { track ->
             runCatching { track.stop() }
             runCatching { track.release() }
@@ -547,4 +559,42 @@ object NightModeCalculator {
         val sunset = solarNoon + halfDayHours
         return localHour < sunrise || localHour >= sunset
     }
+}
+
+
+/**
+ * Sound waiting for its track. [offer] never blocks (it runs on Android Auto's receive thread, which also carries the
+ * video); a writer thread feeds the track with blocking writes, so a burst waits instead of being refused. Past
+ * [maxBytes] the oldest sound goes (a stall must not turn into growing delay).
+ */
+internal class PcmPump(channelId: Int, private val track: AudioTrack, private val maxBytes: Int) {
+    private val queue = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+    private val queued = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var running = true
+    private val writer = Thread({
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
+        while (running) {
+            val chunk = try { queue.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { null } ?: continue
+            queued.addAndGet(-chunk.size)
+            runCatching { track.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING) }
+        }
+    }, "aa-audio-$channelId").apply { isDaemon = true; start() }
+
+    /** Queues [data]; returns how many older bytes were thrown away to stay under [maxBytes]. */
+    fun offer(data: ByteArray): Int {
+        queue.offer(data)
+        var dropped = 0
+        while (queued.addAndGet(0) + data.size > maxBytes) {
+            val old = queue.poll() ?: break
+            if (old === data) { queue.offer(data); break }
+            queued.addAndGet(-old.size)
+            dropped += old.size
+        }
+        queued.addAndGet(data.size)
+        return dropped
+    }
+
+    fun clear() { queue.clear(); queued.set(0) }
+
+    fun stop() { running = false; clear(); writer.interrupt() }
 }

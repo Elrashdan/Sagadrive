@@ -127,6 +127,10 @@ class InfotainmentDashboardView(
     private var bannerAction: BannerAction? = null
     private var pendingReply: Runnable? = null
     private var bannerExpireAtMs: Long = 0L
+    private var carStateBanner: String? = null
+    private var badSince = 0L
+    private val recheckCarState = Runnable { syncUi() }
+    private val CAR_STATE_GRACE_MS = 8_000L
 
     // Root shell (Vertical: top bar, center pane, bottom dock) — the AI Studio "Proton : Direct Drive" layout
     private lateinit var rootRow: LinearLayout
@@ -436,15 +440,33 @@ class InfotainmentDashboardView(
         val app = context.applicationContext as? dev.drivebridge.app.DriveBridgeApp ?: return
         val snap = app.connectionState.snapshot.value
         val st = snap.carState()
+        val bad = st == dev.drivebridge.app.connection.CarState.NOT_RUNNING || st == dev.drivebridge.app.connection.CarState.DROPPED
+        // Owner 2026-12-10: "the dashboard always says Android Auto is not connected although it is". The banner
+        // stayed its full minute after the session came back, and showed in the few seconds before every session
+        // starts. Now it goes the moment Android Auto answers, and shows only after 8 s of real trouble.
+        if (!bad) {
+            badSince = 0L
+            shownCarState = st
+            if (carStateBanner != null && activeBannerText == carStateBanner) { activeBannerText = null; bannerAction = null; bannerExpireAtMs = 0L }
+            carStateBanner = null
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (badSince == 0L) badSince = now
+        if (now - badSince < CAR_STATE_GRACE_MS) {
+            mainHandler.removeCallbacks(recheckCarState)
+            mainHandler.postDelayed(recheckCarState, CAR_STATE_GRACE_MS - (now - badSince) + 50)
+            return
+        }
         if (st == shownCarState) return
         shownCarState = st
-        if (st != dev.drivebridge.app.connection.CarState.NOT_RUNNING && st != dev.drivebridge.app.connection.CarState.DROPPED) return
         val why = when (snap.aaDropped) {
             "link" -> if (isAr) " (انقطع اتصال الشاشة)" else " (the screen link dropped)"
             "session" -> if (isAr) " (توقفت الجلسة عن الرد)" else " (the session stopped answering)"
             "Android Auto app" -> if (isAr) " (أنهاه تطبيق Android Auto)" else " (the Android Auto app ended it)"
             else -> ""
         }
+        carStateBanner = st.words(isAr) + why
         showBanner(st.words(isAr) + why, 60_000L, BannerAction(if (isAr) "افتح Android Auto" else "Open Android Auto") {
             val opened = dev.drivebridge.app.aa.AndroidAutoLauncher.open(context.applicationContext)
             app.logger.i("Link", "car screen: open Android Auto on the phone = $opened, restarting the session")
@@ -712,7 +734,9 @@ class InfotainmentDashboardView(
         slots.addView(dockSlot(dockGlyph("#16803C", R.drawable.ic_pd_phone), if (isAr) "الهاتف" else "Phone") {
             selectTab(if (activeTab == InfotainmentTab.PHONE) InfotainmentTab.COCKPIT else InfotainmentTab.PHONE)
         }.also { dockTabItems[InfotainmentTab.PHONE] = it }, slotLp())
-        slots.addView(dockSlot(if (nayl()) dockGlyph("#7C5CFF", R.drawable.ic_pd_navigation) else appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: glyphTile("#7C5CFF", R.drawable.ic_pd_navigation), if (isAr) "أوتو" else "Auto") {
+        // Owner 2026-12-10: in Nayl the white arrow did not read as Android Auto; both homes now show the phone's own
+        // Android Auto icon (the arrow only when Android Auto is not installed).
+        slots.addView(dockSlot(appIcon(dev.drivebridge.app.aa.AndroidAutoLauncher.PACKAGE, null) ?: dockGlyph("#7C5CFF", R.drawable.ic_pd_navigation), if (isAr) "أوتو" else "Auto") {
             keyboardController.hide()
             onSwitchDisplayMode(DisplayMode.ANDROID_AUTO)
         }, slotLp())
@@ -858,6 +882,16 @@ class InfotainmentDashboardView(
             onSubmit = { query -> searchDestination(query) },
         )
         searchRow.addView(etMapSearch)
+        // Owner 2026-12-10, like Google Maps: Home and Work live in the search bar, not in a row at the bottom of the
+        // map (the map gets that room). Tap = routes to it; long-press = save where you are now.
+        searchRow.addView(roundIconButton(R.drawable.ic_pd_home, null, Color.WHITE, 50f) { goSaved(true) }.apply {
+            contentDescription = if (isAr) "المنزل" else "Home"
+            setOnLongClickListener { saveHere(true); true }
+        }, LinearLayout.LayoutParams(dp(50f), dp(50f)).apply { marginEnd = dp(2f) })
+        searchRow.addView(roundIconButton(R.drawable.ic_pd_work, null, Color.WHITE, 50f) { goSaved(false) }.apply {
+            contentDescription = if (isAr) "العمل" else "Work"
+            setOnLongClickListener { saveHere(false); true }
+        }, LinearLayout.LayoutParams(dp(50f), dp(50f)).apply { marginEnd = dp(6f) })
         searchRow.addView(roundIconButton(R.drawable.ic_pd_mic, Cp.BLUE, Color.WHITE, 50f) { startVoiceSearch() }.apply { contentDescription = if (isAr) "أمر صوتي" else "Voice command" }, LinearLayout.LayoutParams(dp(50f), dp(50f))) // a circle 4 dp from the pill's edge on every side
         searchPill = searchRow
         mapCard.addView(searchRow)
@@ -889,18 +923,14 @@ class InfotainmentDashboardView(
         controls.addView(roundIconButton(R.drawable.ic_pd_remove, GLASS, Color.WHITE, 56f) { liveMapView.adjustZoom(-1) }.apply { contentDescription = if (isAr) "تصغير الخريطة" else "Zoom out" })
         mapCard.addView(controls)
 
-        // Quick places: five equal tiles. Home and Work start navigation (long-press saves where you are now).
+        // Nearby places (fuel, café, ...): under the search bar while it is being typed in, like Google Maps' search
+        // page; otherwise hidden, so the bottom of the map is free (owner 2026-12-10).
         val chips = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(68f), Gravity.BOTTOM).apply { setMargins(dp(8f), 0, dp(8f), dp(16f)) }
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(64f), Gravity.TOP).apply { setMargins(dp(9f), dp(76f), dp(9f), 0) }
+            visibility = View.GONE
         }
-        chips.addView(chip(R.drawable.ic_pd_home, if (isAr) "المنزل" else "Home") { goSaved(true) }.apply {
-            setOnLongClickListener { saveHere(true); true }
-        })
-        chips.addView(chip(R.drawable.ic_pd_work, if (isAr) "العمل" else "Work") { goSaved(false) }.apply {
-            setOnLongClickListener { saveHere(false); true }
-        })
         PoiKind.values().forEach { kind ->
             chips.addView(chip(kind.icon, if (isAr) kind.shortAr else kind.shortEn) { showNearby(kind) }.apply { contentDescription = if (isAr) kind.labelAr else kind.labelEn })
         }
@@ -1580,7 +1610,7 @@ class InfotainmentDashboardView(
         val idle = nav.phase == dev.drivebridge.app.nav.NavPhase.IDLE
         val driving = nav.phase == dev.drivebridge.app.nav.NavPhase.DRIVING
         searchPill.visibility = if (driving) View.INVISIBLE else View.VISIBLE
-        chipsBar.visibility = if (idle) View.VISIBLE else View.INVISIBLE
+        updateSearchChips(idle)
         (speedPill.layoutParams as LayoutParams).let { lp ->
             // While a route is shown the bars own the top and bottom: speed moves to the free corner above the trip bar.
             val g = if (driving) Gravity.BOTTOM or Gravity.START else Gravity.TOP or Gravity.START
@@ -1622,15 +1652,22 @@ class InfotainmentDashboardView(
         if (map.height == 0) return
         val gap = dp(12f)
         // Sizes from the layout above (a bar just made visible is not measured yet when the route arrives).
-        val top = maxOf(if (searchPill.visibility == View.VISIBLE) dp(70f) else 0, if (navBanner.visibility == View.VISIBLE) navBanner.bottom else 0) + gap
+        val top = maxOf(if (chipsBar.visibility == View.VISIBLE) dp(140f) else if (searchPill.visibility == View.VISIBLE) dp(70f) else 0, if (navBanner.visibility == View.VISIBLE) navBanner.bottom else 0) + gap
         val bottom = when {
             routeChoices.visibility == View.VISIBLE -> dp(150f) // choices (≈60dp) over the preview bar
             navBar.visibility == View.VISIBLE -> maxOf(dp(72f), if (navBar.height > 0) map.height - navBar.top else 0) // 52dp pill + padding + 10dp margin
-            chipsBar.visibility == View.VISIBLE -> dp(84f) // 68dp chips + 16dp margin
             else -> 0
         } + gap
         val right = if (!driving && mapControls.width > 0) map.width - mapControls.left + gap else gap
         liveMapView.setFrameInsets(gap, top, right, bottom)
+    }
+
+    /** The nearby-place row shows while the search field is being typed in (keyboard up) and nothing is navigating. */
+    private fun updateSearchChips(idle: Boolean = drawnPhase == dev.drivebridge.app.nav.NavPhase.IDLE) {
+        if (!::chipsBar.isInitialized || !::etMapSearch.isInitialized) return
+        val show = idle && etMapSearch.hasFocus() && keyboardController.state.value.isVisible
+        val v = if (show) View.VISIBLE else View.GONE
+        if (chipsBar.visibility != v) chipsBar.visibility = v
     }
 
     private fun startVoiceSearch() {
@@ -2052,6 +2089,7 @@ class InfotainmentDashboardView(
         val liveCar = liveCarStateProvider()
         val isAr = settings.language == AppLanguage.AR
         showCarState(isAr)
+        updateSearchChips()
 
         checkNight()
         if (videoLocked() && browser?.exitVideo() == true) showVideoLocked()

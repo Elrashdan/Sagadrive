@@ -40,6 +40,19 @@ object NotificationSpeaker {
         return false
     }
 
+    /**
+     * Every button the phone app drew in its call notification (owner 2026-12-10 asked for a keypad in calls: does
+     * Samsung's notification carry one?). For the log only.
+     */
+    fun buttons(ctx: Context, n: Notification): List<String> {
+        val views = listOfNotNull(n.bigContentView, n.headsUpContentView, n.contentView) +
+            listOfNotNull(runCatching { Notification.Builder.recoverBuilder(ctx, n).createBigContentView() }.getOrNull())
+        return views.flatMap { rv ->
+            val root = runCatching { rv.apply(ctx, FrameLayout(ctx)) }.getOrNull() ?: return@flatMap emptyList<String>()
+            walk(root).filter { it.hasOnClickListeners() }.map(::label).toList()
+        }.filter { it.isNotBlank() }.distinct().take(30) + n.actions.orEmpty().map { "action: ${it.title}" }
+    }
+
     private fun walk(v: View): Sequence<View> = sequence {
         yield(v)
         if (v is ViewGroup) for (i in 0 until v.childCount) yieldAll(walk(v.getChildAt(i)))

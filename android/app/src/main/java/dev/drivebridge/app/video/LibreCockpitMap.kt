@@ -413,9 +413,10 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
             .zoom(zoom)
             .tilt(45.0)
             .bearing(state.bearingDeg.toDouble())
-            // Browsing: the arrow holds the middle of the free map area. Navigating (owner 2026-12-09, round 4): low on
-            // it like Google Maps, so the road ahead fills the screen; half the free height added on top = 3/4 down.
-            .padding(insets[0].toDouble(), insets[1] + (if (driving) (height - insets[1] - insets[3]).coerceAtLeast(0) * 0.5 else 0.0), insets[2].toDouble(), insets[3].toDouble())
+            // Following the car, browsing or navigating (owner 2026-12-10, Google Maps photos: "the arrow right at the
+            // bottom so I see the road ahead"): 70 % of the free height added on top puts the arrow 85 % of the way
+            // down the free map area (it was the middle, and 3/4 down while navigating).
+            .padding(insets[0].toDouble(), insets[1] + (height - insets[1] - insets[3]).coerceAtLeast(0) * ARROW_LOW, insets[2].toDouble(), insets[3].toDouble())
             .build()
         m.easeCamera(CameraUpdateFactory.newCameraPosition(camera), GLIDE_MS, false)
     }
@@ -696,6 +697,8 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
             })
         private const val ALTS = "pdd-route-alts"
         private const val GLIDE_MS = 1_000
+        /** Share of the free map height added above the camera centre: the car arrow sits 85 % of the way down. */
+        private const val ARROW_LOW = 0.7
         private const val BROWSE_ZOOM = 16.2
         // Image is 108 px since 1.28 (disc). Phase 5 (owner: bigger arrow): 1.35 / 1.8, about a third larger than 1.0 / 1.35.
         private const val BROWSE_ARROW = 1.35f

@@ -42,7 +42,10 @@ object AaServiceDiscovery {
             resolutionEnum == 2 -> dev.drivebridge.app.dashboard.DashboardPrefs.current.aaDpi
             else -> settings.effectiveDensityDpi(width, height)
         }
-        val fpsEnum = if (settings.fps >= 60) 1 else 2 // 1=60fps, 2=30fps in AA proto
+        // Always 30 (1=60fps, 2=30fps in AA proto). Owner 1.33.8 log: Android Auto sent 60 pictures a second
+        // (in=300 per 5 s) that the phone decoded, while the car screen is encoded at 30 at most; the other half
+        // only cost the phone (owner: the phone feels slow, sound breaks while he uses it).
+        val fpsEnum = 2
         return VideoSpec(width, height, resolutionEnum, density, fpsEnum)
     }
 

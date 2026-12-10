@@ -39,6 +39,13 @@ data class CarCall(
  * a phone call's voice onto the car's music connection.
  */
 object CallControl {
+    /** Log line: the buttons in the phone app's call notification (once per call). */
+    fun logButtons(context: Context, call: CarCall) {
+        val n = latest[call.key] ?: return
+        val log = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger ?: return
+        log.i("Call", "call notification buttons (${call.packageName}): ${NotificationSpeaker.buttons(context, n)}")
+    }
+
     private val answerWords = listOf("answer", "accept", "رد", "إجابة", "اجابة", "قبول", "الرد")
     private val hangUpWords = listOf("decline", "reject", "hang up", "end call", "end", "رفض", "إنهاء", "انهاء", "قطع")
     private val speakerWords = listOf("speaker", "مكبر", "سماعة")

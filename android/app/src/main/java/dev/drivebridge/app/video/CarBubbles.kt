@@ -160,7 +160,7 @@ class MediaBubbleView(
     private var lastRadio = DashboardPrefs.current.mediaSourceRadio
     private val collapse = Runnable { open(false) }
 
-    // Volume ring (owner 2026-12-09, items 14-16): the phone's media volume around the bubble, red from 12 o'clock
+    // Volume ring (owner 2026-12-09, items 14-16): the phone's media volume around the bubble (green, red only when very loud) from 12 o'clock
     // clockwise, following the bubble from circle to capsule as it opens.
     private val audio = context.getSystemService(android.media.AudioManager::class.java)
     private var volume = -1
@@ -308,6 +308,7 @@ class MediaBubbleView(
         super.dispatchDraw(canvas)
         if (volume < 0 || width == 0) return
         // Drawn on the bubble's own edge, so it touches the outline with no gap; the cover sits 4 dp inside it.
+        ringFill.color = RingStyle.volumeColor(volume / 100f)
         RingStyle.drawCapsule(canvas, width.toFloat(), height.toFloat(), kit.dpF(RingStyle.STROKE_DP), volume / 100f, ringEmpty, ringFill, ringPath, ringPart)
     }
 
