@@ -32,25 +32,56 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
     @Volatile private var drainThread: Thread? = null
     private var configured = false
 
+    /** Called (on the Android Auto reader thread) when a keyframe should be asked of the phone. */
+    var onNeedKeyframe: (() -> Unit)? = null
+
+    private val gate = KeyframeGate()
+    private val stats = VideoStats()
+    private var statsAt = 0L
+    private var behindReported = false
+
     @Synchronized
     fun start(surface: Surface, width: Int, height: Int) {
         stop()
-        runCatching {
+        val maxInput = maxOf(width * height * 3 / 2, MIN_INPUT_BYTES)
+        // Low-latency keys of the phone makers' decoders (MediaTek, Qualcomm, others): unknown keys are
+        // ignored, but if a decoder refuses to start with them it starts again without.
+        val decoder = startCodec(surface, width, height, maxInput, vendorKeys = true)
+            ?: startCodec(surface, width, height, maxInput, vendorKeys = false)
+            ?: return
+        codec = decoder
+        configured = true
+        gate.reset()
+        stats.clear()
+        statsAt = now()
+        behindReported = false
+        startDrain(decoder)
+    }
+
+    private fun startCodec(surface: Surface, width: Int, height: Int, maxInput: Int, vendorKeys: Boolean): MediaCodec? {
+        var decoder: MediaCodec? = null
+        return runCatching {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
+                // Without it a big keyframe could be larger than an input slot and was cut short (broken picture).
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInput)
+                if (vendorKeys) VENDOR_LOW_LATENCY_KEYS.forEach { setInteger(it, 1) }
             }
-            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            decoder.configure(format, surface, null, 0)
-            decoder.start()
-            codec = decoder
-            configured = true
-            startDrain(decoder)
-            logger.i("AaVideoDecoder", "Started H.264 decoder ${width}x${height}")
+            val d = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            decoder = d
+            d.configure(format, surface, null, 0)
+            d.start()
+            logger.i(
+                "AaVideoDecoder",
+                "Started H.264 decoder ${d.name} ${width}x${height}, input up to ${maxInput / 1024} KB" +
+                    if (vendorKeys) ", maker low-latency keys on" else ", without maker low-latency keys",
+            )
+            d
         }.onFailure { err ->
-            logger.e("AaVideoDecoder", "Failed to start H.264 decoder", err)
-            stop()
-        }
+            logger.w("AaVideoDecoder", "H.264 decoder did not start${if (vendorKeys) " with maker low-latency keys" else ""}: ${err.message}")
+            runCatching { decoder?.release() }
+        }.getOrNull()
     }
 
     /**
@@ -66,32 +97,107 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
                 if (index >= 0) {
                     runCatching { decoder.releaseOutputBuffer(index, true) }.onFailure { return@Thread }
                     logger.recordDecodedVideoFrame()
+                    stats.decoded.incrementAndGet()
+                    dev.drivebridge.app.diagnostics.AaLatency.pictureShown()
                 }
             }
         }, "aa-video-drain").apply { start() }
+    }
+
+    /**
+     * A new decoder needs a keyframe before its pictures are right: frames that arrive first are held.
+     * [alreadyRequested] = the caller is asking the phone for one itself.
+     */
+    @Synchronized
+    fun expectKeyframe(alreadyRequested: Boolean) {
+        if (!configured) return
+        if (gate.onLost(now(), alreadyRequested)) askKeyframe()
     }
 
     @Synchronized
     fun decodeFrame(data: ByteArray, presentationTimeUs: Long, isCodecConfig: Boolean = false) {
         val decoder = codec ?: return
         if (!configured || data.isEmpty()) return
-
-        runCatching {
-            val inputIndex = decoder.dequeueInputBuffer(8_000L)
-            if (inputIndex >= 0) {
-                val inputBuf = decoder.getInputBuffer(inputIndex)
-                if (inputBuf != null) {
-                    inputBuf.clear()
-                    val count = minOf(data.size, inputBuf.capacity())
-                    inputBuf.put(data, 0, count)
-                    val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
-                    decoder.queueInputBuffer(inputIndex, 0, count, presentationTimeUs, flags)
+        val now = now()
+        if (!isCodecConfig) {
+            stats.received++
+            when (val d = gate.onFrame(H264Nal.hasIdr(data), now)) {
+                is KeyframeGate.Decision.Hold -> {
+                    stats.held++
+                    if (d.requestKeyframe) askKeyframe()
+                    reportStats(now)
+                    return
+                }
+                is KeyframeGate.Decision.Feed -> d.repairedAfterMs?.let { ms ->
+                    stats.maxWaitMs = maxOf(stats.maxWaitMs, ms)
+                    logger.i(
+                        "AaVideo",
+                        if (d.gaveUp) "no keyframe in $ms ms: showing the damaged stream again"
+                        else "picture repaired by a keyframe after $ms ms (the last good picture stayed up meanwhile)",
+                    )
                 }
             }
+        }
+
+        runCatching {
+            // Waiting here holds the phone back (it sends the next frame after our ACK): slower, but nothing is lost.
+            val inputIndex = decoder.dequeueInputBuffer(INPUT_WAIT_US)
+            if (inputIndex < 0) {
+                if (!isCodecConfig) {
+                    stats.busyDrops++
+                    lost(now, "the decoder had no free slot for ${INPUT_WAIT_US / 1000} ms")
+                }
+                return@runCatching
+            }
+            val inputBuf = decoder.getInputBuffer(inputIndex)
+            if (inputBuf == null || data.size > inputBuf.capacity()) {
+                // Never cut a frame short: give the slot back empty and wait for a keyframe instead.
+                decoder.queueInputBuffer(inputIndex, 0, 0, presentationTimeUs, 0)
+                stats.tooBigDrops++
+                lost(now, "a frame of ${data.size / 1024} KB did not fit the ${(inputBuf?.capacity() ?: 0) / 1024} KB slot")
+                return@runCatching
+            }
+            inputBuf.clear()
+            inputBuf.put(data)
+            val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
+            decoder.queueInputBuffer(inputIndex, 0, data.size, presentationTimeUs, flags)
+            if (!isCodecConfig) stats.fed++
         }.onFailure { err ->
             logger.w("AaVideoDecoder", "Decode frame error: ${err.message}")
         }
+        reportStats(now)
     }
+
+    private fun lost(now: Long, why: String) {
+        val first = !gate.waiting
+        if (gate.onLost(now)) askKeyframe()
+        if (first) logger.w("AaVideo", "lost a frame ($why): holding the last good picture until a keyframe")
+    }
+
+    private fun askKeyframe() {
+        stats.keyframeAsks++
+        runCatching { onNeedKeyframe?.invoke() }
+    }
+
+    private fun reportStats(now: Long) {
+        val window = now - statsAt
+        if (window < STATS_EVERY_MS) return
+        if (stats.received > 0) {
+            logger.i("AaVideo", stats.line((window / 1000).toInt()))
+            if (stats.decoderBehind && !behindReported) {
+                behindReported = true
+                logger.w(
+                    "AaVideo",
+                    "the phone's decoder is not keeping up with Android Auto (${stats.busyDrops} of ${stats.received} frames found it busy): " +
+                        "the lighter Android Auto size in car Settings may help",
+                )
+            }
+        }
+        stats.clear()
+        statsAt = now
+    }
+
+    private fun now() = android.os.SystemClock.uptimeMillis()
 
     @Synchronized
     fun stop() {
@@ -108,6 +214,18 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
             logger.i("AaVideoDecoder", "Stopped H.264 decoder")
         }
     }
+
+    companion object {
+        /** How long a frame waits for a free decoder slot (was 8 ms, then the frame was silently lost). */
+        const val INPUT_WAIT_US = 40_000L
+        const val MIN_INPUT_BYTES = 512 * 1024
+        const val STATS_EVERY_MS = 5_000L
+        val VENDOR_LOW_LATENCY_KEYS = listOf(
+            "vendor.low-latency.enable", // MediaTek
+            "vendor.qti-ext-dec-low-latency.enable", // Qualcomm
+            "vendor.rtc-ext-dec-low-latency.enable", // other makers' decoders
+        )
+    }
 }
 
 class AaAudioPlayer(
@@ -121,6 +239,48 @@ class AaAudioPlayer(
     var musicAt = 0L
         private set
     private var musicDucked = false
+    @Volatile private var lastMusicType: Int? = null
+
+    init {
+        // The car's Bluetooth comes and goes (USB replug, calls): pin every track to it again when it is back.
+        runCatching {
+            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+                    if (added.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) {
+                        logger.i("AaAudio", "car Bluetooth back: music follows it")
+                        synchronized(this@AaAudioPlayer) { applyRoutingToAllTracks() }
+                    }
+                }
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+                    if (removed.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }) synchronized(this@AaAudioPlayer) { applyRoutingToAllTracks() }
+                }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+    }
+
+    private val pumps = mutableMapOf<Int, PcmPump>()
+    private val losses = mutableMapOf<Int, AudioLoss>()
+    private val lossReportedAt = mutableMapOf<Int, Long>()
+
+    /**
+     * Sound that never played: a full track refuses part of a write (it was dropped without a word before), and an
+     * empty one underruns (a gap). Logged at most every 10 s per channel, only when something was lost.
+     */
+    private fun noteLoss(channelId: Int, track: AudioTrack, asked: Int, written: Int, now: Long) {
+        val isMedia = channelId == AaChannels.MEDIA_AUDIO
+        val loss = losses.getOrPut(channelId) { AudioLoss(AudioLoss.bytesPerMs(if (isMedia) 48_000 else 16_000, if (isMedia) 2 else 1)) }
+        loss.onWrite(asked, written)
+        if (written < 0) logger.w("AaAudio", "channel $channelId write refused (error $written)")
+        runCatching { loss.onUnderrunCount(track.underrunCount) }
+        val last = lossReportedAt.getOrPut(channelId) { now }
+        if (now - last < 10_000) return
+        lossReportedAt[channelId] = now
+        if (loss.hasNews) {
+            val what = if (isMedia) "music" else "voice channel $channelId"
+            logger.w("AaAudio", "$what ${(now - last) / 1000}s: ${loss.droppedMs} ms dropped (more than 1.5 s waiting), ${loss.newUnderruns} gaps (track ran empty)")
+        }
+        loss.clear()
+    }
 
     fun setAudioRoute(route: AudioRoute) {
         currentRoute = route
@@ -131,6 +291,13 @@ class AaAudioPlayer(
     fun writePcm(channelId: Int, pcmData: ByteArray) {
         if (pcmData.isEmpty()) return
         val track = tracks.getOrPut(channelId) { createTrackForChannel(channelId) ?: return }
+        // The car's Bluetooth dropped (hand brake, reverse camera): drop Android Auto's sound rather than play it from
+        // the phone (owner 2026-12-08); it plays to the car again as soon as Bluetooth is back.
+        if (currentRoute == AudioRoute.BLUETOOTH_OR_SPEAKER && dev.drivebridge.app.safety.AlertDucking.holdForCar()) {
+            pumps[channelId]?.clear()
+            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) runCatching { track.pause(); track.flush() }
+            return
+        }
         runCatching {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                 track.play()
@@ -146,7 +313,12 @@ class AaAudioPlayer(
                 if (now - musicAt > 2_000 && musicAt > 0) logger.i("AaAudio", "music arrives again after ${(now - musicAt) / 1000} s, track ${track.playState}, routed to ${track.routedDevice?.type}")
                 musicAt = now
             }
-            track.write(pcmData, 0, pcmData.size, AudioTrack.WRITE_NON_BLOCKING)
+            // Owner 2026-12-10 (1.33.8 log 15:15:21, phone in use): music came in bursts, a full track refused
+            // 4.6 s of it in 10 s and then ran empty 25 times. Now it waits in a queue that a writer thread feeds into
+            // the track as fast as it plays (the receive thread, which also carries video, never waits on it).
+            val pump = pumps.getOrPut(channelId) { PcmPump(channelId, track, maxQueuedBytes(channelId)) }
+            val droppedOld = pump.offer(pcmData)
+            noteLoss(channelId, track, pcmData.size + droppedOld, pcmData.size, now)
         }.onFailure { err ->
             logger.w("AaAudioPlayer", "PCM write failed on channel $channelId: ${err.message}")
         }
@@ -182,8 +354,9 @@ class AaAudioPlayer(
                         .setChannelMask(channelMask)
                         .build()
                 )
-                // Music arrives in bursts and a full buffer drops sound: room for 400 ms of it.
-                .setBufferSizeInBytes(if (isMedia) maxOf(minBuf * 2, 48_000 * 4 * 2 / 5) else minBuf * 2)
+                // Music arrives in bursts (more when the phone is busy): room for 700 ms of it in the track, and up to
+                // 1.5 s more in the queue in front of it (PcmPump).
+                .setBufferSizeInBytes(if (isMedia) maxOf(minBuf * 2, 48_000 * 4 * 7 / 10) else maxOf(minBuf * 2, 16_000 * 2 * 3 / 10))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
                 .also { t ->
@@ -195,7 +368,8 @@ class AaAudioPlayer(
                         val what = if (isMedia) "music" else "voice channel $channelId"
                         if (type == dev.drivebridge.app.safety.AlertDucking.TYPE_CAPTURED) {
                             logger.w("AaAudio", "$what captured by Android Auto (remote-submix, usage $usage): the car will not hear it")
-                        } else if (isMedia) {
+                        } else if (isMedia && type != lastMusicType) { // the same route was reported 25 times in 3 s
+                            lastMusicType = type
                             logger.i("AaAudio", "music goes to ${r.routedDevice?.productName} (type $type)")
                         }
                     }, null)
@@ -216,22 +390,29 @@ class AaAudioPlayer(
             AudioRoute.ALWAYS_SPEAKER -> outputs.firstOrNull {
                 it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
             }
+            // No car Bluetooth right now: no pin at all, so Android moves the sound back to the car by itself when it
+            // returns. Pinning the speaker kept music on the phone after the car came back (owner logs 2026-12-05 20:45).
             AudioRoute.BLUETOOTH_OR_SPEAKER -> outputs.firstOrNull {
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-            } ?: outputs.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
             }
         }
         runCatching { track.preferredDevice = preferred }
     }
 
+    private fun maxQueuedBytes(channelId: Int): Int =
+        if (channelId == AaChannels.MEDIA_AUDIO) 48_000 * 4 * 3 / 2 else 16_000 * 2
+
     @Synchronized
     fun stopAll() {
+        pumps.values.forEach { it.stop() }
+        pumps.clear()
         tracks.values.forEach { track ->
             runCatching { track.stop() }
             runCatching { track.release() }
         }
         tracks.clear()
+        losses.clear()
+        lossReportedAt.clear()
     }
 }
 
@@ -268,46 +449,62 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
     private var captureJob: Job? = null
 
     @SuppressLint("MissingPermission")
-    fun start(scope: CoroutineScope, onPcmChunk: (ByteArray) -> Unit) {
-        stop()
-        val sampleRate = 16000
+    private fun open(source: Int): AudioRecord? {
         val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate,
+            SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(2 * CHUNK_BYTES)
-
         val audioRecord = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2,
-            )
+            AudioRecord(source, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2)
         }.onFailure { err ->
             logger.e("AaMicCapture", "Unable to initialize AudioRecord", err)
-        }.getOrNull() ?: return
-
+        }.getOrNull() ?: return null
         if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
             audioRecord.release()
             logger.w("AaMicCapture", "AudioRecord not initialized (check RECORD_AUDIO permission)")
-            return
+            return null
         }
+        return audioRecord
+    }
 
-        recorder = audioRecord
-        audioRecord.startRecording()
+    fun start(scope: CoroutineScope, onPcmChunk: (ByteArray) -> Unit) {
+        stop()
+        val first = open(MediaRecorder.AudioSource.VOICE_RECOGNITION) ?: return
+        recorder = first
+        first.startRecording()
         captureJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(CHUNK_BYTES) // 128 ms, what working head units send
             logger.i("Microphone", "Android Auto: recording, allowed=${UsbLinkForegroundService.micReady}")
+            var audioRecord = first
             var peak = 0
-            var reportAt = System.currentTimeMillis() + 2_000L
+            val startedAt = System.currentTimeMillis()
+            var bytes = 0L
+            var switched = false
+            var reportAt = startedAt + 2_000L
             try {
                 while (isActive && recorder === audioRecord) {
                     val read = audioRecord.read(buffer, 0, buffer.size)
                     if (read < 0) break
                     if (read > 0) onPcmChunk(buffer.copyOf(read))
+                    bytes += read.coerceAtLeast(0)
                     for (i in 0 until read - 1 step 2) peak = maxOf(peak, kotlin.math.abs((buffer[i].toInt() and 0xFF) or (buffer[i + 1].toInt() shl 8)))
+                    // Owner log 6-12-2026 21:25: right after the dashboard's voice search Android Auto heard nothing, and the
+                    // "microphone" gave pure zeros faster than real time (79 chunks in 2 s): a dead input, not a quiet car.
+                    // Once per opening: the plain MIC source instead.
+                    val ms = System.currentTimeMillis() - startedAt
+                    if (!switched && peak == 0 && ms >= 700 && bytes / 32.0 > ms * 1.5) {
+                        switched = true
+                        val other = open(MediaRecorder.AudioSource.MIC)
+                        logger.w("Microphone", "Android Auto: pure silence, ${bytes / 32} ms of sound in $ms ms: switching to the MIC source = ${other != null}")
+                        if (other != null) {
+                            runCatching { audioRecord.stop() }
+                            runCatching { audioRecord.release() }
+                            audioRecord = other
+                            recorder = other
+                            other.startRecording()
+                        }
+                    }
                     if (System.currentTimeMillis() >= reportAt) {
                         reportAt = System.currentTimeMillis() + 5_000L
                         val silenced = android.os.Build.VERSION.SDK_INT >= 29 && audioRecord.activeRecordingConfiguration?.isClientSilenced == true
@@ -331,7 +528,10 @@ class AaMicCapture(private val logger: DiagnosticLogger) {
         captureJob = null
     }
 
-    private companion object { const val CHUNK_BYTES = 4096 }
+    private companion object {
+        const val CHUNK_BYTES = 4096
+        const val SAMPLE_RATE = 16000
+    }
 }
 
 /**
@@ -359,4 +559,42 @@ object NightModeCalculator {
         val sunset = solarNoon + halfDayHours
         return localHour < sunrise || localHour >= sunset
     }
+}
+
+
+/**
+ * Sound waiting for its track. [offer] never blocks (it runs on Android Auto's receive thread, which also carries the
+ * video); a writer thread feeds the track with blocking writes, so a burst waits instead of being refused. Past
+ * [maxBytes] the oldest sound goes (a stall must not turn into growing delay).
+ */
+internal class PcmPump(channelId: Int, private val track: AudioTrack, private val maxBytes: Int) {
+    private val queue = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+    private val queued = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var running = true
+    private val writer = Thread({
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
+        while (running) {
+            val chunk = try { queue.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { null } ?: continue
+            queued.addAndGet(-chunk.size)
+            runCatching { track.write(chunk, 0, chunk.size, AudioTrack.WRITE_BLOCKING) }
+        }
+    }, "aa-audio-$channelId").apply { isDaemon = true; start() }
+
+    /** Queues [data]; returns how many older bytes were thrown away to stay under [maxBytes]. */
+    fun offer(data: ByteArray): Int {
+        queue.offer(data)
+        var dropped = 0
+        while (queued.addAndGet(0) + data.size > maxBytes) {
+            val old = queue.poll() ?: break
+            if (old === data) { queue.offer(data); break }
+            queued.addAndGet(-old.size)
+            dropped += old.size
+        }
+        queued.addAndGet(data.size)
+        return dropped
+    }
+
+    fun clear() { queue.clear(); queued.set(0) }
+
+    fun stop() { running = false; clear(); writer.interrupt() }
 }

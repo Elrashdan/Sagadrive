@@ -51,12 +51,22 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var map: MapLibreMap? = null
     private var style: Style? = null
     private var follow = true
+    /** Set by recenter / resumeFollow / setDriving: the next fix moves the camera even if the car has not moved. */
+    private var cameraDue = false
     private var followAgainAt = 0L
     private var zoom = BROWSE_ZOOM
+    private val bands = ZoomBands()
+    private var zoomAt = 0L
+    private var zoomChanges = 0
+    private var manualZoom = false // set by + / -: holds until the next band change
+    private var driftLogAt = 0L
     private var driving = false
-    private var line: dev.drivebridge.app.nav.NavRoute? = null // the drawn route, measured 0..1 from its start
+    private var line: dev.drivebridge.app.nav.NavRoute? = null // the drawn route
     private var lineSeg = 0
-    private var greyTo = 0f // how much of the route is already driven (grey)
+    private var segKind = IntArray(0) // per route segment: 0 clear (blue), 1 slower (amber), 2 heavy (red)
+    private var aheadAt = 0L
+    private var aheadData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var ahead: GeoJsonSource? = null
     private var last: TelemetryState? = null
     private var lastKey = 0L
     private var lastCameraMs = 0L
@@ -86,6 +96,9 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
     private var places: GeoJsonSource? = null
     private var route: GeoJsonSource? = null
     private var placesData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var cams: GeoJsonSource? = null
+    private var camData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
+    private var camKey = ""
     private var routeData: FeatureCollection = FeatureCollection.fromFeatures(emptyList<Feature>())
     private var nightStyle = true
     private var insets = intArrayOf(90, 90, 90, 90) // left, top, right, bottom: what the bars cover
@@ -101,7 +114,7 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
             .rotateGesturesEnabled(false)
             .tiltGesturesEnabled(false)
         mapView = MapView(context, options)
-        mapView.setMaximumFps(24) // the car screen shows 30; smoother only heats the phone
+        mapView.setMaximumFps(30) // = the encoder rate; 24 into a 30 fps stream stuttered (a repeated frame every 4)
         addView(mapView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(offlineNote, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER))
         mapView.onCreate(null)
@@ -167,10 +180,11 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         style = s
         styleFailedAt = 0L
         offlineNote.visibility = GONE
-        // Line metrics: lets the driven part be painted grey (lineProgress) without re-sending the route.
-        route = GeoJsonSource(ROUTE, routeData, GeoJsonOptions().withLineMetrics(true)).also { s.addSource(it) }
+        route = GeoJsonSource(ROUTE, routeData).also { s.addSource(it) }
+        ahead = GeoJsonSource(AHEAD, aheadData).also { s.addSource(it) }
         alts = GeoJsonSource(ALTS, altData).also { s.addSource(it) }
         places = GeoJsonSource(PLACES, placesData).also { s.addSource(it) }
+        cams = GeoJsonSource(CAMS, camData).also { s.addSource(it) }
         car = GeoJsonSource(CAR).also { s.addSource(it) }
         if (nightStyle) {
             night(s)
@@ -181,6 +195,10 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         s.addImage("pdd-arrow", arrow())
         s.addImage("pdd-pin", pin("#FF453A"))
         PoiKind.values().forEach { s.addImage("pdd-" + it.name, pin(it.color)) }
+        dev.drivebridge.app.safety.RadarKind.values().forEach {
+            s.addImage("pdd-cam-" + it.name, camera(camColor(it), glow = false))
+            s.addImage("pdd-cam-on-" + it.name, camera(camColor(it), glow = true))
+        }
         val round = arrayOf(
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
@@ -188,10 +206,16 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         // Thin when zoomed out (the preview), full width while following the car.
         fun width(vararg w: Pair<Int, Float>) = PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), *w.map { Expression.stop(it.first, it.second) }.toTypedArray()))
         s.addLayer(LineLayer("route-alt", ALTS).withProperties(*round, PropertyFactory.lineColor("#8A96AA"), PropertyFactory.lineOpacity(0.85f), width(10 to 3f, 16 to 7f, 19 to 11f)))
-        // Owner 2026-12-02: thick like Google Maps once zoomed in to drive.
-        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#053B8C"), width(10 to 5f, 16 to 12f, 18 to 21f, 20 to 32f)))
-        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#3B9DFF"), width(10 to 3f, 16 to 8f, 18 to 14f, 20 to 23f)))
-        paintRoute()
+        // Owner 2026-12-09: one width at every zoom (8 dp, 1 dp darker edge), no glow. The whole route is drawn
+        // grey (driven); the part ahead of the arrow is a second line on top, cut at the arrow, so the edge is one
+        // clean step. (A line gradient was used before: the map paints it from a 256-step strip over the whole
+        // route, so on a long route the grey-blue edge smeared over tens of metres.)
+        s.addLayer(LineLayer("route-casing", ROUTE).withProperties(*round, PropertyFactory.lineColor("#4A5262"), PropertyFactory.lineWidth(10f)))
+        s.addLayer(LineLayer("route-line", ROUTE).withProperties(*round, PropertyFactory.lineColor("#9AA3B2"), PropertyFactory.lineWidth(8f)))
+        fun byKind(clear: String, slow: String, heavy: String) = Expression.match(Expression.toNumber(Expression.get("k")), Expression.literal(clear),
+            Expression.stop(1, Expression.literal(slow)), Expression.stop(2, Expression.literal(heavy)))
+        s.addLayer(LineLayer("ahead-casing", AHEAD).withProperties(*round, PropertyFactory.lineColor(Expression.toColor(byKind("#053B8C", "#8A5200", "#8C1D17"))), PropertyFactory.lineWidth(10f)))
+        s.addLayer(LineLayer("ahead-line", AHEAD).withProperties(*round, PropertyFactory.lineColor(Expression.toColor(byKind("#3B9DFF", "#FF9F0A", "#FF453A"))), PropertyFactory.lineWidth(8f)))
         s.addLayer(
             SymbolLayer("places", PLACES).withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")),
@@ -205,6 +229,25 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
                 PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
                 PropertyFactory.textOptional(true),
             ),
+        )
+        // Cameras: small far out, larger close in; the one being warned about larger still. Hidden zoomed far out.
+        val camSize = Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.45f), Expression.stop(14, 0.7f), Expression.stop(17, 0.95f), Expression.stop(19, 1.1f))
+        s.addLayer(
+            SymbolLayer("cameras", CAMS).withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconSize(Expression.product(camSize, Expression.toNumber(Expression.get("scale")))),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.symbolSortKey(Expression.get("sort")),
+                PropertyFactory.textField(Expression.get("limit")),
+                PropertyFactory.textSize(12f),
+                PropertyFactory.textColor("#FFFFFF"),
+                PropertyFactory.textHaloColor("#B0000000"),
+                PropertyFactory.textHaloWidth(1.6f),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textOffset(arrayOf(0f, 1.3f)),
+                PropertyFactory.textOptional(true),
+            ).apply { minZoom = 11f },
         )
         s.addLayer(
             SymbolLayer("car", CAR).withProperties(
@@ -351,15 +394,29 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         val target = LatLng(lat + ahead * cos(rad) / 111_320.0, lng + ahead * sin(rad) / (111_320.0 * cos(Math.toRadians(lat))))
         // Standing still: GPS wanders a metre or two and re-rendered the whole map each fix.
         val still = drawn?.let { it.distanceTo(target) < 3.0 && abs((state.bearingDeg - drawnBearing + 540f) % 360f - 180f) < 3f } == true
-        if (still) return
-        moveCar(target, state.bearingDeg)
+        // A camera asked for (My location, a route started) is moved even when the car stands still (owner, 1.27.0:
+        // after Start and after My location the map stayed where it was while parked).
+        if (still && !cameraDue) return
+        if (!still) moveCar(target, state.bearingDeg)
         if (!follow) return
+        cameraDue = false
+        if (driving && bandZoom(m, state, now)) return
+        // Owner 2026-12-09: "the zoom breathes". Nothing here changes it between bands, so a zoom that is not the
+        // one asked for after a settled ease means something else moved it: say so (at most once a minute).
+        val actual = m.cameraPosition.zoom
+        if (driving && now - zoomAt > 3_000L && abs(actual - zoom) > 0.3 && now - driftLogAt > 60_000L) {
+            driftLogAt = now
+            log("zoom is ${"%.1f".format(actual)} but ${"%.1f".format(zoom)} was asked for (moved by something else)")
+        }
         val camera = CameraPosition.Builder()
             .target(target)
             .zoom(zoom)
             .tilt(45.0)
             .bearing(state.bearingDeg.toDouble())
-            .padding(0.0, height * 0.35, 0.0, 0.0) // the car sits low so the road ahead fills the card
+            // Following the car, browsing or navigating (owner 2026-12-10, Google Maps photos: "the arrow right at the
+            // bottom so I see the road ahead"): 70 % of the free height added on top puts the arrow 85 % of the way
+            // down the free map area (it was the middle, and 3/4 down while navigating).
+            .padding(insets[0].toDouble(), insets[1] + (height - insets[1] - insets[3]).coerceAtLeast(0) * ARROW_LOW, insets[2].toDouble(), insets[3].toDouble())
             .build()
         m.easeCamera(CameraUpdateFactory.newCameraPosition(camera), GLIDE_MS, false)
     }
@@ -388,54 +445,73 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         }
     }
 
-    /** Driven part grey, the rest blue: follows the arrow itself, so no blue is left behind it at speed. */
+    /** Cuts the line ahead at the arrow itself (called as the arrow glides), so no blue is left behind it. */
     private fun passed(at: LatLng) {
         val l = line ?: return
         val p = l.locate(at.latitude, at.longitude, lineSeg)
-        if (p.offM > 40.0) return // off the route: keep what is grey until the new route comes
+        if (p.offM > 40.0) return // off the route: keep the cut where it was until the new route comes
+        val now = System.currentTimeMillis()
+        // 4 cuts a second: the arrow covers the few metres moved in between, and the phone is spared re-sending the route.
+        if (p.segment == lineSeg && now - aheadAt < 250L) return
         lineSeg = p.segment
-        val f = p.alongM.toFloat().coerceIn(0f, 1f)
-        if (f == greyTo) return
-        greyTo = f
-        paintRoute()
+        aheadAt = now
+        setAhead(aheadFeatures(l.points, segKind, p.segment, p.lat to p.lng))
     }
 
-    private fun paintRoute() {
-        val s = style ?: return
-        fun g(driven: String, ahead: String) = PropertyFactory.lineGradient(
-            // Two stops a hair apart = a sharp edge (the map draws gradients only from "interpolate").
-            Expression.interpolate(
-                Expression.linear(), Expression.lineProgress(),
-                Expression.stop(greyTo.coerceAtMost(0.9998f), Expression.color(Color.parseColor(driven))),
-                Expression.stop(greyTo.coerceAtMost(0.9998f) + 0.0001f, Expression.color(Color.parseColor(ahead))),
-            ),
-        )
-        runCatching {
-            s.getLayer("route-casing")?.setProperties(g("#4A5262", "#053B8C"))
-            s.getLayer("route-line")?.setProperties(g("#9AA3B2", "#3B9DFF"))
-        }
+    private fun setAhead(fc: FeatureCollection) { aheadData = fc; ahead?.setGeoJson(fc) }
+
+    /**
+     * Zoom from the speed band and the next turn, changed only when one of them changes, at most every 2 s, in
+     * 400 ms around the arrow (the camera target is the arrow, so it stays put). True = the camera was moved here.
+     */
+    private fun bandZoom(m: MapLibreMap, state: TelemetryState, now: Long): Boolean {
+        val nav = dev.drivebridge.app.nav.Navigator.state.value
+        val toTurn = nav.toStepM.takeIf { nav.route != null }
+        if (bands.update(state.preciseSpeedKmh.toDouble(), toTurn)) manualZoom = false
+        val want = bands.zoom
+        if (manualZoom || want == zoom || now - zoomAt < 2_000L) return false
+        zoom = want
+        zoomAt = now
+        zoomChanges++
+        log("zoom ${"%.1f".format(want)}: ${bands.label} (speed ${state.preciseSpeedKmh.toInt()} km/h" +
+            (toTurn?.let { ", turn in ${it.toInt()} m" } ?: "") + "), change $zoomChanges this drive")
+        m.animateCamera(CameraUpdateFactory.zoomTo(zoom), 400)
+        return true
+    }
+
+    private fun log(line: String) {
+        (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger?.i("Map", line) ?: android.util.Log.i("DB/Map", line)
     }
 
     /** Navigating: close in on the road with a big arrow (owner 2026-12-02, like Google Maps); otherwise the browsing view. */
     override fun setDriving(on: Boolean) {
         if (on == driving) return
         driving = on
-        zoom = if (on) DRIVE_ZOOM else BROWSE_ZOOM
+        if (!on && zoomChanges > 0) log("zoom changed $zoomChanges times this drive")
+        bands.reset()
+        zoomChanges = 0
+        zoomAt = 0L
+        manualZoom = false
+        zoom = if (on) bands.zoom else BROWSE_ZOOM
         style?.getLayer("car")?.setProperties(PropertyFactory.iconSize(if (on) DRIVE_ARROW else BROWSE_ARROW))
-        if (!on) { greyTo = 0f; paintRoute() }
+        if (!on) line?.let { setAhead(aheadFeatures(it.points, segKind, 0, it.points.first())) }
+        cameraDue = true
         lastKey = 0L
         lastCameraMs = 0L
     }
 
     override fun adjustZoom(delta: Int) {
         zoom = (zoom + delta * 0.8).coerceIn(9.0, 18.5)
+        manualZoom = driving
         map?.animateCamera(CameraUpdateFactory.zoomTo(zoom), 250)
     }
 
     override fun recenter() {
         follow = true
+        cameraDue = true
         followAgainAt = 0L
-        zoom = if (driving) DRIVE_ZOOM else BROWSE_ZOOM
+        zoom = if (driving) bands.zoom else BROWSE_ZOOM
+        manualZoom = false
         lastKey = 0L
         lastCameraMs = 0L
         setPlaces(FeatureCollection.fromFeatures(emptyList<Feature>()))
@@ -455,21 +531,23 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
 
     override fun resumeFollow() {
         follow = true
+        cameraDue = true
         followAgainAt = 0L
         lastKey = 0L
         lastCameraMs = 0L
         last?.let { updateLocation(it, arabicLabels != false) }
     }
 
-    override fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean) {
+    override fun showRoute(points: List<Pair<Double, Double>>, frame: Boolean, jams: List<dev.drivebridge.app.nav.NavJam>) {
         line = points.takeIf { it.size > 1 }?.let { dev.drivebridge.app.nav.NavRoute(it, emptyList(), 1.0, 0.0) }
         lineSeg = 0
-        greyTo = 0f
-        paintRoute()
-        if (points.isEmpty()) {
+        segKind = segmentKinds(points.size, jams)
+        if (points.size < 2) {
             setRoute(FeatureCollection.fromFeatures(emptyList<Feature>()))
+            setAhead(FeatureCollection.fromFeatures(emptyList<Feature>()))
             return
         }
+        setAhead(aheadFeatures(points, segKind, 0, points.first()))
         setRoute(FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(points.map { (lat, lng) -> Point.fromLngLat(lng, lat) }))))
         if (frame) look(points.map { (lat, lng) -> LatLng(lat, lng) } + altPoints, resumeAfterMs = 60_000L)
     }
@@ -500,22 +578,26 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         }
     }
 
-    private fun arrow(): Bitmap = draw(76) { c, size ->
+    /**
+     * Car arrow like Google Maps (owner 2026-12-07): a big blue arrow on a white disc with a soft shadow. The disc
+     * covers the place where the driven (grey) and coming (blue) parts of the route meet under the car, which looked
+     * odd around the old faint halo.
+     */
+    private fun arrow(): Bitmap = draw(108) { c, size ->
+        val cx = size / 2f
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = Color.parseColor("#403B9DFF")
-        c.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.color = Color.WHITE
+        p.setShadowLayer(7f, 0f, 2f, Color.argb(110, 0, 0, 0))
+        c.drawCircle(cx, cx, size / 2f - 9f, p)
+        p.clearShadowLayer()
         val path = Path().apply {
-            moveTo(size / 2f, 12f)
-            lineTo(size - 18f, size - 16f)
-            lineTo(size / 2f, size - 26f)
-            lineTo(18f, size - 16f)
+            moveTo(cx, 20f)
+            lineTo(size - 27f, size - 25f)
+            lineTo(cx, size - 38f)
+            lineTo(27f, size - 25f)
             close()
         }
-        p.color = Color.parseColor("#3B9DFF")
-        c.drawPath(path, p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 4f
-        p.color = Color.WHITE
+        p.color = Color.parseColor("#1A73E8")
         c.drawPath(path, p)
     }
 
@@ -525,6 +607,55 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         c.drawCircle(size / 2f, size / 2f, size / 2f, p)
         p.color = Color.parseColor(color)
         c.drawCircle(size / 2f, size / 2f, size / 2f - 5f, p)
+    }
+
+    override fun setCameras(list: List<dev.drivebridge.app.safety.RadarPoint>, alertId: String?) {
+        val key = "${list.size}:${list.firstOrNull()?.id}:${list.lastOrNull()?.id}:$alertId"
+        if (key == camKey) return
+        camKey = key
+        camData = FeatureCollection.fromFeatures(
+            list.map { c ->
+                val on = c.id == alertId
+                Feature.fromGeometry(Point.fromLngLat(c.lng, c.lat)).apply {
+                    addStringProperty("icon", (if (on) "pdd-cam-on-" else "pdd-cam-") + c.kind.name)
+                    addNumberProperty("scale", if (on) 1.45f else 1f)
+                    addNumberProperty("sort", if (on) 1 else 0)
+                    addStringProperty("limit", c.maxSpeed?.toString().orEmpty())
+                }
+            },
+        )
+        cams?.setGeoJson(camData)
+    }
+
+    private fun camColor(k: dev.drivebridge.app.safety.RadarKind) = when (k) {
+        dev.drivebridge.app.safety.RadarKind.SIGNAL -> "#FF9F0A"
+        dev.drivebridge.app.safety.RadarKind.SAVED -> "#22D3EE"
+        else -> "#FF453A"
+    }
+
+    /** Our own camera badge: a coloured disc with a white rim and a white camera; [glow] = a soft halo for the alert. */
+    private fun camera(color: String, glow: Boolean): Bitmap = draw(64) { c, size ->
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val mid = size / 2f
+        val r = if (glow) 20f else 22f
+        if (glow) {
+            p.color = Color.parseColor(color)
+            p.alpha = 70
+            c.drawCircle(mid, mid, mid, p)
+            p.alpha = 255
+        }
+        p.color = Color.WHITE
+        c.drawCircle(mid, mid, r, p)
+        p.color = Color.parseColor(color)
+        c.drawCircle(mid, mid, r - 3.5f, p)
+        // Camera: body, lens, and the small bump on top.
+        p.color = Color.WHITE
+        val bw = r * 1.05f
+        val bh = r * 0.68f
+        c.drawRoundRect(mid - bw / 2, mid - bh / 2 + 2f, mid + bw / 2, mid + bh / 2 + 2f, 4f, 4f, p)
+        c.drawRect(mid - bw / 4, mid - bh / 2 - 2f, mid + bw / 8, mid - bh / 2 + 3f, p)
+        p.color = Color.parseColor(color)
+        c.drawCircle(mid, mid + 2f, bh * 0.32f, p)
     }
 
     private fun draw(size: Int, block: (Canvas, Int) -> Unit): Bitmap =
@@ -537,17 +668,88 @@ class LibreCockpitMap(context: Context) : FrameLayout(context), CockpitMap {
         private const val DAY_STYLE_URL = DAY_STYLE
         private const val CAR = "pdd-car"
         private const val PLACES = "pdd-places"
+        private const val CAMS = "pdd-cameras"
         private const val ROUTE = "pdd-route"
+        private const val AHEAD = "pdd-route-ahead"
+
+        /** 0 clear, 1 slower, 2 heavy for each segment (point i to i+1); segments without traffic data stay clear. */
+        internal fun segmentKinds(points: Int, jams: List<dev.drivebridge.app.nav.NavJam>): IntArray = IntArray((points - 1).coerceAtLeast(0)).also { k ->
+            for (j in jams) for (i in j.from.coerceAtLeast(0) until j.to.coerceAtMost(k.size)) k[i] = maxOf(k[i], if (j.heavy) 2 else 1)
+        }
+
+        /** The route from [cut] (on segment [seg]) to its end, one line per run of the same traffic kind (property "k"). */
+        internal fun aheadPieces(points: List<Pair<Double, Double>>, kinds: IntArray, seg: Int, cut: Pair<Double, Double>): List<Pair<Int, List<Pair<Double, Double>>>> {
+            val out = ArrayList<Pair<Int, List<Pair<Double, Double>>>>()
+            if (seg !in kinds.indices) return out
+            var kind = kinds[seg]
+            var run = arrayListOf(cut)
+            for (i in seg until kinds.size) {
+                if (kinds[i] != kind) { out += kind to run; kind = kinds[i]; run = arrayListOf(run.last()) }
+                run += points[i + 1]
+            }
+            out += kind to run
+            return out
+        }
+
+        private fun aheadFeatures(points: List<Pair<Double, Double>>, kinds: IntArray, seg: Int, cut: Pair<Double, Double>) =
+            FeatureCollection.fromFeatures(aheadPieces(points, kinds, seg, cut).map { (k, run) ->
+                Feature.fromGeometry(LineString.fromLngLats(run.map { (lat, lng) -> Point.fromLngLat(lng, lat) })).apply { addNumberProperty("k", k) }
+            })
         private const val ALTS = "pdd-route-alts"
         private const val GLIDE_MS = 1_000
+        /** Share of the free map height added above the camera centre: the car arrow sits 85 % of the way down. */
+        private const val ARROW_LOW = 0.7
         private const val BROWSE_ZOOM = 16.2
-        private const val DRIVE_ZOOM = 17.8
-        private const val BROWSE_ARROW = 1.15f // owner: 1.5 covered a junction at the browsing zoom, 0.85 was too small
-        private const val DRIVE_ARROW = 1.6f
+        // Image is 108 px since 1.28 (disc). Phase 5 (owner: bigger arrow): 1.35 / 1.8, about a third larger than 1.0 / 1.35.
+        private const val BROWSE_ARROW = 1.35f
+        private const val DRIVE_ARROW = 1.8f
         private const val TRAFFIC = "pdd-traffic"
         private const val TRAFFIC_MS = 4 * 60_000L
         private const val FOLLOW_AGAIN_MS = 15_000L
         private const val STYLE_RETRY_MS = 15_000L
         private const val DESTROY_AFTER_MS = 3_000L
+    }
+}
+
+/**
+ * Navigation zoom bands (owner 2026-12-09): under 30 km/h close in, 30 to 80 middle, over 80 wide; 4 km/h either
+ * side of an edge does not switch, so a wobble around 30 or 80 holds the band. Within 300 m of the next turn the
+ * view widens a step (until 350 m, so a turn at the edge does not flicker it).
+ */
+internal class ZoomBands {
+    var band = 0
+        private set
+    var nearTurn = false
+        private set
+
+    /** True when the band or the near-turn state changed. */
+    fun update(speedKmh: Double, toTurnM: Double?): Boolean {
+        var b = band
+        while (true) {
+            val next = when {
+                b < EDGES.size && speedKmh > EDGES[b] + DEAD -> b + 1
+                b > 0 && speedKmh < EDGES[b - 1] - DEAD -> b - 1
+                else -> b
+            }
+            if (next == b) break
+            b = next
+        }
+        val near = toTurnM != null && toTurnM < (if (nearTurn) 350.0 else 300.0)
+        val changed = b != band || near != nearTurn
+        band = b
+        nearTurn = near
+        return changed
+    }
+
+    fun reset() { band = 0; nearTurn = false }
+
+    val zoom: Double get() = ZOOMS[band] - (if (nearTurn) TURN_WIDEN else 0.0)
+    val label: String get() = listOf("under 30", "30 to 80", "over 80")[band] + (if (nearTurn) ", near the turn" else "")
+
+    companion object {
+        private val EDGES = intArrayOf(30, 80)
+        private const val DEAD = 4
+        private val ZOOMS = doubleArrayOf(17.8, 17.0, 16.2)
+        private const val TURN_WIDEN = 0.6
     }
 }

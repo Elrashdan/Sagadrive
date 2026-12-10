@@ -32,7 +32,7 @@ object Tokens {
 
 enum class AccentPreset(val hex: String, val labelAr: String, val labelEn: String) {
     CYAN("#22D3EE", "سماوي كهربائي", "Electric Cyan"),
-    CRIMSON("#E11D48", "أحمر بروتون", "Proton Crimson"),
+    CRIMSON("#E11D48", "أحمر قرمزي", "Crimson"),
     EMERALD("#10B981", "زمردي", "Emerald"),
     AMBER("#F59E0B", "كهرماني", "Amber");
 
@@ -51,7 +51,6 @@ data class DashPrefs(
     val textScale: Float = 1.0f,
     val youtubeUnlock: Boolean = false,
     val radarEnabled: Boolean = true,
-    val radarLeadMeters: Int = 500,
     val radarVoice: Boolean = true,
     val radarChime: Boolean = true,
     /** Calls: sound in the car, the driver heard through the phone's microphone (Shizuku, calls/PhoneMic). */
@@ -70,6 +69,13 @@ data class DashPrefs(
     val aaDpi: Int = 240,
     /** Android Auto at 800x480 instead of 1280x720: less work for the phone, a softer picture. Off by default (owner). */
     val aaLight: Boolean = false,
+    /**
+     * Beta (owner 2026-12-07): Android Auto drawn narrower with our own strip on its right (speed, camera, music,
+     * radio), so nothing of ours is drawn over Android Auto. Off by default until tried in the car.
+     */
+    val aaSideStrip: Boolean = false,
+    /** Home screen style: 0 = the current one, 1 = Nayl (big map, a bar along the bottom). Beta. */
+    val dashStyle: Int = 0,
     val homeLat: Double? = null,
     val homeLng: Double? = null,
     val homeName: String = "",
@@ -125,7 +131,6 @@ object DashboardPrefs {
             putFloat("text_scale", n.textScale)
             putBoolean("yt_unlock", n.youtubeUnlock)
             putBoolean("radar", n.radarEnabled)
-            putInt("radar_lead", n.radarLeadMeters)
             putBoolean("radar_voice", n.radarVoice)
             putBoolean("radar_chime", n.radarChime)
             putBoolean("phone_mic_calls", n.phoneMicForCalls)
@@ -137,6 +142,8 @@ object DashboardPrefs {
             putBoolean("night_dim", n.nightDim)
             putInt("aa_dpi", n.aaDpi)
             putBoolean("aa_light", n.aaLight)
+            putBoolean("aa_side_strip", n.aaSideStrip)
+            putInt("dash_style", n.dashStyle)
             putString("home_name", n.homeName); putString("work_name", n.workName)
             putCoord("home_lat", n.homeLat); putCoord("home_lng", n.homeLng)
             putCoord("work_lat", n.workLat); putCoord("work_lng", n.workLng)
@@ -165,7 +172,6 @@ object DashboardPrefs {
         textScale = p.getFloat("text_scale", 1f).coerceIn(0.9f, 1.25f),
         youtubeUnlock = p.getBoolean("yt_unlock", false),
         radarEnabled = p.getBoolean("radar", true),
-        radarLeadMeters = p.getInt("radar_lead", 500),
         radarVoice = p.getBoolean("radar_voice", true),
         radarChime = p.getBoolean("radar_chime", true),
         phoneMicForCalls = p.getBoolean("phone_mic_calls", false),
@@ -177,6 +183,8 @@ object DashboardPrefs {
         nightDim = p.getBoolean("night_dim", true),
         aaDpi = p.getInt("aa_dpi", 240).coerceIn(160, 320),
         aaLight = p.getBoolean("aa_light", false),
+        aaSideStrip = p.getBoolean("aa_side_strip", false),
+        dashStyle = p.getInt("dash_style", 0).coerceIn(0, 1),
         homeLat = p.getString("home_lat", null)?.toDoubleOrNull(),
         homeLng = p.getString("home_lng", null)?.toDoubleOrNull(),
         homeName = p.getString("home_name", null).orEmpty(),
@@ -189,4 +197,10 @@ object DashboardPrefs {
         capsuleX = p.getFloat("radio_dot_x", CAPSULE_X).coerceIn(0f, 1f),
         capsuleY = p.getFloat("radio_dot_y", 0f).coerceIn(0f, 1f),
     )
+}
+
+/** The name of home style 1, in one place for every screen (owner 2026-12-08: «نايل (Nayl)»). */
+object HomeStyleName {
+    const val AR = "نايل"
+    const val EN = "Nayl"
 }

@@ -68,9 +68,13 @@ object Navigator {
     private var rerouteAt = 0L
     private var driveWanted = false
 
-    fun start(telemetryProvider: () -> TelemetryState, isArabic: () -> Boolean) {
+    /** App log (tag Nav): which routing server answered. */
+    private var log: (String) -> Unit = {}
+
+    fun start(telemetryProvider: () -> TelemetryState, isArabic: () -> Boolean, logLine: (String) -> Unit = {}) {
         telemetry = telemetryProvider
         arabic = isArabic
+        log = logLine
         main.post(tick)
     }
 
@@ -111,7 +115,7 @@ object Navigator {
 
     fun go() {
         val route = _state.value.route ?: return
-        tracker = NavTracker(route)
+        tracker = NavTracker(route, target ?: route.points.last())
         _state.value = _state.value.copy(phase = NavPhase.DRIVING, routes = emptyList())
         step()
     }
@@ -154,8 +158,9 @@ object Navigator {
         val lng = t.longitude ?: return
         val ar = arabic()
         val now = System.currentTimeMillis()
-        val u = tr.update(lat, lng, t.speedKmh, now)
+        val u = tr.update(lat, lng, t.speedKmh, now, t.bearingDeg.takeIf { t.speedKmh >= 5 })
         if (u.arrived) {
+            log("arrived: ${tr.arrivedHow}")
             RoadSafetyEngine.readAloud(if (ar) "لقد وصلت إلى وجهتك" else "You have arrived", ar)
             stop()
             return
@@ -176,7 +181,7 @@ object Navigator {
                 val route = routes.firstOrNull()
                 if (_state.value.phase != NavPhase.DRIVING) return@load
                 if (route != null) {
-                    tracker = NavTracker(route)
+                    tracker = NavTracker(route, target ?: route.points.last())
                     _state.value = _state.value.copy(route = route, rerouting = false, rerouteFailed = false)
                 } else {
                     _state.value = _state.value.copy(rerouteFailed = true)
@@ -190,6 +195,18 @@ object Navigator {
         val query = "driving/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true" +
             (if (alternatives) "&alternatives=3" else "") +
             (heading?.let { "&bearings=${(it % 360 + 360) % 360},60;&radiuses=40;unlimited" } ?: "")
+        // Owner 2026-12-07: routes took odd side streets and ignored traffic. With the driver's own TomTom key (the
+        // one for the traffic colours) TomTom routes first, with live traffic; OSRM is the backup.
+        val tomTomKey = dev.drivebridge.app.dashboard.DashboardPrefs.current.trafficKey.trim()
+        if (tomTomKey.isNotEmpty()) {
+            val url = "https://api.tomtom.com/routing/1/calculateRoute/$fromLat,$fromLng:$toLat,$toLng/json" +
+                "?key=$tomTomKey&traffic=true&routeType=fastest&travelMode=car&instructionsType=coded&routeRepresentation=polyline&sectionType=traffic" +
+                (if (alternatives) "&maxAlternatives=2" else "") +
+                (heading?.let { "&vehicleHeading=${(it % 360 + 360) % 360}" } ?: "")
+            runCatching { NavRoute.parseTomTom(JSONObject(http(url))).filter { it.points.size > 1 } }
+                .onFailure { log("TomTom routing failed (${it.message}), using OSRM") }
+                .getOrNull()?.takeIf { it.isNotEmpty() }?.let { log("route from TomTom with live traffic (${it.size})"); return it }
+        }
         // The public OSRM demo (router.project-osrm.org) is not for apps; FOSSGIS gives the same OSRM answer and heading support.
         val first = runCatching { NavRoute.parseOsrmAll(JSONObject(http("https://routing.openstreetmap.de/routed-car/route/v1/$query"))).ifEmpty { throw org.json.JSONException("No routes") } }
         first.getOrNull()?.let { return it }
@@ -205,7 +222,7 @@ object Navigator {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 10_000
-            setRequestProperty("User-Agent", "ProtonDirectDrive/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "Dashvia/${dev.drivebridge.app.BuildConfig.VERSION_NAME}")
             if (key != null) setRequestProperty("Authorization", key)
             if (body != null) {
                 requestMethod = "POST"

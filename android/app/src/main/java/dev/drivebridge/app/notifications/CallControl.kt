@@ -39,6 +39,13 @@ data class CarCall(
  * a phone call's voice onto the car's music connection.
  */
 object CallControl {
+    /** Log line: the buttons in the phone app's call notification (once per call). */
+    fun logButtons(context: Context, call: CarCall) {
+        val n = latest[call.key] ?: return
+        val log = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger ?: return
+        log.i("Call", "call notification buttons (${call.packageName}): ${NotificationSpeaker.buttons(context, n)}")
+    }
+
     private val answerWords = listOf("answer", "accept", "رد", "إجابة", "اجابة", "قبول", "الرد")
     private val hangUpWords = listOf("decline", "reject", "hang up", "end call", "end", "رفض", "إنهاء", "انهاء", "قطع")
     private val speakerWords = listOf("speaker", "مكبر", "سماعة")
@@ -63,6 +70,7 @@ object CallControl {
         }.getOrNull() else null
         val name = listOf(person, title, text).firstOrNull { !it.isNullOrBlank() } ?: return null
         val number = listOf(text, title).firstOrNull { it != name && it.count(Char::isDigit) >= 5 }.orEmpty()
+        latest[sbn.key] = n
         return CarCall(
             key = sbn.key, packageName = sbn.packageName, name = name, number = number,
             ringing = isRinging(x.getInt("android.callType", 0), x.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER), answer != null, audioMode),
@@ -85,6 +93,12 @@ object CallControl {
         else -> !timerRunning && (hasAnswer || callType == 0) // an answered call shows its running timer
         }
     }
+
+    /** The newest notification of each live call: its own views hold the Speaker button (see NotificationSpeaker). */
+    private val latest = java.util.concurrent.ConcurrentHashMap<String, Notification>()
+
+    /** Forget calls that are gone ([live] = keys still shown). */
+    fun keep(live: Set<String>) { latest.keys.retainAll(live) }
 
     @Suppress("DEPRECATION")
     private fun Bundle.intent(key: String): PendingIntent? = runCatching { getParcelable<PendingIntent>(key) }.getOrNull()
@@ -152,9 +166,22 @@ object CallControl {
         runCatching { a.isSpeakerphoneOn = on }
         if (speakerOn(context) == on) return true
         if (send(context, call.speaker)) return true // a toggle of its own: only when the others did nothing
-        // Android 12+ refuses both above for a SIM call (only the phone app may): press its button instead.
+        // Android 12+ refuses both above for a SIM call (only the phone app may). Press the Speaker button that the phone
+        // app put in its own call notification (no Accessibility: that one made InstaPay refuse to run, owner 2026-12-08).
         val log = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger
-        return dev.drivebridge.app.calls.SpeakerPressService.press(call.open) { log?.i("Call", it) }
+        val n = latest[call.key]
+        if (n != null && NotificationSpeaker.press(context, n) { log?.i("Call", it) }) return true
+        // The optional Accessibility switch (owner 2026-12-10): press Speaker on the phone's call screen.
+        if (dev.drivebridge.app.calls.CallPressService.pressSpeaker(call.open) { log?.i("Call", it) }) return true
+        // Last resort: the phone's call screen, where Speaker is one tap.
+        log?.i("Call", "speaker: phone refused the switch; opened its call screen = ${send(context, call.open)}")
+        return false
+    }
+
+    /** Car keypad during a call ("press 1"): false when the optional Accessibility switch is off. */
+    fun pressDigit(context: Context, call: CarCall, digit: Char): Boolean {
+        val log = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger
+        return dev.drivebridge.app.calls.CallPressService.pressDigit(digit, call.open) { log?.i("Call", it) }
     }
 
     /** The car's speakers for the call: the Shizuku test of 1.23 (car calls off, the app plays the caller). */

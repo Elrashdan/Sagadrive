@@ -77,6 +77,20 @@ class DashboardKeyboardController(
     @Volatile
     private var activeTarget: DashboardTextTarget? = null
 
+    /** Set by the dashboard: the mic in a search field speaks through it. */
+    var voiceHelper: VoiceDictationHelper? = null
+
+    /** Each attached field's target, so its mic can open it. */
+    private val editTargets = java.util.WeakHashMap<EditText, DashboardTextTarget>()
+
+    /**
+     * After Enter the keyboard went down and came straight back (owner 1.27.0): giving up focus can hand it back to
+     * the same field, and some pages focus their box again after a search. A focus within this time does not reopen
+     * it; a tap on the field still does.
+     */
+    private var closedTargetId: String? = null
+    private var closedAtMs = 0L
+
     @Volatile
     private var preferredLanguage: KeyboardLanguage = defaultLanguage
 
@@ -118,7 +132,23 @@ class DashboardKeyboardController(
         }
     }
 
+    /** Opened by a field getting focus (not a tap): skipped right after that field was closed by Enter. */
+    private fun openOnFocus(target: DashboardTextTarget) {
+        if (target.id == closedTargetId && System.currentTimeMillis() - closedAtMs < REOPEN_GUARD_MS) return
+        openForTarget(target)
+    }
+
+    /** The mic in a search field: opens that field and listens; what is said is searched at once. */
+    fun dictateInto(editText: EditText) {
+        val helper = voiceHelper ?: return
+        val target = editTargets[editText] ?: return
+        if (!editText.hasFocus()) editText.requestFocus()
+        openForTarget(target)
+        startVoiceDictation(helper, submitWhenDone = true)
+    }
+
     fun openForTarget(target: DashboardTextTarget) {
+        closedTargetId = null
         activeTarget = target
         val (initialText, initialCursor) = target.readTextAndCursor()
         _state.update { cur ->
@@ -258,6 +288,8 @@ class DashboardKeyboardController(
             preferredLanguage = next.language
             cur.copy(session = next)
         }
+        // Pressing AR/EN on purpose also picks the dictation language (remembered for every mic in the app).
+        voiceHelper?.rememberSpeechArabic(_state.value.session.language == KeyboardLanguage.AR)
     }
 
     fun toggleSymbolsPage() {
@@ -275,14 +307,21 @@ class DashboardKeyboardController(
         val text = _state.value.session.text
         val handled = target?.onSubmit(text) ?: true
         if (handled) {
+            closedTargetId = target?.id
+            closedAtMs = System.currentTimeMillis()
             hide()
         }
     }
 
-    fun startVoiceDictation(voiceHelper: VoiceDictationHelper) {
+    fun startVoiceDictation(voiceHelper: VoiceDictationHelper, submitWhenDone: Boolean = false) {
         val isArabic = _state.value.session.language == KeyboardLanguage.AR
         voiceHelper.startListening(
             arabicLocale = isArabic,
+            // Owner 2026-12-10: every search mic heard English while the app was in English, so Egyptian Arabic was
+            // not understood (only message replies worked). The keyboard opens in the app's language, which said
+            // nothing about the speech: now the remembered dictation language (Arabic first, English words still
+            // caught), changed only by pressing the AR/EN key on purpose.
+            speechArabic = null,
             onListeningChanged = { listening ->
                 _state.update { it.copy(isDictating = listening) }
             },
@@ -295,6 +334,7 @@ class DashboardKeyboardController(
                     s.safeCursor > 0 && !s.text[s.safeCursor - 1].isWhitespace()
                 }
                 commitText(if (prefixSpace) " $spoken" else spoken, bypassSpeedLock = true)
+                if (submitWhenDone && spoken.isNotBlank()) mainHandler.post { submitAction() }
             },
             onError = { err ->
                 _state.update { it.copy(isDictating = false, voicePartial = "", safetyToastMessage = err) }
@@ -378,10 +418,11 @@ class DashboardKeyboardController(
             imm?.hideSoftInputFromWindow(editText.windowToken, 0)
         }
 
+        editTargets[editText] = target
         editText.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
                 hideSystemIme()
-                openForTarget(target)
+                openOnFocus(target)
             } else if (activeTarget?.id == target.id) {
                 hide()
             }
@@ -493,7 +534,7 @@ class DashboardKeyboardController(
                 mainHandler.post { webView.evaluateJavascript(js, null) }
             }
         }
-        mainHandler.post { openForTarget(target) }
+        mainHandler.post { openOnFocus(target) }
     }
 
     internal fun blurWebViewElement(webView: WebView) {
@@ -502,6 +543,7 @@ class DashboardKeyboardController(
     }
 
     companion object {
+        private const val REOPEN_GUARD_MS = 1_500L
         const val JS_BRIDGE_NAME = "DriveBridgeKb"
 
         fun inferModeFromInputType(inputType: Int, imeOptions: Int): KeyboardInputMode {

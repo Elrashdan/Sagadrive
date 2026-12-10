@@ -69,14 +69,44 @@ class CarMediaPanel(
         orientation = HORIZONTAL
 
         // ---- Now playing
-        val np = LinearLayout(context).apply {
+        lateinit var art: FrameLayout
+        // A short screen (the Nayl bottom bar takes room, or large text): the cover shrinks, then goes, so the
+        // buttons at the bottom are never cut off (owner 2026-12-07).
+        val np = object : LinearLayout(context) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val full = kit.dp(112f)
+                art.visibility = View.VISIBLE
+                eq.visibility = View.VISIBLE
+                (art.layoutParams as LayoutParams).let { it.width = full; it.height = full }
+                super.onMeasure(widthSpec, heightSpec)
+                if (MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) return
+                var need = paddingTop + paddingBottom
+                for (i in 0 until childCount) {
+                    val c = getChildAt(i)
+                    if (c.visibility == View.GONE) continue
+                    val lp = c.layoutParams as LayoutParams
+                    if (lp.weight > 0f) continue
+                    need += c.measuredHeight + lp.topMargin + lp.bottomMargin
+                }
+                val over = need - MeasureSpec.getSize(heightSpec)
+                if (over <= 0) return
+                val size = full - over
+                if (size >= kit.dp(56f)) {
+                    (art.layoutParams as LayoutParams).let { it.width = size; it.height = size }
+                } else {
+                    art.visibility = View.GONE
+                    if (over - full > 0) eq.visibility = View.GONE
+                }
+                super.onMeasure(widthSpec, heightSpec)
+            }
+        }.apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(14f), kit.dp(18f), kit.dp(14f), kit.dp(14f))
         }
-        val art = FrameLayout(context).apply {
-            background = kit.rounded(Color.parseColor("#2C2C2E"), 22f)
+        art = FrameLayout(context).apply {
+            background = kit.rounded(Color.argb(46, 255, 255, 255), 22f)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             addView(glyph.apply { setColorFilter(Color.parseColor(Tokens.TEXT_3)) },
@@ -126,7 +156,7 @@ class CarMediaPanel(
         // ---- Stations
         val stations = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = kit.glassBg(this, 24f)
+            background = kit.glassBg(this, 28f, soft = true)
             setPadding(kit.dp(12f), kit.dp(12f), kit.dp(12f), 0)
         }
         sourceBar = kit.segmented(listOf(t("الهاتف", "Phone"), t("الراديو", "Radio")), { if (radio) 1 else 0 }) { i ->
@@ -145,11 +175,11 @@ class CarMediaPanel(
             inputType = InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             showSoftInputOnFocus = false
-            background = kit.rounded(Color.argb(40, 255, 255, 255), 21f)
+            background = kit.searchBg(this, 21f)
             setPadding(kit.dp(16f), 0, kit.dp(16f), 0)
         }
         keyboard.attachEditText(search, KeyboardInputMode.SEARCH, KeyboardActionKind.SEARCH, search.hint.toString()) { q -> runSearch(q) }
-        searchRow.addView(search, LayoutParams(0, kit.dp(42f), 1f))
+        searchRow.addView(kit.withMic(search, t("بحث صوتي", "Voice search"), 32f) { keyboard.dictateInto(search) }, LayoutParams(0, kit.dp(42f), 1f))
         searchRow.addView(kit.pill(t("+ رابط", "+ URL")) { askCustomUrl() }.apply {
             (layoutParams as LayoutParams).marginStart = kit.dp(8f)
         })
@@ -262,7 +292,7 @@ class CarMediaPanel(
         background = if (playing) kit.rounded(Color.argb(60, 255, 255, 255), 16f, kit.accent) else kit.rounded(Color.argb(26, 255, 255, 255), 16f)
         val img = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = kit.rounded(Color.parseColor("#2C2C2E"), 10f)
+            background = kit.rounded(Color.argb(46, 255, 255, 255), 10f)
             clipToOutline = true
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         }

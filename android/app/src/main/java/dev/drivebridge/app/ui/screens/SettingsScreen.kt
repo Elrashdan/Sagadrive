@@ -161,6 +161,22 @@ fun SettingsScreen(
             NavRow(Icons.Rounded.Notifications, t("قراءة الإشعارات", "Notification access"),
                 if (notificationAccessGranted) t("مفعّلة", "On") else t("متوقفة: اضغط للتفعيل", "Off: tap to turn on"),
                 valueColor = if (notificationAccessGranted) Glass.Ok else Glass.Warn, onClick = onOpenNotificationAccessSettings)
+            // WhatsApp voice notes play in the car: the driver points the phone's own folder picker at them once (no storage permission).
+            val vctx = androidx.compose.ui.platform.LocalContext.current
+            var voiceFolder by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(dev.drivebridge.app.notifications.VoiceNotes.folder(vctx)) }
+            // Snapshot tests have no activity to open the picker from: no row there.
+            if (androidx.activity.compose.LocalActivityResultRegistryOwner.current != null) {
+            val pickVoice = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+                if (uri != null) { dev.drivebridge.app.notifications.VoiceNotes.remember(vctx, uri); voiceFolder = dev.drivebridge.app.notifications.VoiceNotes.folder(vctx) }
+            }
+            NavRow(Icons.Rounded.Notifications, t("رسائل واتساب الصوتية", "WhatsApp voice messages"),
+                if (voiceFolder != null) t("تُشغَّل في السيارة: اضغط للإيقاف", "Played in the car: tap to stop")
+                else t("اضغط واختر مجلد «WhatsApp Voice Notes» ثم «استخدام هذا المجلد»", "Tap, pick «WhatsApp Voice Notes», then «Use this folder»"),
+                valueColor = if (voiceFolder != null) Glass.Ok else Glass.Muted) {
+                if (voiceFolder != null) { dev.drivebridge.app.notifications.VoiceNotes.forget(vctx); voiceFolder = null }
+                else runCatching { pickVoice.launch(dev.drivebridge.app.notifications.VoiceNotes.START) }
+            }
+            }
             ToggleRow(t("إخفاء رموز التحقق", "Hide verification codes"), t("عدم إظهار رموز التحقق على شاشة السيارة", "Don't show OTP codes on the car screen"),
                 settings.hideSensitiveOtpNotifications) { v -> onUpdateSettings { it.copy(hideSensitiveOtpNotifications = v) } }
             QuickReplies(ar, if (ar) settings.customQuickRepliesAr else settings.customQuickRepliesEn) { list ->
@@ -256,17 +272,21 @@ fun SettingsScreen(
                 if (v && !runCatching { rikka.shizuku.Shizuku.pingBinder() }.getOrDefault(false))
                     android.widget.Toast.makeText(ctx, t("Shizuku غير مشغّل: افتحه واضغط تشغيل قبل المكالمة", "Shizuku is not running: start it before the call"), android.widget.Toast.LENGTH_LONG).show()
             }
+            // Owner 2026-12-10: optional, off by default. Play rule: say what the Accessibility service does before sending
+            // the driver to turn it on. Off = the service turns itself off (no trip to Settings).
+            val pressOn by dev.drivebridge.app.calls.CallPressService.enabled.collectAsState()
+            var disclose by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+            ToggleRow(
+                AccessibilityDisclosure.title(ar),
+                t("سبيكر الهاتف ولوحة الأرقام من شاشة السيارة أثناء المكالمة. بعض تطبيقات البنوك (InstaPay) لا تعمل وهو مفعّل.",
+                    "Phone speaker and keypad from the car screen during a call. Some banking apps (InstaPay) do not run while it is on."),
+                pressOn,
+            ) { v -> if (v) disclose = true else dev.drivebridge.app.calls.CallPressService.turnOff() }
+            if (disclose) AccessibilityDisclosureDialog(ar, onAgree = { disclose = false; AccessibilityDisclosure.openSettings(ctx) }, onDismiss = { disclose = false })
             Spacer(Modifier.height(6.dp))
             ButtonRow {
                 GhostButton(t("السماح بالمكالمات", "Allow calls"), Modifier.weight(1f)) { onAllowCalls() }
                 GhostButton(t("إعدادات البلوتوث", "Bluetooth settings"), Modifier.weight(1f)) { CallsGuide.openBluetooth(ctx) }
-            }
-            Spacer(Modifier.height(6.dp))
-            // Owner 2026-12-03: Android refuses the phone speaker to other apps; this presses the call screen's button.
-            ButtonRow {
-                GhostButton(t("زر سبيكر المكالمة (إمكانية الوصول)", "Call speaker button (Accessibility)"), Modifier.weight(1f)) {
-                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
             }
         }
 

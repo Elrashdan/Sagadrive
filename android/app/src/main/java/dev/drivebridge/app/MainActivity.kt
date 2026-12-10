@@ -330,11 +330,14 @@ private fun DriveBridgeRoot(
         Configuration(baseConfig).apply { setLocale(Locale(if (isArabic) "ar" else "en")) }
     }
     val localizedContext = remember(localizedConfig) { baseContext.createConfigurationContext(localizedConfig) }
+    // The localized context is not the activity, so pickers (folder picker) would find no owner: pass the activity's on.
+    val resultOwner = androidx.activity.compose.LocalActivityResultRegistryOwner.current
 
     CompositionLocalProvider(
         LocalLayoutDirection provides layoutDir,
         LocalContext provides localizedContext,
         LocalConfiguration provides localizedConfig,
+        *listOfNotNull(resultOwner?.let { androidx.activity.compose.LocalActivityResultRegistryOwner provides it }).toTypedArray(),
     ) {
         val tab = when (currentScreen) {
             Screen.HOME -> dev.drivebridge.app.ui.screens.PhoneTab.HOME

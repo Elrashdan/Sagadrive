@@ -26,12 +26,15 @@ object DashboardWallpaper {
     private const val PREFS = "dashboard_wallpaper"
     private const val KEY = "choice"
     const val CUSTOM = "custom"
+    /** The owner's 1.27.0 drawing: blue and violet waves with a teal band. Earlier choices stay as they were. */
+    const val DEFAULT = "waves"
     const val CUSTOM_FILE = "dashboard_wallpaper.jpg"
 
     data class BuiltIn(val id: String, val nameAr: String, val nameEn: String)
 
     val builtIns = listOf(
-        BuiltIn("night", "ليل بروتون", "Proton Night"),
+        BuiltIn("waves", "موجات", "Waves"),
+        BuiltIn("night", "ليل", "Night"),
         BuiltIn("dusk", "غروب", "Dusk"),
         BuiltIn("graphite", "جرافيت", "Graphite"),
         BuiltIn("aurora", "شفق", "Aurora"),
@@ -42,7 +45,7 @@ object DashboardWallpaper {
     )
 
     fun choice(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "night") ?: "night"
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, DEFAULT) ?: DEFAULT
 
     fun setChoice(context: Context, id: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, id).apply()
@@ -79,6 +82,10 @@ object DashboardWallpaper {
         }
         if (id == "carbon") {
             drawCarbon(c, w, h)
+            return bmp
+        }
+        if (id == "waves") {
+            drawWaves(c, w, h)
             return bmp
         }
         val (base, blobs) = when (id) {
@@ -142,6 +149,32 @@ object DashboardWallpaper {
         val v = Paint(Paint.ANTI_ALIAS_FLAG)
         v.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), Color.argb(40, 255, 255, 255), Color.argb(160, 0, 0, 0), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), v)
+    }
+
+    /** Deep blue base, soft light from the top left, then three wide waves: violet, blue, teal. */
+    private fun drawWaves(c: Canvas, w: Int, h: Int) {
+        val fw = w.toFloat()
+        val fh = h.toFloat()
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(0f, 0f, fw, fh, intArrayOf(Color.parseColor("#1B2A8C"), Color.parseColor("#1A1F6E"), Color.parseColor("#0E2A5E")), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, fw, fh, p)
+        // One wave: a band whose top edge is a smooth S-curve across the screen, filled down to the bottom.
+        fun wave(y0: Float, y1: Float, y2: Float, y3: Float, top: String, bottom: String) {
+            val path = android.graphics.Path().apply {
+                moveTo(0f, y0 * fh)
+                cubicTo(fw * 0.3f, y1 * fh, fw * 0.6f, y2 * fh, fw, y3 * fh)
+                lineTo(fw, fh)
+                lineTo(0f, fh)
+                close()
+            }
+            p.shader = LinearGradient(0f, minOf(y0, y1, y2, y3) * fh, 0f, fh, Color.parseColor(top), Color.parseColor(bottom), Shader.TileMode.CLAMP)
+            c.drawPath(path, p)
+        }
+        wave(0.30f, 0.05f, 0.55f, 0.10f, "#C05A4FD6", "#C0233A9E")
+        wave(0.62f, 0.38f, 0.82f, 0.30f, "#D02D6FD0", "#D0163A86")
+        wave(0.85f, 0.62f, 0.95f, 0.55f, "#D01FA3A8", "#D0105E7A")
+        p.shader = RadialGradient(fw * 0.15f, fh * 0.1f, fw * 0.6f, Color.argb(70, 160, 170, 255), Color.argb(0, 160, 170, 255), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, fw, fh, p)
     }
 
     private data class Blob(val x: Float, val y: Float, val r: Float, val color: String)
@@ -216,7 +249,7 @@ class GlassSource {
 }
 
 /**
- * "Liquid glass" background for any view: the blurred wallpaper slice behind the view, a dark
+ * background for any view: the blurred wallpaper slice behind the view, a dark
  * tint for legibility, a soft top highlight, and a thin bright rim.
  */
 class GlassDrawable(

@@ -213,7 +213,43 @@ class DriveNotificationListenerService : NotificationListenerService() {
     }
 
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+
+    private val onPhoneState: (PhoneCallState.State) -> Unit = { s ->
+        (application as? DriveBridgeApp)?.logger?.i("Call", "phone call state: $s")
+        refreshActiveNotifications()
+    }
     private var lastCallLog: String? = null
+    private var phonePermissionLogged = false
+    private var ringingKey: String? = null
+
+    /**
+     * The owner's way of driving: car call Bluetooth off (with it on the head unit takes the whole screen for its own
+     * call page, hiding the map and Android Auto), the caller heard on the phone's speaker. So once a phone call is
+     * answered while the car is linked and the car offers no call device, the speaker goes on by itself.
+     */
+    private fun autoSpeaker(call: CarCall?) {
+        // Owner 2026-12-09 (items 20, 22): every call, answered here, on the phone, or dialled from the phone, once per call.
+        // Samsung posts every call under the same notification key: forget it when the call ends, or only the first
+        // call of the run got the speaker (owner round 4 log: 22:04 and 22:05, no "answered while linked" line).
+        if (call == null) { ringingKey = null; return }
+        if (call.ringing) return
+        if (ringingKey == call.key) return
+        ringingKey = call.key
+        if (!dev.drivebridge.app.safety.CarAudioKeepAlive.running || CallControl.carSpeakerOn()) return
+        val log = (application as? DriveBridgeApp)?.logger
+        // The phone sets up the call's sound just after the answer; switching earlier is undone.
+        // Owner 2026-12-10 (1.33.8 log 15:08:57): deciding from the devices the phone COULD use said "car call
+        // Bluetooth is on" while the call sound sat on the earpiece (calls were not connected to the car; a watch or a
+        // passing device in that list was enough). Now: where the call sound really is, once it has been set up.
+        android.os.Handler(mainLooper).postDelayed({
+            runCatching { CallControl.logButtons(this, call) }
+            val dev = if (Build.VERSION.SDK_INT >= 31) audio?.communicationDevice else null
+            val onBluetooth = dev != null && (dev.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                dev.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+            if (onBluetooth) log?.i("Call", "answered: call sound is on Bluetooth ${dev?.productName}, speaker left alone")
+            else log?.i("Call", "answered while linked: phone speaker on = ${CallControl.setSpeaker(this, call, true)} (call sound was on ${dev?.productName ?: "-"} type ${dev?.type ?: "-"})")
+        }, 1200)
+    }
 
     /** Ringing → answered often changes no notification; the phone's sound mode does. */
     private val modeListener by lazy {
@@ -273,6 +309,7 @@ class DriveNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        PhoneCallState.stop(this)
         NotificationBridge.detachService(this)
         serviceScope.cancel()
         super.onDestroy()
@@ -285,15 +322,38 @@ class DriveNotificationListenerService : NotificationListenerService() {
         var headsUp: CarNotification? = null
 
         val mode = audio?.mode ?: AudioManager.MODE_NORMAL
-        val calls = raw.mapNotNull { sbn -> CallControl.read(sbn, resolveAppIcon(sbn.packageName), mode) }
+        // Started here too: the permission may be granted after the listener connected.
+        PhoneCallState.start(this, mainExecutor, onPhoneState)
+        val phone = PhoneCallState.state
+        val calls = raw.mapNotNull { sbn -> CallControl.read(sbn, resolveAppIcon(sbn.packageName), mode) }.map { c ->
+            // A SIM call: the phone's call state wins over the notification and the sound mode.
+            if (CallControl.isPhoneCall(this, c)) when (phone) {
+                PhoneCallState.State.RINGING -> c.copy(ringing = true)
+                PhoneCallState.State.TALKING -> c.copy(ringing = false)
+                // No call state (permission not given, or not reported yet): Samsung keeps the sound mode normal while a
+                // SIM call rings and switches to "in call" once it is answered (owner log 2026-12-08 18:57:56 → 18:58:17,
+                // no Answer button because ringing=false). A live SIM call in normal mode is ringing.
+                else -> when (mode) {
+                    AudioManager.MODE_NORMAL, AudioManager.MODE_RINGTONE -> c.copy(ringing = true)
+                    AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION -> c.copy(ringing = false)
+                    else -> c
+                }
+            } else c
+        }
+        if (calls.isNotEmpty() && phone == PhoneCallState.State.UNKNOWN && !PhoneCallState.allowed(this) && !phonePermissionLogged) {
+            phonePermissionLogged = true
+            (application as? DriveBridgeApp)?.logger?.w("Call", "phone call state not readable: READ_PHONE_STATE not granted; ringing is guessed from the sound mode")
+        }
         val call = calls.firstOrNull { it.ringing } ?: calls.firstOrNull()
         // Which buttons the call notification really carries (owner 2026-12-03: Samsung shows Speaker once expanded).
         val buttons = call?.let { c -> raw.firstOrNull { it.key == c.key }?.notification?.actions?.joinToString(",") { a -> a.title?.toString().orEmpty() } }
-        val seen = call?.let { "${it.packageName} ringing=${it.ringing} mode=$mode buttons=[$buttons] speaker=${it.speaker != null}" }
+        val seen = call?.let { "${it.packageName} ringing=${it.ringing} phone=$phone mode=$mode buttons=[$buttons] speaker=${it.speaker != null}" }
         if (seen != lastCallLog) {
             lastCallLog = seen
             (application as? DriveBridgeApp)?.logger?.i("Call", seen ?: "no call")
         }
+        CallControl.keep(calls.map { it.key }.toSet())
+        autoSpeaker(call)
         NotificationBridge.publishCall(call)
 
         raw.sortedByDescending { it.postTime }.forEach { sbn ->

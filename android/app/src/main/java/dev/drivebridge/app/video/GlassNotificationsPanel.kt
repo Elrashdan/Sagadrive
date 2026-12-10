@@ -20,7 +20,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * iOS-style "liquid glass" notification centre: grouped by app, translucent layered cards with a
+ * drawn notification centre: grouped by app, translucent layered cards with a
  * specular rim, swipe to dismiss, and "Read aloud" for hands-free listening while driving.
  */
 @SuppressLint("ViewConstructor")
@@ -106,7 +106,7 @@ class GlassNotificationsPanel(
         empty.removeAllViews()
         // Frosted glass badge holding the icon, centred in the panel.
         val badge = FrameLayout(context).apply {
-            background = kit.glassBg(this, 40f, strong = true)
+            background = kit.glassBg(this, 40f, soft = true)
             addView(ImageView(context).apply {
                 setImageResource(icon)
                 setColorFilter(Color.parseColor(Tokens.TEXT_2))
@@ -122,7 +122,7 @@ class GlassNotificationsPanel(
         val sheen = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(36, 255, 255, 255), Color.argb(13, 255, 255, 255))).apply {
             cornerRadius = kit.dpF(20f)
         }
-        return LayerDrawable(arrayOf(kit.glassBg(host, 20f), sheen))
+        return LayerDrawable(arrayOf(kit.glassBg(host, 28f, soft = true), sheen))
     }
 
     private fun card(n: CarNotification, quickReplies: List<String>, fmt: SimpleDateFormat): View {
@@ -150,7 +150,7 @@ class GlassNotificationsPanel(
 
         val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         actions.addView(action(R.drawable.ic_pd_speaker, t("قراءة صوتية", "Read aloud"), true) {
-            RoadSafetyEngine.readAloud(dev.drivebridge.app.notifications.MessageSpeech.spoken(n.sender, n.message, RoadSafetyEngine.isArabic(n.message)))
+            dev.drivebridge.app.notifications.MessageAudio.play(context, n)
         })
         if (n.canDirectReply) {
             actions.addView(action(R.drawable.ic_pd_mic, t("رد صوتي", "Voice"), false) { onVoiceReply(n) })

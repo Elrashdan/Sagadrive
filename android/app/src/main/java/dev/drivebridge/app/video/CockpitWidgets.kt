@@ -32,8 +32,14 @@ enum class PoiKind(val labelAr: String, val labelEn: String, val osmTag: String,
     CAFE("مقهى", "Café", "amenity:cafe", "#F59E0B", "مقهى", "Café", R.drawable.ic_pd_cafe),
 }
 
-/** [kind] is null for a searched place; [area] = street / district, for telling namesakes apart. */
-data class Poi(val name: String, val lat: Double, val lng: Double, val kind: PoiKind?, val area: String = "")
+/**
+ * [kind] is null for a searched place; [area] = street / district, for telling namesakes apart; [type] = Photon's
+ * result type (house, street, locality, district, city, ...; "" when unknown).
+ */
+data class Poi(val name: String, val lat: Double, val lng: Double, val kind: PoiKind?, val area: String = "", val type: String = "") {
+    /** A street or an area, not a point: its coordinates are only somewhere inside it (owner 2026-12-09). */
+    val roughly: Boolean get() = type in setOf("street", "locality", "district", "city", "county", "state", "country")
+}
 
 /** Round road-sign style speed-limit badge (red ring, white face); shows "--" when unknown. */
 class SpeedLimitBadgeView(context: Context) : View(context) {
@@ -83,8 +89,9 @@ class SpeedLimitBadgeView(context: Context) : View(context) {
             ring.pathEffect = null
         }
         canvas.drawCircle(cx, cy, r * 0.76f, face)
-        val label = limitKmh?.toString() ?: "--"
-        text.textSize = r * if (label.length >= 3) 0.62f else 0.78f
+        // Owner 2026-12-09: an estimate must look like one (dashed ring and a leading tilde), unknown is a dash.
+        val label = limitKmh?.let { if (estimated) "~$it" else "$it" } ?: "–"
+        text.textSize = r * when { label.length >= 4 -> 0.5f; label.length == 3 -> 0.62f; else -> 0.78f }
         canvas.drawText(label, cx, cy + text.textSize * 0.36f, text)
     }
 }

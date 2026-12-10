@@ -142,7 +142,7 @@ fun ConnectionHeroCard(isArabic: Boolean, snapshot: ConnectionSnapshot) {
     GlassCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(snapshot.connectedCarName.ifBlank { "Proton Saga" }, color = Glass.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(snapshot.connectedCarName.ifBlank { t("سيارتك", "Your car") }, color = Glass.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(t("شاشة \u2066${snapshot.carWidth}×${snapshot.carHeight}\u2069", "Screen ${snapshot.carWidth}×${snapshot.carHeight}"), color = Glass.Muted, fontSize = 13.sp)
             }
             // FPS / bitrate pill: numbers are always LTR.
@@ -196,6 +196,8 @@ fun CompanionSections(
 private fun PlacesSection(isArabic: Boolean) {
     SectionTitle(if (isArabic) "الأماكن المحفوظة" else "Saved places")
     PlacesCard(isArabic)
+    SectionTitle(if (isArabic) "أماكن مميزة" else "Favourite places")
+    FavoritesCard(isArabic)
     SectionTitle(if (isArabic) "حالة المرور" else "Traffic")
     TrafficCard(isArabic)
 }
@@ -244,15 +246,13 @@ private fun SafetySection(isArabic: Boolean) {
             DashboardPrefs.update { it.copy(radarEnabled = v) }
         }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(t("التنبيه قبل الرادار بـ", "Warn me at"), color = Glass.Text, fontSize = 15.sp)
-            Spacer(Modifier.height(8.dp))
-            Segmented(listOf(300, 500, 800).map { "$it ${t("م", "m")}" }, listOf(300, 500, 800).indexOr(prefs.radarLeadMeters, 1)) { i ->
-                DashboardPrefs.update { it.copy(radarLeadMeters = listOf(300, 500, 800)[i]) }
-            }
+            Text(t("مسافة التنبيه", "Warning distance"), color = Glass.Text, fontSize = 15.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(t("المسافة تتبع سرعتك: 6 أمتار لكل كم/س (من 300 إلى 1200 م)، تنبيه واحد لكل كاميرا", "The distance follows your speed: 6 m per km/h (300 to 1,200 m), one warning per camera"), color = Glass.Muted, fontSize = 13.sp)
         }
         ToggleRow(t("تحذير منطوق", "Spoken warning"), null, prefs.radarVoice) { v -> DashboardPrefs.update { it.copy(radarVoice = v) } }
         ToggleRow(t("نغمة الاقتراب", "Approach beeps"), t("نغمة خفيفة قرب الرادار فقط، تعلو كلما اقتربت", "Soft beeps near the camera only, louder as you get closer"), prefs.radarChime) { v -> DashboardPrefs.update { it.copy(radarChime = v) } }
-        ToggleRow(t("جرس التنبيهات", "Alert bell"), t("جرس خفيف مع الرسائل والرادار وتجاوز السرعة", "A soft bell with messages, cameras and over-speed"), prefs.alertBell) { v ->
+        ToggleRow(t("أصوات التنبيه", "Alert sounds"), t("صوت مختلف لكل تنبيه: جرس للرسائل، صفارة خفيفة للرادار، نغمتان لتجاوز السرعة", "A different sound for each: a bell for messages, a soft siren for cameras, two beeps for over the limit"), prefs.alertBell) { v ->
             DashboardPrefs.update { it.copy(alertBell = v) }
             dev.drivebridge.app.safety.AlertBell.ring()
         }
@@ -435,6 +435,147 @@ internal fun PlacesCard(isArabic: Boolean, startOpen: Boolean? = null) {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Places besides Home and Work (owner 2026-12-10): added by name, a Google Maps link, coordinates or where I am, or
+ * imported from a file Google exports (Takeout: "Saved Places.json", or a saved list's .csv). In the car they show
+ * under the map search bar and are found first by name or by voice.
+ */
+@Composable
+internal fun FavoritesCard(isArabic: Boolean) {
+    fun t(ar: String, en: String) = if (isArabic) ar else en
+    val favs by dev.drivebridge.app.dashboard.FavoritePlaces.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var adding by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<dev.drivebridge.app.video.Poi>>(emptyList()) }
+    var note by remember { mutableStateOf("") }
+    var showAll by remember { mutableStateOf(false) }
+
+    fun here() = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.telemetryRepository?.state?.value
+    fun save(lat: Double, lng: Double, found: String) {
+        val name = label.trim().ifBlank { found }.ifBlank { "%.5f, %.5f".format(java.util.Locale.US, lat, lng) }
+        dev.drivebridge.app.dashboard.FavoritePlaces.add(listOf(dev.drivebridge.app.dashboard.FavoritePlace(name, lat, lng)))
+        adding = false; query = ""; label = ""; hits = emptyList(); note = t("حُفظ «$name»", "Saved \"$name\"")
+    }
+    fun search() {
+        val text = query.trim()
+        if (text.isEmpty()) return
+        note = t("جارٍ البحث…", "Searching…")
+        hits = emptyList()
+        scope.launch {
+            val h = here()
+            val found = withContext(Dispatchers.IO) { runCatching { dev.drivebridge.app.nav.Places.find(text, h?.latitude ?: 30.05, h?.longitude ?: 31.24) } }
+            hits = found.getOrDefault(emptyList())
+            note = when {
+                found.isFailure -> t("تعذر البحث، تحقق من الإنترنت", "Search failed, check the internet")
+                hits.isEmpty() -> t("لم يُعثر على المكان. الصق رابطًا من خرائط جوجل", "Not found. Paste a Google Maps link")
+                else -> t("اختر المكان الصحيح", "Pick the right place")
+            }
+        }
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    fun useHere() {
+        note = t("جارٍ تحديد موقعك…", "Finding you…")
+        runCatching {
+            com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context)
+                .getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { l -> if (l == null) note = t("تعذر تحديد الموقع، جرّب في مكان مفتوح", "No location, try in the open") else save(l.latitude, l.longitude, "") }
+                .addOnFailureListener { note = t("تعذر تحديد الموقع", "No location") }
+        }.onFailure { note = t("تعذر تحديد الموقع", "No location") }
+    }
+    fun importFile(uri: android.net.Uri) {
+        note = t("جارٍ قراءة الملف…", "Reading the file…")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+                    val items = dev.drivebridge.app.dashboard.FavoritePlaces.parseExport(text)
+                    val h = here()
+                    var missing = 0
+                    // Google's list files often name the place without saying where: look the name (or link) up.
+                    val places = items.take(dev.drivebridge.app.dashboard.FavoritePlaces.MAX).mapNotNull { i ->
+                        if (i.lat != null && i.lng != null) return@mapNotNull dev.drivebridge.app.dashboard.FavoritePlace(i.name, i.lat, i.lng, i.note)
+                        val hit = runCatching { dev.drivebridge.app.nav.Places.find(i.link.ifBlank { i.name }, h?.latitude ?: 30.05, h?.longitude ?: 31.24).firstOrNull() }.getOrNull()
+                            ?: runCatching { dev.drivebridge.app.nav.Places.find(i.name, h?.latitude ?: 30.05, h?.longitude ?: 31.24).firstOrNull() }.getOrNull()
+                        if (hit == null) { missing++; null } else dev.drivebridge.app.dashboard.FavoritePlace(i.name, hit.lat, hit.lng, i.note)
+                    }
+                    Triple(items.size, dev.drivebridge.app.dashboard.FavoritePlaces.add(places), missing)
+                }
+            }
+            note = result.fold({ (read, added, missing) ->
+                when {
+                    read == 0 -> t("لم أجد أماكن في هذا الملف. اختر «Saved Places.json» أو ملف قائمة ‎.csv‎ من Google Takeout", "No places in this file. Pick «Saved Places.json» or a list's .csv from Google Takeout")
+                    else -> t("أُضيف $added مكانًا من $read", "Added $added of $read places") +
+                        (if (missing > 0) t("، وتعذر تحديد موقع $missing", ", $missing could not be located") else "")
+                }
+            }, { t("تعذرت قراءة الملف", "Could not read the file") })
+        }
+    }
+
+    GlassCard(padding = 6.dp) {
+        if (favs.isEmpty() && !adding) Text(
+            t("لا توجد أماكن بعد. أضف مكانًا، أو استورد أماكنك المحفوظة من جوجل.", "No places yet. Add one, or import your saved places from Google."),
+            color = Glass.Muted, fontSize = 13.sp, modifier = Modifier.padding(12.dp),
+        )
+        (if (showAll) favs else favs.take(8)).forEach { f ->
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(androidx.compose.ui.res.painterResource(dev.drivebridge.app.R.drawable.ic_pd_star_filled), null, tint = Glass.Text, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                    Text(f.name, color = Glass.Text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (f.note.isNotBlank()) Text(f.note, color = Glass.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { dev.drivebridge.app.dashboard.FavoritePlaces.remove(f) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, t("حذف ${f.name}", "Remove ${f.name}"), tint = Glass.Muted)
+                }
+            }
+        }
+        if (favs.size > 8) GhostButton(if (showAll) t("عرض أقل", "Show fewer") else t("عرض الكل (${favs.size})", "Show all (${favs.size})"), Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { showAll = !showAll }
+        Column(Modifier.padding(12.dp)) {
+            if (adding) {
+                SearchField(label, t("الاسم الذي يظهر (اختياري)", "Name to show (optional)"), { label = it }) {}
+                Spacer(Modifier.height(8.dp))
+                SearchField(query, t("اسم المكان أو رابط خرائط جوجل", "Place name or Google Maps link"), { query = it }) { search() }
+                Spacer(Modifier.height(8.dp))
+                ButtonRow {
+                    GhostButton(t("بحث", "Search"), Modifier.weight(1f)) { search() }
+                    GhostButton(t("موقعي الحالي", "Where I am"), Modifier.weight(1f)) { useHere() }
+                    GhostButton(t("إلغاء", "Cancel"), Modifier.weight(1f)) { adding = false; hits = emptyList(); note = "" }
+                }
+                hits.forEach { p ->
+                    Column(Modifier.fillMaxWidth().clickable { save(p.lat, p.lng, listOf(p.name, p.area).filter { it.isNotBlank() }.joinToString("، ")) }.padding(vertical = 10.dp)) {
+                        Text(p.name, color = Glass.Text, fontSize = 15.sp)
+                        if (p.area.isNotBlank()) Text(p.area, color = Glass.Muted, fontSize = 13.sp)
+                    }
+                }
+            } else {
+                // Snapshot tests have no activity to open the file picker from.
+                val canPick = androidx.activity.compose.LocalActivityResultRegistryOwner.current != null
+                ButtonRow {
+                    GhostButton(t("إضافة مكان", "Add a place"), Modifier.weight(1f)) { adding = true; note = "" }
+                    if (canPick) {
+                        val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) importFile(uri) }
+                        GhostButton(t("استيراد من جوجل", "Import from Google"), Modifier.weight(1f)) {
+                            runCatching { pick.launch(arrayOf("application/json", "application/geo+json", "text/csv", "text/comma-separated-values", "text/plain", "application/octet-stream")) }
+                        }
+                    }
+                }
+                if (canPick) Text(
+                    t("من takeout.google.com اختر «Maps (your places)» أو «Saved»، نزّل الملف وفك ضغطه، ثم اختر «Saved Places.json» أو ملف القائمة ‎.csv‎.",
+                        "On takeout.google.com pick «Maps (your places)» or «Saved», download and unzip, then pick «Saved Places.json» or a list's .csv."),
+                    color = Glass.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
+                )
+                if (canPick) GhostButton(t("افتح Google Takeout", "Open Google Takeout"), Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://takeout.google.com/"))) }
+                }
+            }
+            if (note.isNotBlank()) Text(note, color = Glass.Text, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

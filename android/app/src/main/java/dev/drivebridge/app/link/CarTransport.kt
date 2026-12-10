@@ -96,6 +96,11 @@ class UsbAccessoryTransport(
         detachedAtMs = null
         opened = true
         logger.i("UsbAccessoryTransport", "Opened USB accessory: ${accessory.manufacturer} / ${accessory.model}")
+        logger.i(
+            "UsbAccessoryTransport",
+            "Accessory details: version=${accessory.version} description=${accessory.description} uri=${accessory.uri} " +
+                "serialId=${runCatching { accessory.serial }.getOrNull()?.let { s -> java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(4).joinToString("") { b -> "%02x".format(b) } } ?: "none"}",
+        )
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {

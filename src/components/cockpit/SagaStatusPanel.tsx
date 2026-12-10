@@ -457,7 +457,7 @@ export const SagaStatusPanel: React.FC<SagaStatusPanelProps> = ({
         </div>
       </div>
 
-      {/* Main Screen Liquid Glass Quick-Launch Strip with Prominent Large Android Auto Logo */}
+      {/* Main Screen Quick-Launch Strip with Prominent Large Android Auto Logo */}
       <div className="pt-1.5 flex items-stretch gap-1.5 shrink-0">
         {/* Featured Larger Android Auto Switch Tile */}
         <button

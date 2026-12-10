@@ -75,7 +75,7 @@ object SetupChecks {
     }
 
     /** For the phone screen on the dashboard; the rest of the app works without them. */
-    val phonePermissions = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
+    val phonePermissions = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS)
 
     fun permissionsGranted(context: Context): Boolean = runtimePermissions().all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
@@ -101,11 +101,11 @@ object SetupChecks {
 /** How to keep the dashboard on screen during a call; shown in the wizard and in Settings. */
 object CallsGuide {
     fun text(arabic: Boolean): String = if (arabic) {
-        "حتى لا تفتح شاشة السيارة صفحة المكالمات الخاصة بها: افتح إعدادات البلوتوث في الهاتف، ثم إعدادات شاشة السيارة (Proton)، " +
+        "حتى لا تفتح شاشة السيارة صفحة المكالمات الخاصة بها: افتح إعدادات البلوتوث في الهاتف، ثم إعدادات شاشة السيارة، " +
             "وأوقف «المكالمات» واترك «الصوت» مفعّلًا. بعدها تظهر المكالمة على لوحة القيادة مع زرَّي الرد والرفض.\n" +
             "عند إيقاف المكالمات يخرج صوت المكالمة من الهاتف (سماعته أو مكبر الصوت)، لأن أندرويد لا يسمح لأي تطبيق بنقل صوت المكالمة إلى سماعات السيارة عبر قناة الموسيقى."
     } else {
-        "To stop the car screen from opening its own call page: in the phone's Bluetooth settings open the car (Proton), turn off Calls and leave Audio on. " +
+        "To stop the car screen from opening its own call page: in the phone's Bluetooth settings open the car, turn off Calls and leave Audio on. " +
             "Calls then appear on the dashboard with Answer and Decline.\n" +
             "With Calls off, the voice comes from the phone (earpiece or speaker): Android does not let any app send a call's voice to the car's music channel."
     }
@@ -278,8 +278,8 @@ fun SetupWizardScreen(
             done = notifOk,
             title = t("قراءة الإشعارات", "Notification access"),
             hint = t(
-                "لعرض رسائل واتساب والتحكم في سبوتيفاي ويوتيوب. فعّل Proton : Direct Drive من القائمة.",
-                "Shows WhatsApp messages and controls Spotify/YouTube. Turn on Proton : Direct Drive in the list.",
+                "لعرض رسائل واتساب والتحكم في سبوتيفاي ويوتيوب. فعّل Dashvia من القائمة.",
+                "Shows WhatsApp messages and controls Spotify/YouTube. Turn on Dashvia in the list.",
             ),
             actionLabel = t("فتح", "Open"),
             onAction = onOpenNotificationAccessSettings,
@@ -330,8 +330,8 @@ fun SetupWizardScreen(
                 )
                 Text(
                     t(
-                        "وصّل كابل بيانات (وليس كابل شحن فقط) بشاشة السيارة. عندما يسألك الهاتف عن التطبيق، اختر Proton : Direct Drive واضغط \"دائمًا\". والباقي تلقائي.",
-                        "Plug a data cable (not charge-only) into the car screen. When the phone asks which app to open, pick Proton : Direct Drive and tap \"Always\". The rest is automatic.",
+                        "وصّل كابل بيانات (وليس كابل شحن فقط) بشاشة السيارة. عندما يسألك الهاتف عن التطبيق، اختر Dashvia واضغط \"دائمًا\". والباقي تلقائي.",
+                        "Plug a data cable (not charge-only) into the car screen. When the phone asks which app to open, pick Dashvia and tap \"Always\". The rest is automatic.",
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = DriveBridgeColors.TextSecondary,

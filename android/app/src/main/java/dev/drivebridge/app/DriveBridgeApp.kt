@@ -54,6 +54,7 @@ class DriveBridgeApp : Application() {
         // Dashboard look, internet radio and road-safety (speed limit + cameras) are app-wide:
         // the car dashboard, the Android Auto overlay and the phone screens all share them.
         dev.drivebridge.app.dashboard.DashboardPrefs.init(this)
+        dev.drivebridge.app.dashboard.FavoritePlaces.init(this)
         dev.drivebridge.app.safety.AlertDucking.init(this)
         dev.drivebridge.app.calls.PhoneMic.keep(this, { dev.drivebridge.app.dashboard.DashboardPrefs.current.phoneMicForCalls }) { logger.i("PhoneMic", it) }
         dev.drivebridge.app.radio.RadioEngine.init(this)
@@ -61,7 +62,7 @@ class DriveBridgeApp : Application() {
             settingsRepository.settingsFlow.collect { arabicUi = it.language == dev.drivebridge.app.settings.AppLanguage.AR }
         }
         dev.drivebridge.app.safety.RoadSafetyEngine.start(this, { telemetryRepository.state.value }, { arabicUi })
-        dev.drivebridge.app.nav.Navigator.start({ telemetryRepository.state.value }, { arabicUi })
+        dev.drivebridge.app.nav.Navigator.start({ telemetryRepository.state.value }, { arabicUi }) { logger.i("Nav", it) }
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->

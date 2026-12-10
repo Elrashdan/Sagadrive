@@ -15,6 +15,7 @@ data class CarContact(val name: String, val number: String, val label: String, v
 object CarContacts {
     fun canRead(context: Context) = granted(context, Manifest.permission.READ_CONTACTS)
     fun canCall(context: Context) = granted(context, Manifest.permission.CALL_PHONE)
+    fun canReadSims(context: Context) = granted(context, Manifest.permission.READ_PHONE_STATE) && granted(context, Manifest.permission.READ_PHONE_NUMBERS)
 
     private fun granted(context: Context, p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
@@ -67,11 +68,33 @@ object CarContacts {
         }
     }
 
-    /** Calls through the phone's own dialer. False when not allowed. */
+    /** Calls through the phone's own dialer, on [sim] when given. False when not allowed. */
     @SuppressLint("MissingPermission")
-    fun call(context: Context, number: String): Boolean {
+    fun call(context: Context, number: String, sim: android.telecom.PhoneAccountHandle? = null): Boolean {
         if (!canCall(context) || number.isBlank()) return false
         val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
-        return runCatching { tm.placeCall(Uri.fromParts("tel", number, null), null) }.isSuccess
+        val extras = sim?.let { android.os.Bundle().apply { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) } }
+        return runCatching { tm.placeCall(Uri.fromParts("tel", number, null), extras) }.isSuccess
+            .also { if (it && sim != null) prefs(context).edit().putString(simKey(number), sim.id).apply() }
     }
+
+    /** The SIMs that can call, with the phone's own names (needs READ_PHONE_STATE + READ_PHONE_NUMBERS; empty without them). Owner 2026-12-09. */
+    @SuppressLint("MissingPermission")
+    fun sims(context: Context): List<Pair<android.telecom.PhoneAccountHandle, String>> {
+        val tm = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+        // Owner log 2026-12-09 17:47: Samsung (Android 16) refuses this without READ_PHONE_NUMBERS; the SIM-card route is system-only.
+        val telecom = runCatching { tm.callCapablePhoneAccounts.map { h -> h to (tm.getPhoneAccount(h)?.label?.toString()?.takeIf { it.isNotBlank() } ?: h.id) } }
+        simNote = telecom.fold({ "${it.size} found" }, { it.toString() })
+        return telecom.getOrDefault(emptyList())
+    }
+
+    /** Where the last [sims] answer came from, for the log. */
+    @Volatile var simNote = ""
+        private set
+
+    /** The SIM last used for this number (by its last 9 digits), if any. */
+    fun lastSim(context: Context, number: String): String? = prefs(context).getString(simKey(number), null)
+
+    private fun simKey(number: String) = "sim_" + digits(number).takeLast(9)
+    private fun prefs(context: Context) = context.getSharedPreferences("car_calls", Context.MODE_PRIVATE)
 }
