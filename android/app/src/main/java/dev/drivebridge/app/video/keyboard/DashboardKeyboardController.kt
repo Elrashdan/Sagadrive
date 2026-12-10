@@ -288,6 +288,8 @@ class DashboardKeyboardController(
             preferredLanguage = next.language
             cur.copy(session = next)
         }
+        // Pressing AR/EN on purpose also picks the dictation language (remembered for every mic in the app).
+        voiceHelper?.rememberSpeechArabic(_state.value.session.language == KeyboardLanguage.AR)
     }
 
     fun toggleSymbolsPage() {
@@ -315,7 +317,11 @@ class DashboardKeyboardController(
         val isArabic = _state.value.session.language == KeyboardLanguage.AR
         voiceHelper.startListening(
             arabicLocale = isArabic,
-            speechArabic = isArabic, // the keyboard's AR/EN key is the dictation language toggle, remembered
+            // Owner 2026-12-10: every search mic heard English while the app was in English, so Egyptian Arabic was
+            // not understood (only message replies worked). The keyboard opens in the app's language, which said
+            // nothing about the speech: now the remembered dictation language (Arabic first, English words still
+            // caught), changed only by pressing the AR/EN key on purpose.
+            speechArabic = null,
             onListeningChanged = { listening ->
                 _state.update { it.copy(isDictating = listening) }
             },

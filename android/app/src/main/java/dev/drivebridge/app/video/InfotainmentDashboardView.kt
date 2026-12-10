@@ -190,6 +190,10 @@ class InfotainmentDashboardView(
     private lateinit var weatherPanel: CarWeatherPanel
     private lateinit var searchPill: View
     private lateinit var chipsBar: View
+    /** The driver's favourite places (set on the phone): a row under the place types while searching. */
+    private lateinit var favBar: android.widget.HorizontalScrollView
+    private lateinit var favRow: LinearLayout
+    private var favShown: List<dev.drivebridge.app.dashboard.FavoritePlace>? = null
     private lateinit var speedPill: View
     private lateinit var mapControls: LinearLayout
     private lateinit var widgetsColumn: View
@@ -936,6 +940,18 @@ class InfotainmentDashboardView(
         }
         chipsBar = chips
         mapCard.addView(chipsBar)
+        favRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+        favBar = android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(52f), Gravity.TOP).apply { setMargins(dp(12f), dp(146f), dp(12f), 0) }
+            visibility = View.GONE
+            addView(favRow, android.widget.FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        }
+        mapCard.addView(favBar)
 
         // Live speed + the road's limit sign, top end of the map under the search pill.
         val speedOverlay = LinearLayout(context).apply {
@@ -1481,11 +1497,26 @@ class InfotainmentDashboardView(
         }
     }
 
+    /** A favourite place from the phone: the routes and Start, like a search result. */
+    private fun goFavorite(f: dev.drivebridge.app.dashboard.FavoritePlace) {
+        keyboardController.hide()
+        navLog("favourite \"${f.name}\"")
+        routeTo(Poi(f.name, f.lat, f.lng, null, f.note), settingsProvider().language == AppLanguage.AR)
+    }
+
     private fun searchDestination(raw: String) {
         val query = raw.trim()
         keyboardController.hide()
         if (query.isEmpty()) return
         val isAr = settingsProvider().language == AppLanguage.AR
+        // The driver's own saved places are found first, by name (typed or said).
+        val favs = dev.drivebridge.app.dashboard.FavoritePlaces.matching(query)
+        if (favs.size == 1) { etMapSearch.setText(query); selectTab(InfotainmentTab.COCKPIT); goFavorite(favs[0]); return }
+        if (favs.size > 1) {
+            etMapSearch.setText(query); selectTab(InfotainmentTab.COCKPIT)
+            showPlaces(query, favs.map { Poi(it.name, it.lat, it.lng, null, it.note) })
+            return
+        }
         etMapSearch.setText(query)
         selectTab(InfotainmentTab.COCKPIT)
         val seq = ++searchSeq
@@ -1652,7 +1683,7 @@ class InfotainmentDashboardView(
         if (map.height == 0) return
         val gap = dp(12f)
         // Sizes from the layout above (a bar just made visible is not measured yet when the route arrives).
-        val top = maxOf(if (chipsBar.visibility == View.VISIBLE) dp(140f) else if (searchPill.visibility == View.VISIBLE) dp(70f) else 0, if (navBanner.visibility == View.VISIBLE) navBanner.bottom else 0) + gap
+        val top = maxOf(if (::favBar.isInitialized && favBar.visibility == View.VISIBLE) dp(200f) else if (chipsBar.visibility == View.VISIBLE) dp(140f) else if (searchPill.visibility == View.VISIBLE) dp(70f) else 0, if (navBanner.visibility == View.VISIBLE) navBanner.bottom else 0) + gap
         val bottom = when {
             routeChoices.visibility == View.VISIBLE -> dp(150f) // choices (≈60dp) over the preview bar
             navBar.visibility == View.VISIBLE -> maxOf(dp(72f), if (navBar.height > 0) map.height - navBar.top else 0) // 52dp pill + padding + 10dp margin
@@ -1668,6 +1699,26 @@ class InfotainmentDashboardView(
         val show = idle && etMapSearch.hasFocus() && keyboardController.state.value.isVisible
         val v = if (show) View.VISIBLE else View.GONE
         if (chipsBar.visibility != v) chipsBar.visibility = v
+        if (!::favBar.isInitialized) return
+        val favs = dev.drivebridge.app.dashboard.FavoritePlaces.current
+        if (favs != favShown) {
+            favShown = favs
+            favRow.removeAllViews()
+            favs.forEach { f ->
+                favRow.addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    contentDescription = f.name
+                    setPaddingRelative(dp(12f), 0, dp(16f), 0)
+                    addView(ImageView(context).apply { setImageResource(R.drawable.ic_pd_star_filled); setColorFilter(Color.WHITE) }, LinearLayout.LayoutParams(dp(22f), dp(22f)).apply { marginEnd = dp(8f) })
+                    addView(kit.text(f.name, 17f, Color.WHITE, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(220f) })
+                    setOnClickListener { goFavorite(f) }
+                    background = kit.mapGlassBg(this, 26f)
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT).apply { marginEnd = dp(6f) })
+            }
+        }
+        val fv = if (show && favs.isNotEmpty()) View.VISIBLE else View.GONE
+        if (favBar.visibility != fv) favBar.visibility = fv
     }
 
     private fun startVoiceSearch() {

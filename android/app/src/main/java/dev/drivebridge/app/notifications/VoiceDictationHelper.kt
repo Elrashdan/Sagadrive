@@ -61,6 +61,9 @@ class VoiceDictationHelper(private val context: Context) {
     }
 
     private val prefs get() = context.getSharedPreferences("dictation", Context.MODE_PRIVATE)
+    /** The keyboard's AR/EN key pressed by the driver: the speech language for every mic from now on. */
+    fun rememberSpeechArabic(arabic: Boolean) { prefs.edit().putBoolean(KEY_AR, arabic).apply() }
+
     /** Arabic (ar-EG) or English (en-US) first; the engine may switch between the two on its own (Android 14+). */
     private val speechAr: Boolean get() = prefs.getBoolean(KEY_AR, true)
 
