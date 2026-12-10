@@ -646,7 +646,8 @@ class InfotainmentDashboardView(
         clockRow.addView(tvAmPm)
         header.addView(clockRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL })
         // The time itself sits in the middle of the dock (owner): the row moves by half the AM/PM, as far as the room allows.
-        clockRow.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        // Not in Nayl: there the chip sits beside the clock and the shift pushed the clock into it (owner 2026-12-10).
+        if (!isNayl) clockRow.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val slack = ((header.width - v.width) / 2f).coerceAtLeast(0f)
             val shift = minOf(tvAmPm.width / 2f, slack)
             if (v.translationX != shift) v.translationX = shift
@@ -693,7 +694,7 @@ class InfotainmentDashboardView(
         bubble.addView(signalGlyph, LinearLayout.LayoutParams(dp(sign), dp(sign)).apply { marginStart = dp(if (isNayl) 10f else 3f) })
         // Nayl: the 34 sp clock leaves no room under it in the 72 dp bar, so the chip sits beside it.
         if (isNayl) { header.orientation = LinearLayout.HORIZONTAL; header.gravity = Gravity.CENTER_VERTICAL; header.layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(if (isNayl) 40f else 26f)).apply { if (isNayl) marginStart = dp(12f) else topMargin = dp(6f) })
+        header.addView(bubble, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(if (isNayl) 40f else 26f)).apply { if (isNayl) marginStart = dp(20f) else topMargin = dp(8f) })
         if (isNayl) bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         else bar.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
