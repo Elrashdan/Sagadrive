@@ -272,6 +272,17 @@ fun SettingsScreen(
                 if (v && !runCatching { rikka.shizuku.Shizuku.pingBinder() }.getOrDefault(false))
                     android.widget.Toast.makeText(ctx, t("Shizuku غير مشغّل: افتحه واضغط تشغيل قبل المكالمة", "Shizuku is not running: start it before the call"), android.widget.Toast.LENGTH_LONG).show()
             }
+            // Owner 2026-12-10: optional, off by default. Play rule: say what the Accessibility service does before sending
+            // the driver to turn it on. Off = the service turns itself off (no trip to Settings).
+            val pressOn by dev.drivebridge.app.calls.CallPressService.enabled.collectAsState()
+            var disclose by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+            ToggleRow(
+                AccessibilityDisclosure.title(ar),
+                t("سبيكر الهاتف ولوحة الأرقام من شاشة السيارة أثناء المكالمة. بعض تطبيقات البنوك (InstaPay) لا تعمل وهو مفعّل.",
+                    "Phone speaker and keypad from the car screen during a call. Some banking apps (InstaPay) do not run while it is on."),
+                pressOn,
+            ) { v -> if (v) disclose = true else dev.drivebridge.app.calls.CallPressService.turnOff() }
+            if (disclose) AccessibilityDisclosureDialog(ar, onAgree = { disclose = false; AccessibilityDisclosure.openSettings(ctx) }, onDismiss = { disclose = false })
             Spacer(Modifier.height(6.dp))
             ButtonRow {
                 GhostButton(t("السماح بالمكالمات", "Allow calls"), Modifier.weight(1f)) { onAllowCalls() }

@@ -158,4 +158,6 @@
     <string name="label_height">الارتفاع</string>
     <string name="label_aa_host">عنوان Android Auto</string>
     <string name="label_tls_role">دور TLS</string>
+    <string name="call_press_label">Dashvia: أزرار المكالمة</string>
+    <string name="call_press_desc">تضغط زر «مكبر الصوت» وأرقام لوحة المفاتيح في شاشة المكالمة على هاتفك، فقط عندما تضغط هذه الأزرار على شاشة السيارة. إذا كان الهاتف مقفلًا تفتح إشعار المكالمة لتجد زر مكبر الصوت ثم تغلقه. لا تقرأ أي شيء آخر ولا ترسل شيئًا خارج الهاتف. الخدمة اختيارية، والتطبيق يعمل بدونها. قد ترفض تطبيقات البنوك العمل أثناء تشغيلها.</string>
 </resources>

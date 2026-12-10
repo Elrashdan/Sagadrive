@@ -171,9 +171,17 @@ object CallControl {
         val log = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger
         val n = latest[call.key]
         if (n != null && NotificationSpeaker.press(context, n) { log?.i("Call", it) }) return true
+        // The optional Accessibility switch (owner 2026-12-10): press Speaker on the phone's call screen.
+        if (dev.drivebridge.app.calls.CallPressService.pressSpeaker(call.open) { log?.i("Call", it) }) return true
         // Last resort: the phone's call screen, where Speaker is one tap.
         log?.i("Call", "speaker: phone refused the switch; opened its call screen = ${send(context, call.open)}")
         return false
+    }
+
+    /** Car keypad during a call ("press 1"): false when the optional Accessibility switch is off. */
+    fun pressDigit(context: Context, call: CarCall, digit: Char): Boolean {
+        val log = (context.applicationContext as? dev.drivebridge.app.DriveBridgeApp)?.logger
+        return dev.drivebridge.app.calls.CallPressService.pressDigit(digit, call.open) { log?.i("Call", it) }
     }
 
     /** The car's speakers for the call: the Shizuku test of 1.23 (car calls off, the app plays the caller). */

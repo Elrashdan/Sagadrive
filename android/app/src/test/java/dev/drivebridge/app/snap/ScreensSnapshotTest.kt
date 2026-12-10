@@ -481,6 +481,41 @@ class CarSnapshotTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, field<android.view.View>(d, "driveCard").visibility)
     }
 
+    private val answered get() = dev.drivebridge.app.notifications.CarCall("c", "com.android.server.telecom", "أحمد محمود", "0100 123 4567", false, System.currentTimeMillis() - 84_000L, null, null, null, null)
+
+    private fun openPad(d: InfotainmentDashboardView, digits: String): android.view.View {
+        val card = field<android.view.View>(d, "callCard")
+        card.javaClass.getDeclaredMethod("showPad", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(card, true)
+        (card.javaClass.getDeclaredField("typed").apply { isAccessible = true }.get(card) as android.widget.TextView).text = digits
+        settled(d)
+        return card
+    }
+
+    /** Owner 2026-12-10: digits during a call ("press 1"); the whole keypad fits inside the call card, never cut. */
+    @Test fun callKeypadFitsTheCard() {
+        setFlow(bridge, "_call", answered)
+        val d = settled(dash())
+        val card = openPad(d, "12")
+        val pad = card.javaClass.getDeclaredField("pad").apply { isAccessible = true }.get(card) as android.view.ViewGroup
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, pad.visibility)
+        org.junit.Assert.assertTrue("pad inside the card: ${pad.bottom} <= ${card.height}", pad.bottom <= card.height - card.paddingBottom + 1)
+        paparazzi.snapshot(d)
+        setFlow(bridge, "_call", null)
+        settled(d)
+    }
+
+    @Test fun callKeypadInTheBar() {
+        setFlow(bridge, "_call", answered)
+        val d = settled(dash())
+        d.tab("MEDIA")
+        settled(d)
+        openPad(d, "")
+        assertBar(d, "callCard")
+        paparazzi.snapshot(d)
+        setFlow(bridge, "_call", null)
+        settled(d)
+    }
+
     @Test fun callCardStaysForTheWholeCall() {
         setFlow(bridge, "_call", ringing)
         val d = settled(dash())

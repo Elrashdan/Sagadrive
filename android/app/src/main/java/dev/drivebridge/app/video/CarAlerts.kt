@@ -374,6 +374,11 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
     /** Answered call: volume and mic, a row above the End button. */
     private val extras = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER }
     private val names = LinearLayout(context).apply { orientation = VERTICAL }
+    /** Keypad for menus during a call ("press 1"), pressed on the phone's call screen by the optional Accessibility switch. */
+    private val pad = LinearLayout(context).apply { orientation = VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR; visibility = View.GONE }
+    private val typed = kit.text("", 20f, Color.WHITE, bold = true).apply { textDirection = View.TEXT_DIRECTION_LTR; gravity = Gravity.CENTER_VERTICAL }
+    private var padOpen = false
+    private var padFor: String? = null
     private var shown: CarCall? = null
     private var lit = false
     /** True = the wide bar at the bottom of other screens (owner 1.25.2). */
@@ -401,7 +406,7 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
 
     /** Card: picture, name, number, buttons under each other. Bar: one row, name and number at the start, buttons at the end. */
     private fun arrange() {
-        listOf(icon, title, sub, extras, actions).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        listOf(icon, title, sub, extras, actions, pad).forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         names.removeAllViews()
         removeAllViews()
         if (!wide) {
@@ -415,6 +420,7 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
             addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             addView(extras, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
             addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(8f) })
+            addView(pad, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = kit.dp(6f) })
         } else {
             orientation = HORIZONTAL
             setPadding(kit.dp(14f), kit.dp(8f), kit.dp(10f), kit.dp(8f))
@@ -427,15 +433,70 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
             addView(names, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = kit.dp(8f) })
             addView(extras, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
             addView(actions, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            addView(pad, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
+        buildPad()
+    }
+
+    /** Card: the typed digits and close above two rows of six keys. Bar: one row of twelve keys and close. Never mirrored. */
+    private fun buildPad() {
+        (typed.parent as? android.view.ViewGroup)?.removeView(typed)
+        pad.removeAllViews()
+        val keys = "123456789*0#"
+        fun key(d: Char) = kit.text(d.toString(), 22f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = kit.rounded(Color.parseColor("#5E5E63"), 14f)
+            contentDescription = if (d == '*') t("نجمة", "Star") else if (d == '#') t("مربع", "Pound") else d.toString()
+            setOnClickListener { press(d) }
+        }
+        val close = kit.iconButton(R.drawable.ic_pd_close, 46f, Color.WHITE, Color.argb(60, 255, 255, 255)) { showPad(false) }
+            .apply { contentDescription = t("إغلاق لوحة الأرقام", "Close keypad") }
+        if (wide) {
+            val row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            keys.forEach { row.addView(key(it), LayoutParams(0, kit.dp(54f), 1f).apply { setMargins(kit.dp(2f), 0, kit.dp(2f), 0) }) }
+            row.addView(close, LayoutParams(kit.dp(46f), kit.dp(46f)).apply { marginStart = kit.dp(6f) })
+            pad.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            return
+        }
+        val head = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(typed, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = kit.dp(6f) })
+        head.addView(close, LayoutParams(kit.dp(46f), kit.dp(46f)))
+        pad.addView(head, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = kit.dp(4f) })
+        keys.chunked(6).forEach { line ->
+            val row = LinearLayout(context).apply { orientation = HORIZONTAL }
+            line.forEach { row.addView(key(it), LayoutParams(0, kit.dp(50f), 1f).apply { setMargins(kit.dp(3f), kit.dp(3f), kit.dp(3f), kit.dp(3f)) }) }
+            pad.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun press(d: Char) {
+        val call = shown ?: return
+        if (!CallControl.pressDigit(context, call, d))
+            return onBanner(t("لوحة الأرقام تحتاج «أزرار المكالمة» من إعدادات Dashvia على الهاتف ← المكالمات", "The keypad needs \u201cCall buttons\u201d in Dashvia's phone Settings \u2192 Calls"))
+        typed.text = (typed.text.toString() + d).takeLast(16)
+    }
+
+    /** Pad open: the card's buttons (and in the bar the name) step aside; closing brings them back. */
+    private fun showPad(open: Boolean) {
+        padOpen = open
+        pad.visibility = if (open) View.VISIBLE else View.GONE
+        extras.visibility = if (open || shown?.ringing != false) View.GONE else View.VISIBLE
+        actions.visibility = if (open) View.GONE else View.VISIBLE
+        sub.visibility = if (open && !wide) View.GONE else View.VISIBLE
+        names.visibility = if (open && wide) View.GONE else View.VISIBLE
+        if (open && !wide) icon.visibility = View.GONE
     }
 
     fun bind(call: CarCall?) {
         if (call == null) {
             shown = null
+            padFor = null
+            typed.text = ""
+            showPad(false)
             visibility = View.GONE
             return
         }
+        if (padFor != call.key || call.ringing) { padFor = call.key; typed.text = ""; if (padOpen) showPad(false) }
         visibility = View.VISIBLE
         sub.text = listOf(
             call.number,
@@ -476,13 +537,18 @@ class CallCardView(private val kit: CarKit, private val isAr: Boolean, private v
                 if (!CallControl.setCarSpeaker(!car)) onBanner(t("سماعات السيارة تحتاج Shizuku يعمل", "Car speakers need Shizuku running"))
                 shown = null
             }
+            small(R.drawable.ic_pd_dialpad, t("لوحة الأرقام", "Keypad")) { showPad(true) }
             button(R.drawable.ic_pd_phone, t("إنهاء", "End"), "#D92D20", 135f) { report(CallControl.hangUp(context, call)) }
         }
+        showPad(padOpen && !call.ringing)
     }
 
     /** [lit] = fill for a switch that is on (accent); grey otherwise. */
     private fun small(res: Int, label: String, lit: Int? = null, onClick: () -> Unit) {
-        extras.addView(kit.iconButton(res, 54f, if (lit != null) kit.onAccent else Color.WHITE, lit ?: Color.parseColor("#5E5E63"), onClick).apply { contentDescription = label },
+        extras.addView(kit.iconButton(res, 54f, if (lit != null) kit.onAccent else Color.WHITE, lit ?: Color.parseColor("#5E5E63"), onClick).apply {
+            contentDescription = label
+            if (!wide) setPadding(kit.dp(2f), paddingTop, kit.dp(2f), paddingBottom) // five share the card's width: keep the icon its size
+        },
             if (wide) LayoutParams(kit.dp(54f), kit.dp(54f)).apply { setMargins(kit.dp(3f), 0, kit.dp(3f), 0) }
             else LayoutParams(0, kit.dp(54f), 1f).apply { setMargins(kit.dp(4f), 0, kit.dp(4f), 0) })
     }

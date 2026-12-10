@@ -124,6 +124,18 @@
             android:foregroundServiceType="connectedDevice|location|microphone" />
 
 
+        <!-- Optional (off until the driver turns it on): presses Speaker and keypad digits on the phone's call screen. -->
+        <service
+            android:name=".calls.CallPressService"
+            android:exported="false"
+            android:label="@string/call_press_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/call_press" />
+        </service>
+
         <service
             android:name=".notifications.DriveNotificationListenerService"
             android:exported="true"
