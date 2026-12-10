@@ -98,9 +98,22 @@ class AndroidAutoServer(
                 // ...and a keyframe: releasing and taking the screen back makes the phone send one.
                 sendVideoFocus(false)
                 sendVideoFocus(true)
+                // Until it arrives the frames would draw on nothing: hold them.
+                videoDecoder.expectKeyframe(alreadyRequested = true)
             }
         } else {
             videoDecoder.stop()
+        }
+    }
+
+    init {
+        // A lost frame smears every picture after it: the decoder holds the last good one and asks for a fresh start.
+        videoDecoder.onNeedKeyframe = {
+            if (sessionConnected) {
+                logger.i("AaVideo", "asking the phone for a keyframe (screen focus off and on)")
+                sendVideoFocus(false)
+                sendVideoFocus(true)
+            }
         }
     }
 

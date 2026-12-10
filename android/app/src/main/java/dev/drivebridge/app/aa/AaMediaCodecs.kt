@@ -32,25 +32,56 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
     @Volatile private var drainThread: Thread? = null
     private var configured = false
 
+    /** Called (on the Android Auto reader thread) when a keyframe should be asked of the phone. */
+    var onNeedKeyframe: (() -> Unit)? = null
+
+    private val gate = KeyframeGate()
+    private val stats = VideoStats()
+    private var statsAt = 0L
+    private var behindReported = false
+
     @Synchronized
     fun start(surface: Surface, width: Int, height: Int) {
         stop()
-        runCatching {
+        val maxInput = maxOf(width * height * 3 / 2, MIN_INPUT_BYTES)
+        // Low-latency keys of the phone makers' decoders (MediaTek, Qualcomm, others): unknown keys are
+        // ignored, but if a decoder refuses to start with them it starts again without.
+        val decoder = startCodec(surface, width, height, maxInput, vendorKeys = true)
+            ?: startCodec(surface, width, height, maxInput, vendorKeys = false)
+            ?: return
+        codec = decoder
+        configured = true
+        gate.reset()
+        stats.clear()
+        statsAt = now()
+        behindReported = false
+        startDrain(decoder)
+    }
+
+    private fun startCodec(surface: Surface, width: Int, height: Int, maxInput: Int, vendorKeys: Boolean): MediaCodec? {
+        var decoder: MediaCodec? = null
+        return runCatching {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
+                // Without it a big keyframe could be larger than an input slot and was cut short (broken picture).
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInput)
+                if (vendorKeys) VENDOR_LOW_LATENCY_KEYS.forEach { setInteger(it, 1) }
             }
-            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            decoder.configure(format, surface, null, 0)
-            decoder.start()
-            codec = decoder
-            configured = true
-            startDrain(decoder)
-            logger.i("AaVideoDecoder", "Started H.264 decoder ${width}x${height}")
+            val d = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            decoder = d
+            d.configure(format, surface, null, 0)
+            d.start()
+            logger.i(
+                "AaVideoDecoder",
+                "Started H.264 decoder ${d.name} ${width}x${height}, input up to ${maxInput / 1024} KB" +
+                    if (vendorKeys) ", maker low-latency keys on" else ", without maker low-latency keys",
+            )
+            d
         }.onFailure { err ->
-            logger.e("AaVideoDecoder", "Failed to start H.264 decoder", err)
-            stop()
-        }
+            logger.w("AaVideoDecoder", "H.264 decoder did not start${if (vendorKeys) " with maker low-latency keys" else ""}: ${err.message}")
+            runCatching { decoder?.release() }
+        }.getOrNull()
     }
 
     /**
@@ -66,32 +97,106 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
                 if (index >= 0) {
                     runCatching { decoder.releaseOutputBuffer(index, true) }.onFailure { return@Thread }
                     logger.recordDecodedVideoFrame()
+                    stats.decoded.incrementAndGet()
                 }
             }
         }, "aa-video-drain").apply { start() }
+    }
+
+    /**
+     * A new decoder needs a keyframe before its pictures are right: frames that arrive first are held.
+     * [alreadyRequested] = the caller is asking the phone for one itself.
+     */
+    @Synchronized
+    fun expectKeyframe(alreadyRequested: Boolean) {
+        if (!configured) return
+        if (gate.onLost(now(), alreadyRequested)) askKeyframe()
     }
 
     @Synchronized
     fun decodeFrame(data: ByteArray, presentationTimeUs: Long, isCodecConfig: Boolean = false) {
         val decoder = codec ?: return
         if (!configured || data.isEmpty()) return
-
-        runCatching {
-            val inputIndex = decoder.dequeueInputBuffer(8_000L)
-            if (inputIndex >= 0) {
-                val inputBuf = decoder.getInputBuffer(inputIndex)
-                if (inputBuf != null) {
-                    inputBuf.clear()
-                    val count = minOf(data.size, inputBuf.capacity())
-                    inputBuf.put(data, 0, count)
-                    val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
-                    decoder.queueInputBuffer(inputIndex, 0, count, presentationTimeUs, flags)
+        val now = now()
+        if (!isCodecConfig) {
+            stats.received++
+            when (val d = gate.onFrame(H264Nal.hasIdr(data), now)) {
+                is KeyframeGate.Decision.Hold -> {
+                    stats.held++
+                    if (d.requestKeyframe) askKeyframe()
+                    reportStats(now)
+                    return
+                }
+                is KeyframeGate.Decision.Feed -> d.repairedAfterMs?.let { ms ->
+                    stats.maxWaitMs = maxOf(stats.maxWaitMs, ms)
+                    logger.i(
+                        "AaVideo",
+                        if (d.gaveUp) "no keyframe in $ms ms: showing the damaged stream again"
+                        else "picture repaired by a keyframe after $ms ms (the last good picture stayed up meanwhile)",
+                    )
                 }
             }
+        }
+
+        runCatching {
+            // Waiting here holds the phone back (it sends the next frame after our ACK): slower, but nothing is lost.
+            val inputIndex = decoder.dequeueInputBuffer(INPUT_WAIT_US)
+            if (inputIndex < 0) {
+                if (!isCodecConfig) {
+                    stats.busyDrops++
+                    lost(now, "the decoder had no free slot for ${INPUT_WAIT_US / 1000} ms")
+                }
+                return@runCatching
+            }
+            val inputBuf = decoder.getInputBuffer(inputIndex)
+            if (inputBuf == null || data.size > inputBuf.capacity()) {
+                // Never cut a frame short: give the slot back empty and wait for a keyframe instead.
+                decoder.queueInputBuffer(inputIndex, 0, 0, presentationTimeUs, 0)
+                stats.tooBigDrops++
+                lost(now, "a frame of ${data.size / 1024} KB did not fit the ${(inputBuf?.capacity() ?: 0) / 1024} KB slot")
+                return@runCatching
+            }
+            inputBuf.clear()
+            inputBuf.put(data)
+            val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
+            decoder.queueInputBuffer(inputIndex, 0, data.size, presentationTimeUs, flags)
+            if (!isCodecConfig) stats.fed++
         }.onFailure { err ->
             logger.w("AaVideoDecoder", "Decode frame error: ${err.message}")
         }
+        reportStats(now)
     }
+
+    private fun lost(now: Long, why: String) {
+        val first = !gate.waiting
+        if (gate.onLost(now)) askKeyframe()
+        if (first) logger.w("AaVideo", "lost a frame ($why): holding the last good picture until a keyframe")
+    }
+
+    private fun askKeyframe() {
+        stats.keyframeAsks++
+        runCatching { onNeedKeyframe?.invoke() }
+    }
+
+    private fun reportStats(now: Long) {
+        val window = now - statsAt
+        if (window < STATS_EVERY_MS) return
+        if (stats.received > 0) {
+            logger.i("AaVideo", stats.line((window / 1000).toInt()))
+            if (stats.decoderBehind && !behindReported) {
+                behindReported = true
+                logger.w(
+                    "AaVideo",
+                    "the phone's decoder is not keeping up with Android Auto (${stats.busyDrops} of ${stats.received} frames found it busy): " +
+                        "the lighter Android Auto size in car Settings may help",
+                )
+            }
+        }
+        stats.clear()
+        statsAt = now
+    }
+
+    private fun now() = android.os.SystemClock.uptimeMillis()
 
     @Synchronized
     fun stop() {
@@ -108,6 +213,18 @@ class AaVideoDecoder(private val logger: DiagnosticLogger) {
             logger.i("AaVideoDecoder", "Stopped H.264 decoder")
         }
     }
+
+    companion object {
+        /** How long a frame waits for a free decoder slot (was 8 ms, then the frame was silently lost). */
+        const val INPUT_WAIT_US = 40_000L
+        const val MIN_INPUT_BYTES = 512 * 1024
+        const val STATS_EVERY_MS = 5_000L
+        val VENDOR_LOW_LATENCY_KEYS = listOf(
+            "vendor.low-latency.enable", // MediaTek
+            "vendor.qti-ext-dec-low-latency.enable", // Qualcomm
+            "vendor.rtc-ext-dec-low-latency.enable", // other makers' decoders
+        )
+    }
 }
 
 class AaAudioPlayer(
@@ -121,6 +238,29 @@ class AaAudioPlayer(
     var musicAt = 0L
         private set
     private var musicDucked = false
+
+    private val losses = mutableMapOf<Int, AudioLoss>()
+    private val lossReportedAt = mutableMapOf<Int, Long>()
+
+    /**
+     * Sound that never played: a full track refuses part of a write (it was dropped without a word before), and an
+     * empty one underruns (a gap). Logged at most every 10 s per channel, only when something was lost.
+     */
+    private fun noteLoss(channelId: Int, track: AudioTrack, asked: Int, written: Int, now: Long) {
+        val isMedia = channelId == AaChannels.MEDIA_AUDIO
+        val loss = losses.getOrPut(channelId) { AudioLoss(AudioLoss.bytesPerMs(if (isMedia) 48_000 else 16_000, if (isMedia) 2 else 1)) }
+        loss.onWrite(asked, written)
+        if (written < 0) logger.w("AaAudio", "channel $channelId write refused (error $written)")
+        runCatching { loss.onUnderrunCount(track.underrunCount) }
+        val last = lossReportedAt.getOrPut(channelId) { now }
+        if (now - last < 10_000) return
+        lossReportedAt[channelId] = now
+        if (loss.hasNews) {
+            val what = if (isMedia) "music" else "voice channel $channelId"
+            logger.w("AaAudio", "$what ${(now - last) / 1000}s: ${loss.droppedMs} ms dropped (track full), ${loss.newUnderruns} gaps (track ran empty)")
+        }
+        loss.clear()
+    }
 
     fun setAudioRoute(route: AudioRoute) {
         currentRoute = route
@@ -146,7 +286,8 @@ class AaAudioPlayer(
                 if (now - musicAt > 2_000 && musicAt > 0) logger.i("AaAudio", "music arrives again after ${(now - musicAt) / 1000} s, track ${track.playState}, routed to ${track.routedDevice?.type}")
                 musicAt = now
             }
-            track.write(pcmData, 0, pcmData.size, AudioTrack.WRITE_NON_BLOCKING)
+            val written = track.write(pcmData, 0, pcmData.size, AudioTrack.WRITE_NON_BLOCKING)
+            noteLoss(channelId, track, pcmData.size, written, now)
         }.onFailure { err ->
             logger.w("AaAudioPlayer", "PCM write failed on channel $channelId: ${err.message}")
         }
@@ -232,6 +373,8 @@ class AaAudioPlayer(
             runCatching { track.release() }
         }
         tracks.clear()
+        losses.clear()
+        lossReportedAt.clear()
     }
 }
 
