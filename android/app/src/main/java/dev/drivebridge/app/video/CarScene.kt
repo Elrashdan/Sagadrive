@@ -71,14 +71,16 @@ class CarSceneView(context: Context) : View(context) {
         // Phase 5: the car grows with speed (up to +25 % at 140 km/h) and the road glows red over the limit; both ease.
         carScale += (scaleFor(kmh) - carScale) * minOf(1f, dt / 500f)
         glow += ((if (st.overLimit) 1f else 0f) - glow) * minOf(1f, dt / 450f)
+        rush += (rushFor(kmh) - rush) * minOf(1f, dt / 600f)
         drawRoad(c)
         drawGlow(c)
+        drawSpeedLines(c, kmh, dt)
         c.save()
         c.scale(carScale, carScale, cx, height * 0.92f) // around where the car's back meets the road
         car?.let { c.drawBitmap(it, 0f, 0f, smooth) }
         drawTrail(c, kmh, first)
         c.restore()
-        val settling = abs(carScale - scaleFor(kmh)) > 0.002f || (glow > 0.01f && glow < 0.99f)
+        val settling = abs(carScale - scaleFor(kmh)) > 0.002f || (glow > 0.01f && glow < 0.99f) || abs(rush - rushFor(kmh)) > 0.01f
         if ((kmh > 0 || trailM > 0.05f || settling || st.overLimit) && isShown) postInvalidateDelayed(33L) else lastMs = 0L
     }
 
@@ -100,7 +102,64 @@ class CarSceneView(context: Context) : View(context) {
         glowPaint.shader = null
     }
 
+    /**
+     * Owner 2026-12-10: "the tail light must react to speed (bigger, longer, more glow) and speed lines like in anime".
+     * One eased 0..1 strength drives both: nothing below 20 km/h, full at 140.
+     */
+    private var rush = 0f
+
+    private class Streak(var angle: Float, var r: Float, var len: Float, var width: Float)
+    private val rnd = java.util.Random(7)
+    private val streaks = ArrayList<Streak>()
+    private val streakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; style = Paint.Style.STROKE }
+
+    private fun newStreak(s: Streak? = null, anywhere: Boolean = false): Streak {
+        // A fan from the vanishing point down both sides, never over the car and its lane (the middle of the fan).
+        val side = if (rnd.nextBoolean()) 1 else -1
+        val a = Math.toRadians((90.0 + side * (34.0 + rnd.nextDouble() * 52.0))).toFloat()
+        val r = if (anywhere) 0.2f + rnd.nextFloat() * 1.0f else 0.15f + rnd.nextFloat() * 0.2f
+        val len = 0.08f + rnd.nextFloat() * 0.16f
+        val w = 1f + rnd.nextFloat() * 1.8f
+        return s?.apply { angle = a; this.r = r; this.len = len; width = w } ?: Streak(a, r, len, w)
+    }
+
+    /** Thin white streaks rushing out of the vanishing point at the sides: more, longer and faster with speed. */
+    private fun drawSpeedLines(c: Canvas, kmh: Int, dt: Float) {
+        val want = (rush * 26f).toInt()
+        while (streaks.size < want) streaks += newStreak(anywhere = true)
+        if (rush < 0.02f) { streaks.clear(); return }
+        val reach = kotlin.math.hypot(width.toFloat(), height.toFloat())
+        val ox = cx
+        val oy = horizon
+        val speed = 0.35f + 1.6f * rush // view diagonals per second
+        val step = speed * minOf(dt, 100f) / 1000f
+        val it = streaks.iterator()
+        var i = 0
+        while (it.hasNext()) {
+            val st = it.next()
+            st.r += step * (0.6f + st.r) // faster further out, as if passing close by
+            if (st.r > 1.25f) { if (i >= want) { it.remove(); continue } else newStreak(st) }
+            val cosA = kotlin.math.cos(st.angle); val sinA = kotlin.math.sin(st.angle)
+            val r0 = st.r * reach
+            val r1 = (st.r + st.len * (0.6f + rush)) * reach
+            // Faint near the middle, strongest towards the edges, like the lines drawn in anime.
+            val a = (rush * 230f * (st.r / 1.0f).coerceIn(0f, 1f)).toInt().coerceIn(0, 220)
+            streakPaint.strokeWidth = st.width * resources.displayMetrics.density * (0.6f + 0.6f * rush)
+            streakPaint.shader = LinearGradient(ox + cosA * r0, oy + sinA * r0, ox + cosA * r1, oy + sinA * r1,
+                Color.argb(0, 255, 255, 255), Color.argb(a, 235, 242, 255), Shader.TileMode.CLAMP)
+            c.drawLine(ox + cosA * r0, oy + sinA * r0, ox + cosA * r1, oy + sinA * r1, streakPaint)
+            i++
+        }
+        streakPaint.shader = null
+    }
+
     companion object {
+        /** Speed effects strength: 0 below 20 km/h, 1 from 140 km/h, smooth in between. */
+        fun rushFor(kmh: Int): Float {
+            val k = ((kmh - 20) / 120f).coerceIn(0f, 1f)
+            return k * k * (3f - 2f * k)
+        }
+
         /** 1.0 parked, 1.25 at 140 km/h and above, smooth in between. */
         fun scaleFor(kmh: Int): Float {
             val k = (kmh / 140f).coerceIn(0f, 1f)
@@ -183,16 +242,20 @@ class CarSceneView(context: Context) : View(context) {
         val z0 = 0.05f
         // Never longer than the view: the streak's end stays a little above the bottom edge so its fade shows.
         val onScreen = f * (camH - ly) / (height * 0.97f - horizon) - camD
-        val target = (kmh / 3.6f * 0.2f).coerceIn(0f, (z0 - onScreen).coerceAtLeast(0f))
+        // Longer with speed: 0.2 s of travel at town speed, up to 0.45 s fast (still never past the view).
+        val target = (kmh / 3.6f * (0.2f + 0.25f * rush)).coerceIn(0f, (z0 - onScreen).coerceAtLeast(0f))
         trailM = if (first) target else trailM + (target - trailM) * 0.12f
         if (trailM < 0.05f) return
-        val s = (trailM / 1.2f).coerceIn(0f, 1f) // short trails are faint
+        val s = (trailM / 1.2f).coerceIn(0f, 1f) * (0.85f + 0.5f * rush) // short trails are faint, fast ones bright
+        val wide = 1f + 1.1f * rush // and wider
         val z1 = z0 - trailM
         val xe = planHalf(z0 / length, 0.06f) * 0.96f * 0.9f
         trail.style = Paint.Style.FILL
 
         /** A streak [half] metres wide at the light, half that at its end, bright at the light and gone at the end. */
-        fun streak(x: Float, half: Float, a0: Int, color: Int) {
+        fun streak(x: Float, halfIn: Float, a0In: Int, color: Int) {
+            val half = halfIn * wide
+            val a0 = a0In.coerceIn(0, 255)
             val h1 = half * 0.5f
             path.reset()
             path.moveTo(sx(x - half, z0), sy(ly, z0)); path.lineTo(sx(x + half, z0), sy(ly, z0))
@@ -214,6 +277,13 @@ class CarSceneView(context: Context) : View(context) {
         }
         // The middle of the bar leaves a much fainter haze between the two streaks.
         streak(0f, xe * 0.8f, (26 * s).toInt(), Color.rgb(255, 30, 30))
+        // A halo round each light that grows with speed.
+        if (rush > 0.02f) for (side in listOf(-1f, 1f)) {
+            val px = sx(side * xe, z0); val py = sy(ly, z0)
+            val rad = f * (0.35f + 0.9f * rush) / (z0 + camD)
+            trail.shader = RadialGradient(px, py, rad, Color.argb((150 * rush).toInt(), 255, 40, 35), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawCircle(px, py, rad, trail)
+        }
         trail.shader = null
     }
 
